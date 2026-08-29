@@ -1,0 +1,122 @@
+"use client";
+
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { cn } from "@/lib/utils";
+
+/** 页码列表里的省略号占位 */
+type Gap = { gap: true; key: string };
+type Slot = number | Gap;
+
+/**
+ * 生成页码槽位：首末页恒显示，当前页两侧各留一个，中间用省略号收起。
+ * 总页数不多时全部铺开，避免出现「1 … 2」这种没意义的折叠。
+ */
+export function pageSlots(page: number, totalPages: number): Slot[] {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }
+
+  const shown = new Set<number>([1, totalPages]);
+  for (let p = page - 1; p <= page + 1; p++) {
+    if (p >= 1 && p <= totalPages) shown.add(p);
+  }
+  // 靠边时把窗口补满，让控件宽度保持稳定
+  if (page <= 3) [2, 3, 4].forEach((p) => shown.add(p));
+  if (page >= totalPages - 2) {
+    [totalPages - 3, totalPages - 2, totalPages - 1].forEach((p) => shown.add(p));
+  }
+
+  const sorted = [...shown].filter((p) => p >= 1 && p <= totalPages).sort((a, b) => a - b);
+  const slots: Slot[] = [];
+  sorted.forEach((p, i) => {
+    const prev = sorted[i - 1];
+    if (prev !== undefined && p - prev > 1) {
+      slots.push({ gap: true, key: `gap-${prev}-${p}` });
+    }
+    slots.push(p);
+  });
+  return slots;
+}
+
+interface PaginationProps {
+  page: number;
+  totalPages: number;
+  onPageChange: (page: number) => void;
+  /** 右侧的汇总文案，例如「共 42 个知识库」 */
+  summary?: React.ReactNode;
+  className?: string;
+}
+
+const arrowClass =
+  "flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition-colors hover:border-slate-300 hover:text-slate-900 disabled:cursor-not-allowed disabled:border-slate-100 disabled:text-slate-300 disabled:hover:border-slate-100";
+
+export function Pagination({
+  page,
+  totalPages,
+  onPageChange,
+  summary,
+  className,
+}: PaginationProps) {
+  if (totalPages <= 1) {
+    return summary ? (
+      <div className={cn("flex items-center justify-end", className)}>
+        <span className="text-xs text-slate-400">{summary}</span>
+      </div>
+    ) : null;
+  }
+
+  return (
+    <nav
+      aria-label="知识库分页"
+      className={cn("flex flex-wrap items-center justify-between gap-3", className)}
+    >
+      <span className="text-xs text-slate-400">{summary}</span>
+
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          className={arrowClass}
+          disabled={page <= 1}
+          aria-label="上一页"
+          onClick={() => onPageChange(page - 1)}
+        >
+          <ChevronLeft className="h-4 w-4" />
+        </button>
+
+        {pageSlots(page, totalPages).map((slot) =>
+          typeof slot === "number" ? (
+            <button
+              key={slot}
+              type="button"
+              aria-label={`第 ${slot} 页`}
+              aria-current={slot === page ? "page" : undefined}
+              onClick={() => onPageChange(slot)}
+              className={cn(
+                "h-8 min-w-8 rounded-lg px-2 text-sm transition-colors",
+                slot === page
+                  ? "bg-blue-600 font-semibold text-white shadow-sm"
+                  : "border border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900"
+              )}
+            >
+              {slot}
+            </button>
+          ) : (
+            <span key={slot.key} className="px-1 text-slate-300" aria-hidden>
+              …
+            </span>
+          )
+        )}
+
+        <button
+          type="button"
+          className={arrowClass}
+          disabled={page >= totalPages}
+          aria-label="下一页"
+          onClick={() => onPageChange(page + 1)}
+        >
+          <ChevronRight className="h-4 w-4" />
+        </button>
+      </div>
+    </nav>
+  );
+}

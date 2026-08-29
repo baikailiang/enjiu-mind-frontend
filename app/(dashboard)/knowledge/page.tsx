@@ -1,0 +1,724 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
+import Link from "next/link";
+import {
+  BookOpen,
+  FileText,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Pagination } from "@/components/ui/pagination";
+import { ICONS, KbIconDisplay } from "@/components/knowledge/kb-icon";
+import { KbStats, formatCompact } from "@/components/knowledge/kb-stats";
+import {
+  ApiError,
+  createKnowledgeBase,
+  deleteKnowledgeBase,
+  getKnowledgeBaseStats,
+  listKnowledgeBases,
+  updateKnowledgeBase,
+} from "@/lib/api";
+import {
+  invalidateKnowledgeBase,
+  prefetchKnowledgeBase,
+  setCachedKnowledgeBase,
+} from "@/lib/kb-cache";
+import { cn } from "@/lib/utils";
+import type {
+  KnowledgeBase,
+  KnowledgeBaseCreate,
+  KnowledgeBaseIcon,
+  KnowledgeBaseStats,
+} from "@/types/knowledge";
+
+/** 每页 12 个，正好铺满 2/3/4 列的栅格 */
+const PAGE_SIZE = 12;
+/** 搜索输入防抖，避免每敲一个字就打一次接口 */
+const SEARCH_DEBOUNCE = 300;
+
+// ── 工具函数 ──────────────────────────────────────────────────────────────────
+
+function formatDate(iso: string): string {
+  const d = new Date(iso);
+  const days = Math.floor((Date.now() - d.getTime()) / 86400000);
+  if (days <= 0) return "今天";
+  if (days === 1) return "昨天";
+  if (days < 7) return `${days} 天前`;
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
+    d.getDate()
+  ).padStart(2, "0")}`;
+}
+
+/** 图标决定卡片配色：颜色跟着知识库这个实体走，不跟它在列表里的位置走 */
+const ICON_THEME: Record<string, string> = {
+  Book: "bg-blue-50 text-blue-600",
+  GraduationCap: "bg-emerald-50 text-emerald-600",
+  Factory: "bg-amber-50 text-amber-600",
+  TrendingUp: "bg-rose-50 text-rose-600",
+  Link: "bg-cyan-50 text-cyan-600",
+  FileText: "bg-violet-50 text-violet-600",
+  Globe: "bg-sky-50 text-sky-600",
+};
+
+function iconTheme(icon?: string): string {
+  return (icon && ICON_THEME[icon]) || "bg-blue-50 text-blue-600";
+}
+
+// ── 新建 / 编辑弹窗 ───────────────────────────────────────────────────────────
+
+interface KbFormDialogProps {
+  /** null 表示新建，否则编辑这一个 */
+  kb: KnowledgeBase | null;
+  open: boolean;
+  onOpenChange: (v: boolean) => void;
+  /** 新建成功回调（参数为空）；编辑成功时带上更新后的知识库 */
+  onSaved: (updated?: KnowledgeBase) => void;
+}
+
+function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
+  const isEdit = kb !== null;
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [icon, setIcon] = useState<KnowledgeBaseIcon | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pending, startTransition] = useTransition();
+  const nameRef = useRef<HTMLInputElement>(null);
+  const pickerRef = useRef<HTMLDivElement>(null);
+
+  // 每次打开都按当前模式重置：编辑时回填，新建时清空
+  useEffect(() => {
+    if (!open) return;
+    setName(kb?.name ?? "");
+    setDescription(kb?.description ?? "");
+    setIcon(kb?.icon ?? null);
+    setError(null);
+    setPickerOpen(false);
+    setTimeout(() => nameRef.current?.focus(), 50);
+  }, [open, kb]);
+
+  useEffect(() => {
+    function handleClickOutside(e: MouseEvent) {
+      if (pickerRef.current && !pickerRef.current.contains(e.target as Node)) {
+        setPickerOpen(false);
+      }
+    }
+    if (pickerOpen) {
+      document.addEventListener("mousedown", handleClickOutside);
+      return () => document.removeEventListener("mousedown", handleClickOutside);
+    }
+  }, [pickerOpen]);
+
+  function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const trimmedName = name.trim();
+    const trimmedDesc = description.trim();
+    if (!trimmedName) {
+      setError("请输入知识库名称");
+      return;
+    }
+    if (!trimmedDesc) {
+      setError("请输入知识库描述");
+      return;
+    }
+    setError(null);
+    startTransition(async () => {
+      try {
+        if (kb) {
+          const updated = await updateKnowledgeBase(kb.id, {
+            name: trimmedName,
+            description: trimmedDesc,
+            icon,
+          });
+          onSaved(updated);
+        } else {
+          const payload: KnowledgeBaseCreate = {
+            name: trimmedName,
+            description: trimmedDesc,
+            ...(icon ? { icon } : {}),
+          };
+          await createKnowledgeBase(payload);
+          onSaved();
+        }
+      } catch (err) {
+        // 重名由后端返回 409，message 就是「已存在同名知识库「x」」，直接展示。
+        // 失败必须让用户看见：分页列表里塞一条本地假数据只会更迷惑。
+        setError(
+          err instanceof ApiError ? err.message : isEdit ? "保存失败，请重试" : "创建失败，请重试"
+        );
+        return;
+      }
+      onOpenChange(false);
+    });
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{isEdit ? "编辑知识库" : "创建知识库"}</DialogTitle>
+          <DialogDescription>
+            {isEdit
+              ? "修改名称、描述和图标。已导入的文档不受影响。"
+              : "填写基本信息后即可创建，文档可在知识库内上传。"}
+          </DialogDescription>
+        </DialogHeader>
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="kb-name">
+              名称 <span className="text-red-500">*</span>
+            </Label>
+            <div className="flex items-center gap-3">
+              <div className="relative" ref={pickerRef}>
+                <button
+                  type="button"
+                  onClick={() => setPickerOpen((v) => !v)}
+                  aria-label="选择图标"
+                  className="rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-400/40"
+                >
+                  <KbIconDisplay icon={icon ?? undefined} name={name} />
+                </button>
+                {pickerOpen && (
+                  <div className="absolute left-0 top-full z-50 mt-2 w-48 rounded-xl border border-slate-200 bg-white p-2 shadow-lg">
+                    <div className="grid grid-cols-4 gap-1">
+                      {ICONS.map(({ name: iconName, Icon }) => (
+                        <button
+                          key={iconName}
+                          type="button"
+                          onClick={() => {
+                            setIcon(iconName);
+                            setPickerOpen(false);
+                          }}
+                          className={cn(
+                            "flex h-9 w-9 items-center justify-center rounded-md transition-colors",
+                            icon === iconName
+                              ? "bg-blue-50 text-blue-600"
+                              : "text-slate-500 hover:bg-slate-50 hover:text-slate-700"
+                          )}
+                          title={iconName}
+                        >
+                          <Icon className="h-4 w-4" />
+                        </button>
+                      ))}
+                    </div>
+                    {icon && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIcon(null);
+                          setPickerOpen(false);
+                        }}
+                        className="mt-2 w-full rounded-md border-t border-slate-100 pt-2 text-xs text-slate-500 transition-colors hover:text-slate-700"
+                      >
+                        不用图标，用名称首字
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+              <Input
+                ref={nameRef}
+                id="kb-name"
+                placeholder="例如：客服知识库"
+                value={name}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  setError(null);
+                }}
+                className="h-9 flex-1 border-slate-200 bg-slate-50 text-sm focus-visible:border-blue-500 focus-visible:ring-blue-400/30"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="kb-desc">
+              描述 <span className="text-red-500">*</span>
+            </Label>
+            <textarea
+              id="kb-desc"
+              rows={2}
+              placeholder="简短描述这个知识库的用途"
+              value={description}
+              onChange={(e) => {
+                setDescription(e.target.value);
+                setError(null);
+              }}
+              className="w-full resize-none rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-400/30"
+            />
+          </div>
+
+          {error && <p className="text-xs text-red-500">{error}</p>}
+
+          <div className="flex justify-end gap-2 pt-1">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => onOpenChange(false)}
+              disabled={pending}
+            >
+              取消
+            </Button>
+            <Button
+              type="submit"
+              size="sm"
+              disabled={pending}
+              className="bg-blue-600 text-white hover:bg-blue-700"
+            >
+              {pending ? (isEdit ? "保存中…" : "创建中…") : isEdit ? "保存" : "创建"}
+            </Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ── 删除确认弹窗 ──────────────────────────────────────────────────────────────
+
+interface DeleteDialogProps {
+  kb: KnowledgeBase | null;
+  open: boolean;
+  onOpenChange: (v: boolean) => void;
+  onDeleted: () => void;
+}
+
+function DeleteDialog({ kb, open, onOpenChange, onDeleted }: DeleteDialogProps) {
+  const [error, setError] = useState<string | null>(null);
+  const [pending, startTransition] = useTransition();
+
+  useEffect(() => {
+    if (open) setError(null);
+  }, [open]);
+
+  function handleConfirm() {
+    if (!kb) return;
+    setError(null);
+    startTransition(async () => {
+      try {
+        await deleteKnowledgeBase(kb.id);
+      } catch (err) {
+        setError(err instanceof ApiError ? err.message : "删除失败，请重试");
+        return;
+      }
+      onDeleted();
+      onOpenChange(false);
+    });
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>删除知识库</DialogTitle>
+          <DialogDescription>
+            确定要删除「{kb?.name ?? ""}」吗？删除后无法恢复。
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-4">
+          {error && <p className="text-xs text-red-500">{error}</p>}
+
+          <div className="flex justify-end gap-2 pt-1">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => onOpenChange(false)}
+              disabled={pending}
+            >
+              取消
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={pending}
+              onClick={handleConfirm}
+              className="bg-red-600 text-white hover:bg-red-700"
+            >
+              {pending ? "删除中…" : "删除"}
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ── 知识库卡片 ────────────────────────────────────────────────────────────────
+
+function KbCard({
+  kb,
+  onEdit,
+  onDelete,
+}: {
+  kb: KnowledgeBase;
+  onEdit: (kb: KnowledgeBase) => void;
+  onDelete: (kb: KnowledgeBase) => void;
+}) {
+  /** 卡片整体是个链接，所以按钮必须自己吞掉点击，否则会跳详情页 */
+  function actionHandler(action: (kb: KnowledgeBase) => void) {
+    return (e: React.MouseEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      action(kb);
+    };
+  }
+
+  return (
+    <Link
+      href={`/knowledge/${kb.id}`}
+      prefetch
+      onMouseEnter={() => prefetchKnowledgeBase(kb.id)}
+      onFocus={() => prefetchKnowledgeBase(kb.id)}
+      className="group relative flex flex-col gap-4 rounded-2xl bg-white p-5 ring-1 ring-slate-200/70 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:ring-blue-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+    >
+      <div className="absolute right-2.5 top-2.5 flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+        <button
+          type="button"
+          onClick={actionHandler(onEdit)}
+          aria-label={`编辑 ${kb.name}`}
+          title="编辑"
+          className="rounded-md p-1.5 text-slate-400 transition-colors hover:bg-blue-50 hover:text-blue-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+        >
+          <Pencil className="h-4 w-4" />
+        </button>
+        <button
+          type="button"
+          onClick={actionHandler(onDelete)}
+          aria-label={`删除 ${kb.name}`}
+          title="删除"
+          className="rounded-md p-1.5 text-slate-400 transition-colors hover:bg-red-50 hover:text-red-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
+        >
+          <Trash2 className="h-4 w-4" />
+        </button>
+      </div>
+
+      <div className="flex items-start gap-3 pr-14">
+        <KbIconDisplay
+          icon={kb.icon}
+          name={kb.name}
+          className={cn("shrink-0 rounded-xl", iconTheme(kb.icon))}
+        />
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-semibold text-slate-800 transition-colors group-hover:text-blue-700">
+            {kb.name}
+          </p>
+          <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-500">
+            {kb.description || "暂无描述"}
+          </p>
+        </div>
+      </div>
+
+      <div className="mt-auto flex items-center justify-between border-t border-slate-100 pt-3 text-xs text-slate-500">
+        <span className="flex items-center gap-1.5">
+          <FileText className="h-3.5 w-3.5 text-slate-400" />
+          {formatCompact(kb.doc_count)} 个文档
+        </span>
+        <span className="text-slate-400">{formatDate(kb.updated_at)}</span>
+      </div>
+    </Link>
+  );
+}
+
+// ── 空状态 / 骨架屏 ───────────────────────────────────────────────────────────
+
+function EmptyState({ onCreateClick }: { onCreateClick: () => void }) {
+  return (
+    <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-200 bg-white/60 py-20 text-center">
+      <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-50">
+        <BookOpen className="h-7 w-7 text-blue-400" />
+      </div>
+      <p className="text-sm font-medium text-slate-700">还没有知识库</p>
+      <p className="mt-1 text-xs text-slate-400">创建第一个知识库，开始构建专属 AI 知识体系</p>
+      <Button
+        size="sm"
+        onClick={onCreateClick}
+        className="mt-5 bg-blue-600 text-white hover:bg-blue-700"
+      >
+        <Plus className="mr-1.5 h-3.5 w-3.5" />
+        创建知识库
+      </Button>
+    </div>
+  );
+}
+
+function NoResults({ keyword, onClear }: { keyword: string; onClear: () => void }) {
+  return (
+    <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-200 bg-white/60 py-20 text-center">
+      <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-50">
+        <Search className="h-6 w-6 text-slate-400" />
+      </div>
+      <p className="text-sm text-slate-600">
+        未找到与「<span className="font-medium text-slate-800">{keyword}</span>」相关的知识库
+      </p>
+      <Button variant="outline" size="sm" onClick={onClear} className="mt-5">
+        清除搜索
+      </Button>
+    </div>
+  );
+}
+
+function GridSkeleton() {
+  return (
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+      {Array.from({ length: 8 }).map((_, i) => (
+        <div key={i} className="h-[148px] animate-pulse rounded-2xl bg-slate-100" />
+      ))}
+    </div>
+  );
+}
+
+// ── 主页面 ────────────────────────────────────────────────────────────────────
+
+export default function KnowledgePage() {
+  const [items, setItems] = useState<KnowledgeBase[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  /** 输入框里的原始值 */
+  const [keywordInput, setKeywordInput] = useState("");
+  /** 防抖后真正发给接口的值 */
+  const [keyword, setKeyword] = useState("");
+  const [stats, setStats] = useState<KnowledgeBaseStats | null>(null);
+  const [listLoaded, setListLoaded] = useState(false);
+  const [listBusy, setListBusy] = useState(false);
+  const [statsBusy, setStatsBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [editingKb, setEditingKb] = useState<KnowledgeBase | null>(null);
+  const [deletingKb, setDeletingKb] = useState<KnowledgeBase | null>(null);
+  /** 自增一次强制重新拉取（增删之后用） */
+  const [reloadKey, setReloadKey] = useState(0);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setKeyword(keywordInput.trim()), SEARCH_DEBOUNCE);
+    return () => clearTimeout(timer);
+  }, [keywordInput]);
+
+  // 换关键词后旧页码没有意义
+  useEffect(() => {
+    setPage(1);
+  }, [keyword]);
+
+  const loadList = useCallback(async () => {
+    setListBusy(true);
+    try {
+      const res = await listKnowledgeBases({
+        keyword: keyword || undefined,
+        page,
+        page_size: PAGE_SIZE,
+      });
+      setItems(res.items);
+      setTotal(res.total);
+      setError(null);
+    } catch (err) {
+      setItems([]);
+      setTotal(0);
+      setError(err instanceof ApiError ? err.message : "加载知识库列表失败");
+    } finally {
+      setListBusy(false);
+      setListLoaded(true);
+    }
+    // reloadKey 只用来触发重跑
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [keyword, page, reloadKey]);
+
+  const loadStats = useCallback(async () => {
+    setStatsBusy(true);
+    try {
+      setStats(await getKnowledgeBaseStats());
+    } catch {
+      // 概览拉不到不该挡住列表，保持上一次的数字
+    } finally {
+      setStatsBusy(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reloadKey]);
+
+  useEffect(() => {
+    void loadList();
+  }, [loadList]);
+
+  useEffect(() => {
+    void loadStats();
+  }, [loadStats]);
+
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+
+  // 删掉最后一条后当前页会空掉，回退到有内容的那一页
+  useEffect(() => {
+    if (page > totalPages) setPage(totalPages);
+  }, [page, totalPages]);
+
+  /** 新建成功：清掉搜索并回到第一页，新知识库排在最前面所以一定看得见 */
+  function handleCreated() {
+    setKeywordInput("");
+    setKeyword("");
+    setPage(1);
+    setReloadKey((k) => k + 1);
+  }
+
+  /** 删除成功：留在当前筛选和页码上重新拉一次，让后面的数据补上来 */
+  function handleDeleted() {
+    if (deletingKb) invalidateKnowledgeBase(deletingKb.id);
+    setReloadKey((k) => k + 1);
+  }
+
+  /** 编辑成功：刷新缓存里的详情，列表和概览（最近更新会变）一起重拉 */
+  function handleUpdated(updated?: KnowledgeBase) {
+    if (updated) setCachedKnowledgeBase(updated.id, updated);
+    setReloadKey((k) => k + 1);
+  }
+
+  return (
+    <div className="flex h-full flex-col gap-6">
+      {/* 标题 + 筛选行：筛选控件统一放在它作用范围之上 */}
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex items-center gap-3">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
+            <BookOpen className="h-6 w-6" />
+          </div>
+          <div className="min-w-0">
+            <h1 className="whitespace-nowrap text-2xl font-bold tracking-tight text-slate-900">
+              智库空间
+            </h1>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-3">
+          <div className="relative w-full sm:w-64">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            {/* 用 text 而不是 search：否则浏览器会再画一个自带的清除按钮 */}
+            <input
+              type="text"
+              placeholder="搜索知识库…"
+              value={keywordInput}
+              onChange={(e) => setKeywordInput(e.target.value)}
+              className="h-10 w-full rounded-xl border border-slate-200 bg-white pl-9 pr-9 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
+            />
+            {keywordInput && (
+              <button
+                type="button"
+                aria-label="清除搜索"
+                onClick={() => setKeywordInput("")}
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+          <Button
+            size="sm"
+            onClick={() => setDialogOpen(true)}
+            className="h-10 shrink-0 rounded-xl bg-blue-600 px-4 text-white shadow-sm hover:bg-blue-700"
+          >
+            <Plus className="mr-1.5 h-4 w-4" />
+            创建知识库
+          </Button>
+        </div>
+      </div>
+
+      {/* 概览：数字来自聚合接口，覆盖全量而不是当前页 */}
+      <KbStats stats={stats} refreshing={statsBusy} />
+
+      {/* 列表 */}
+      <div className="flex flex-1 flex-col gap-4">
+        {!listLoaded ? (
+          <GridSkeleton />
+        ) : error ? (
+          <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-rose-200 bg-rose-50/40 py-20 text-center">
+            <p className="text-sm text-slate-700">{error}</p>
+            <Button
+              variant="outline"
+              size="sm"
+              className="mt-5"
+              onClick={() => setReloadKey((k) => k + 1)}
+            >
+              重新加载
+            </Button>
+          </div>
+        ) : total === 0 ? (
+          keyword ? (
+            <NoResults keyword={keyword} onClear={() => setKeywordInput("")} />
+          ) : (
+            <EmptyState onCreateClick={() => setDialogOpen(true)} />
+          )
+        ) : (
+          <>
+            {/* 翻页时保留上一页内容并降透明度，不闪骨架屏、不跳布局 */}
+            <div
+              className={cn(
+                "grid grid-cols-1 gap-4 transition-opacity sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4",
+                listBusy && "pointer-events-none opacity-60"
+              )}
+            >
+              {items.map((kb) => (
+                <KbCard
+                  key={kb.id}
+                  kb={kb}
+                  onEdit={setEditingKb}
+                  onDelete={setDeletingKb}
+                />
+              ))}
+            </div>
+
+            <Pagination
+              page={page}
+              totalPages={totalPages}
+              onPageChange={setPage}
+              summary={`共 ${total} 个知识库`}
+              className="pt-2"
+            />
+          </>
+        )}
+      </div>
+
+      <KbFormDialog
+        kb={null}
+        open={dialogOpen}
+        onOpenChange={setDialogOpen}
+        onSaved={handleCreated}
+      />
+
+      <KbFormDialog
+        kb={editingKb}
+        open={editingKb !== null}
+        onOpenChange={(v) => {
+          if (!v) setEditingKb(null);
+        }}
+        onSaved={handleUpdated}
+      />
+
+      <DeleteDialog
+        kb={deletingKb}
+        open={deletingKb !== null}
+        onOpenChange={(v) => {
+          if (!v) setDeletingKb(null);
+        }}
+        onDeleted={handleDeleted}
+      />
+    </div>
+  );
+}
+
+
+
+
+
+
+
