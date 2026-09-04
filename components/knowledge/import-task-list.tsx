@@ -73,7 +73,7 @@ function formatDateTime(iso: string): string {
 function StatusCell({ status }: { status: ImportTaskStatus }) {
   if (isImportTaskRunning(status)) {
     return (
-      <span className="flex items-center gap-1.5 text-sm text-blue-600">
+      <span className="flex items-center gap-1.5 text-sm text-brand-700">
         <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden />
         导入中
       </span>
@@ -155,10 +155,10 @@ function DeleteTaskDialog({
             </Button>
             <Button
               type="button"
+              variant="destructive"
               size="sm"
               disabled={pending}
               onClick={handleConfirm}
-              className="bg-red-600 text-white hover:bg-red-700"
             >
               {pending ? "删除中…" : "删除"}
             </Button>
@@ -234,7 +234,7 @@ export function ImportTaskList({
     return (
       <div className="space-y-2">
         {Array.from({ length: 3 }).map((_, i) => (
-          <div key={i} className="h-12 animate-pulse rounded-xl bg-slate-100" />
+          <div key={i} className="skeleton-block h-12 rounded-xl" />
         ))}
       </div>
     );
@@ -259,7 +259,7 @@ export function ImportTaskList({
   return (
     <div className="flex h-full flex-col">
       <div className="mb-3 flex items-center justify-between">
-        <h3 className="text-sm font-semibold text-slate-800">导入任务</h3>
+        <h3 className="text-sm font-semibold text-brand-800">导入任务</h3>
         <span className="text-xs text-slate-400">共 {total} 条</span>
       </div>
 
@@ -267,7 +267,7 @@ export function ImportTaskList({
       <div
         className={cn(
           GRID_COLS,
-          "border-b border-slate-100 px-3 pb-2.5 text-xs font-medium text-slate-400"
+          "border-b border-brand-100/80 px-3 pb-2.5 text-xs font-medium text-slate-400"
         )}
       >
         <span>文件</span>
@@ -277,11 +277,11 @@ export function ImportTaskList({
         <span className="text-right">操作</span>
       </div>
 
-      <ul className="divide-y divide-slate-100">
+      <ul className="divide-y divide-brand-100/70">
         {items.map((task) => (
           <li
             key={task.task_id}
-            className={cn(GRID_COLS, "group/row px-3 py-2.5 transition-colors hover:bg-slate-50/70")}
+            className={cn(GRID_COLS, "group/row px-3 py-2.5 transition-colors hover:bg-white/60")}
           >
             <div className="flex min-w-0 items-center gap-2">
               <FileText className="h-4 w-4 shrink-0 text-slate-400" />
@@ -328,7 +328,7 @@ export function ImportTaskList({
       </ul>
 
       {totalPages > 1 && (
-        <div className="mt-4 flex items-center justify-end gap-2 border-t border-slate-100 pt-4">
+        <div className="mt-4 flex items-center justify-end gap-2 border-t border-brand-100/80 pt-4">
           <span className="mr-1 text-xs text-slate-400">
             第 {page} / {totalPages} 页
           </span>

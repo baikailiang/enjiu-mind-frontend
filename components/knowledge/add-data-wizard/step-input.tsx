@@ -16,12 +16,13 @@ import {
   Presentation,
   Link,
   Globe,
+  Sparkles,
 } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { WizardFormData, WizardFile, FileType, WizardControl } from "./types";
-import { fileToWizardFile, formatFileSize, ACCEPTED_FILE_TYPES, MAX_FILE_SIZES, supportedFormatsHint, validateFile, type FileValidationError } from "./utils";
+import { fileToWizardFile, formatFileSize, ACCEPTED_FILE_TYPES, MAX_FILE_SIZES, extensionsByType, supportedExtensionCount, validateFile, type FileValidationError } from "./utils";
 
 interface StepInputProps {
   control: WizardControl;
@@ -33,13 +34,149 @@ function sizeLimitLabel(bytes: number): string {
   return formatFileSize(bytes).replace(/\.0+(?= )/, "");
 }
 
+/**
+ * 四类模态的支持情况。格式列表与扩展名总数都从 utils 的白名单推导，
+ * 以后加格式只改白名单一处；「能力」那一行写的是后端真实会做的事。
+ */
+const MODALITY_CHIP_LIMIT = 6;
+
+const MODALITIES: {
+  key: string;
+  label: string;
+  icon: React.ReactNode;
+  types: FileType[];
+  limitType: FileType;
+  ability: string;
+  accent: string;
+  chip: string;
+}[] = [
+  {
+    key: "doc",
+    label: "文档",
+    icon: <FileText className="h-5 w-5" />,
+    types: ["pdf", "word", "ppt", "sheet", "text"],
+    limitType: "pdf",
+    ability: "版面 · 表格 · 配图 OCR · 学术公式",
+    accent: "from-blue-500 to-indigo-500",
+    chip: "bg-blue-50 text-blue-700",
+  },
+  {
+    key: "image",
+    label: "图片",
+    icon: <FileImage className="h-5 w-5" />,
+    types: ["image"],
+    limitType: "image",
+    ability: "OCR 取字 · 视觉描述",
+    accent: "from-emerald-500 to-teal-500",
+    chip: "bg-emerald-50 text-emerald-700",
+  },
+  {
+    key: "audio",
+    label: "音频",
+    icon: <FileAudio className="h-5 w-5" />,
+    types: ["audio"],
+    limitType: "audio",
+    ability: "语音转写 · 说话人识别",
+    accent: "from-violet-500 to-purple-500",
+    chip: "bg-violet-50 text-violet-700",
+  },
+  {
+    key: "video",
+    label: "视频",
+    icon: <Film className="h-5 w-5" />,
+    types: ["video"],
+    limitType: "video",
+    ability: "转写 · 画面理解 · 时间点定位",
+    accent: "from-amber-500 to-orange-500",
+    chip: "bg-amber-50 text-amber-700",
+  },
+];
+
+/** 按模态展示支持的格式与大小上限，突出「四类模态都能吃」这件事 */
+function ModalitySupport() {
+  const grouped = extensionsByType();
+
+  return (
+    <div className="glass-panel p-4">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-brand-600 to-brand-500 px-2.5 py-1 text-xs font-semibold text-white shadow-sm">
+          <Sparkles className="h-3.5 w-3.5" />
+          多模态知识入库
+        </span>
+        <span className="text-xs text-slate-500">
+          文档 · 图片 · 音频 · 视频 四类共 {supportedExtensionCount()} 种格式，
+          上传后自动识别类型并选择解析方式
+        </span>
+      </div>
+
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+        {MODALITIES.map((modality) => {
+          const formats = modality.types.flatMap((t) => grouped[t] ?? []);
+          return (
+            <div
+              key={modality.key}
+              className="group relative overflow-hidden rounded-xl border border-white/60 bg-white/70 p-3 transition-all duration-200 hover:-translate-y-0.5 hover:bg-white/90 hover:shadow-warm"
+            >
+              {/* 顶部一道渐变色条，四类各一色，扫一眼就能区分 */}
+              <span
+                className={`absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r ${modality.accent}`}
+                aria-hidden
+              />
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`inline-flex rounded-md bg-gradient-to-br ${modality.accent} p-1.5 text-white shadow-sm`}
+                  >
+                    {modality.icon}
+                  </span>
+                  <span className="text-sm font-semibold text-slate-800">
+                    {modality.label}
+                  </span>
+                </div>
+                <span className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${modality.chip}`}>
+                  ≤ {sizeLimitLabel(MAX_FILE_SIZES[modality.limitType])}
+                </span>
+              </div>
+
+              <p className="mt-2 text-[11px] font-medium leading-relaxed text-slate-500">
+                {modality.ability}
+              </p>
+
+              <div className="mt-2 flex flex-wrap gap-1">
+                {formats.slice(0, MODALITY_CHIP_LIMIT).map((format) => (
+                  <span
+                    key={format}
+                    className="rounded bg-brand-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 transition-colors group-hover:bg-brand-100/70"
+                  >
+                    {format}
+                  </span>
+                ))}
+                {formats.length > MODALITY_CHIP_LIMIT && (
+                  // 文档类扩展名多（MD/MARKDOWN、HTML/HTM/XHTML 这种同义名），
+                  // 全铺开会很杂，收进一个 +N 里，鼠标悬停能看全
+                  <span
+                    title={formats.slice(MODALITY_CHIP_LIMIT).join("、")}
+                    className="cursor-help rounded bg-brand-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-500"
+                  >
+                    +{formats.length - MODALITY_CHIP_LIMIT}
+                  </span>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function FileIcon({ type }: { type: FileType }) {
   const cls = "h-5 w-5";
   switch (type) {
     case "pdf":
       return <FileText className={`${cls} text-red-500`} />;
     case "word":
-      return <FileText className={`${cls} text-blue-500`} />;
+      return <FileText className={`${cls} text-sky-600`} />;
     case "ppt":
       return <Presentation className={`${cls} text-orange-500`} />;
     case "sheet":
@@ -82,9 +219,9 @@ function VideoModeSelector({ control, setValue }: StepInputProps) {
   const interval = useWatch({ control, name: "advanced.videoSampleRate" });
 
   return (
-    <div className="space-y-3 rounded-lg border border-purple-100 bg-purple-50/40 p-4">
+    <div className="space-y-3 rounded-xl border border-violet-200/60 bg-violet-50/40 p-4 backdrop-blur-sm">
       <div className="flex items-center gap-2">
-        <Film className="h-4 w-4 text-purple-500" />
+        <Film className="h-4 w-4 text-violet-500" />
         <p className="text-sm font-medium text-slate-700">视频导入模式</p>
       </div>
 
@@ -100,11 +237,11 @@ function VideoModeSelector({ control, setValue }: StepInputProps) {
               onClick={() => setValue("advanced.videoMode", opt.value, { shouldValidate: true })}
               className={`rounded-lg border p-3 text-left transition-colors ${
                 active
-                  ? "border-purple-500 bg-white ring-1 ring-purple-500"
-                  : "border-slate-200 bg-white hover:border-purple-300"
+                  ? "border-violet-400 bg-white ring-1 ring-violet-400"
+                  : "border-white/70 bg-white/70 hover:border-violet-300 hover:bg-white"
               }`}
             >
-              <p className={`text-sm font-medium ${active ? "text-purple-700" : "text-slate-700"}`}>
+              <p className={`text-sm font-medium ${active ? "text-violet-700" : "text-slate-700"}`}>
                 {opt.title}
               </p>
               <p className="mt-1 text-xs text-slate-500">{opt.desc}</p>
@@ -115,7 +252,7 @@ function VideoModeSelector({ control, setValue }: StepInputProps) {
       </div>
 
       {videoMode === "deep" && (
-        <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-white p-3">
+        <div className="flex items-center justify-between rounded-xl border border-white/70 bg-white/80 p-3">
           <Label htmlFor="video-frame-interval" className="text-sm text-slate-600">
             抽帧间隔：每 {interval} 秒一帧
           </Label>
@@ -131,7 +268,7 @@ function VideoModeSelector({ control, setValue }: StepInputProps) {
                 shouldValidate: true,
               })
             }
-            className="w-32 accent-purple-500"
+            className="w-32 accent-violet-500"
           />
         </div>
       )}
@@ -205,8 +342,8 @@ export function StepInput({ control, setValue }: StepInputProps) {
           onClick={() => switchMode("file")}
           className={`flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-medium transition-colors ${
             mode === "file"
-              ? "bg-blue-50 text-blue-600 ring-1 ring-blue-200"
-              : "bg-slate-50 text-slate-500 hover:bg-slate-100"
+              ? "bg-brand-100 text-brand-800 ring-1 ring-brand-200"
+              : "bg-white/60 text-slate-500 hover:bg-white/85 hover:text-brand-700"
           }`}
         >
           <UploadCloud className="h-4 w-4" />
@@ -217,8 +354,8 @@ export function StepInput({ control, setValue }: StepInputProps) {
           onClick={() => switchMode("url")}
           className={`flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-medium transition-colors ${
             mode === "url"
-              ? "bg-blue-50 text-blue-600 ring-1 ring-blue-200"
-              : "bg-slate-50 text-slate-500 hover:bg-slate-100"
+              ? "bg-brand-100 text-brand-800 ring-1 ring-brand-200"
+              : "bg-white/60 text-slate-500 hover:bg-white/85 hover:text-brand-700"
           }`}
         >
           <Link className="h-4 w-4" />
@@ -244,26 +381,17 @@ export function StepInput({ control, setValue }: StepInputProps) {
               onClick={() => inputRef.current?.click()}
               className={`flex cursor-pointer flex-col items-center justify-center border-2 border-dashed p-8 transition-colors ${
                 dragOver
-                  ? "border-blue-500 bg-blue-50/50"
-                  : "border-slate-200 bg-slate-50 hover:border-blue-400 hover:bg-blue-50/30"
+                  ? "border-brand-500 bg-brand-50/80"
+                  : "border-brand-200 bg-white/50 hover:border-brand-400 hover:bg-brand-50/50"
               }`}
             >
-              <UploadCloud className="mb-3 h-10 w-10 text-blue-500" />
+              <UploadCloud className="mb-3 h-10 w-10 text-brand-500" />
               <p className="text-sm font-medium text-slate-700">
                 拖拽文件到此处，或点击上传
               </p>
-              <div className="mt-2 text-center text-xs leading-relaxed">
-                <p className="text-slate-600">
-                  <span className="font-bold">支持格式：</span>
-                  {supportedFormatsHint()}
-                </p>
-                <p className="mt-1 italic text-slate-400">
-                  图片单个不超过 {sizeLimitLabel(MAX_FILE_SIZES.image)}，
-                  文档不超过 {sizeLimitLabel(MAX_FILE_SIZES.pdf)}，
-                  音频不超过 {sizeLimitLabel(MAX_FILE_SIZES.audio)}，
-                  视频不超过 {sizeLimitLabel(MAX_FILE_SIZES.video)}。
-                </p>
-              </div>
+              <p className="mt-1.5 text-xs text-slate-400">
+                可一次混传多种类型，系统按文件类型自动选择解析方式
+              </p>
               <input
                 ref={inputRef}
                 type="file"
@@ -275,6 +403,9 @@ export function StepInput({ control, setValue }: StepInputProps) {
             </Card>
           </div>
 
+          {/* 支持的模态与格式 */}
+          <ModalitySupport />
+
           {/* 文件列表 */}
           {files.length > 0 && (
             <div className="space-y-2">
@@ -283,7 +414,7 @@ export function StepInput({ control, setValue }: StepInputProps) {
                 {files.map((file) => (
                   <div
                     key={file.id}
-                    className="flex items-center gap-3 rounded-lg border border-slate-100 bg-white p-2.5 shadow-sm"
+                    className="glass-inset flex items-center gap-3 p-2.5"
                   >
                     {file.preview ? (
                       // eslint-disable-next-line @next/next/no-img-element
@@ -329,7 +460,7 @@ export function StepInput({ control, setValue }: StepInputProps) {
                 {rejectedFiles.map((err, idx) => (
                   <div
                     key={`${err.fileName}-${idx}`}
-                    className="flex items-center gap-3 rounded-lg border border-red-200 bg-red-50 p-2.5"
+                    className="flex items-center gap-3 rounded-xl border border-red-200/80 bg-red-50/70 p-2.5 backdrop-blur-sm"
                   >
                     <AlertCircle className="h-5 w-5 shrink-0 text-red-500" />
                     <div className="min-w-0 flex-1">
@@ -357,16 +488,16 @@ export function StepInput({ control, setValue }: StepInputProps) {
       )}
 
       {mode === "url" && (
-        <div className="space-y-3 rounded-xl border border-slate-100 bg-white p-5 shadow-sm">
+        <div className="glass-panel space-y-3 p-5">
           <div className="flex items-center gap-2">
-            <Globe className="h-5 w-5 text-blue-500" />
+            <Globe className="h-5 w-5 text-brand-600" />
             <Label className="text-base font-medium text-slate-700">网页链接</Label>
           </div>
           <Input
             placeholder="https://example.com 或 https://example.com/news/"
             value={url}
             onChange={(e) => setValue("url", e.target.value, { shouldValidate: true })}
-            className="h-10 border-slate-200 bg-slate-50 text-sm placeholder:text-slate-300 focus-visible:border-blue-500"
+            className="h-10 text-sm"
           />
           <p className="text-sm text-slate-400">
             输入目标网页链接，下一步可配置抓取策略与解析参数

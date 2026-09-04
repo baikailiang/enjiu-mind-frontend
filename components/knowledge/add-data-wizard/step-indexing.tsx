@@ -95,7 +95,7 @@ function TooltipInfo({ text }: { text: string }) {
     <TooltipProvider delayDuration={100}>
       <Tooltip>
         <TooltipTrigger asChild>
-          <button type="button" className="ml-1 inline-flex text-slate-400 hover:text-blue-500">
+          <button type="button" className="ml-1 inline-flex text-slate-400 hover:text-brand-600">
             <Info className="h-3.5 w-3.5" />
           </button>
         </TooltipTrigger>
@@ -153,7 +153,7 @@ function NumberInput({
       value={displayValue}
       onChange={handleChange}
       onBlur={handleBlur}
-      className={cn("h-8 w-24 bg-slate-50 text-sm", className)}
+      className={cn("h-8 w-24 text-sm", className)}
     />
   );
 }
@@ -183,8 +183,8 @@ function SensitivitySlider({
             type="button"
             onClick={() => onChange(s)}
             className={cn(
-              "rounded px-2 py-1 transition-colors hover:bg-slate-100",
-              value === s ? "font-medium text-blue-600" : "text-slate-400"
+              "rounded px-2 py-1 transition-colors hover:bg-white/70",
+              value === s ? "font-medium text-brand-700" : "text-slate-400"
             )}
           >
             {SENSITIVITY_LABELS[s]}
@@ -244,7 +244,7 @@ export function StepIndexing({ control, setValue }: StepIndexingProps) {
     <div className="space-y-6">
       {/* 分块策略 */}
       <div className="space-y-3">
-        <Label className="text-base font-medium text-slate-800">分块策略</Label>
+        <Label className="text-base font-medium text-brand-800">分块策略</Label>
         <div
           className={cn(
             "grid gap-3",
@@ -263,13 +263,13 @@ export function StepIndexing({ control, setValue }: StepIndexingProps) {
                 className={cn(
                   "cursor-pointer p-4 transition-all duration-200 hover:shadow-md",
                   selected
-                    ? "border-2 border-blue-500 bg-blue-50/60"
-                    : "border border-slate-100 bg-white hover:border-blue-200"
+                    ? "border-2 border-brand-500 bg-brand-50"
+                    : "border border-white/60 bg-white/70 hover:border-brand-300 hover:bg-white/90"
                 )}
               >
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-slate-800">{opt.label}</span>
-                  {selected && <Check className="h-4 w-4 text-blue-500" />}
+                  {selected && <Check className="h-4 w-4 text-brand-600" />}
                 </div>
                 <p className="mt-1 text-xs text-slate-500">{opt.desc}</p>
               </Card>
@@ -282,16 +282,16 @@ export function StepIndexing({ control, setValue }: StepIndexingProps) {
       <AnimatePresence initial={false} mode="wait">
         {chunkStrategy === "semantic" && (
           <motion.div key="semantic" {...panelVariants} className="overflow-hidden">
-            <Card className="border-slate-100 bg-white p-4 shadow-sm">
+            <Card className="p-4">
               <h4 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-800">
-                <Info className="h-4 w-4 text-blue-500" />
+                <Info className="h-4 w-4 text-brand-600" />
                 语义切分参数
               </h4>
               <div className="space-y-4">
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <Label className="text-sm text-slate-600">语义灵敏度</Label>
-                    <span className="text-sm font-medium text-blue-600">
+                    <span className="text-sm font-medium text-brand-700">
                       {SENSITIVITY_LABELS[semanticSensitivity]}
                     </span>
                   </div>
@@ -301,7 +301,7 @@ export function StepIndexing({ control, setValue }: StepIndexingProps) {
                   />
                   <p className="text-xs text-slate-400">{SENSITIVITY_DESC[semanticSensitivity]}</p>
                 </div>
-                <div className="flex items-center justify-between rounded-lg border border-slate-100 p-3">
+                <div className="glass-inset flex items-center justify-between p-3">
                   <div className="flex items-center">
                     <Label className="text-sm text-slate-600">最大字数限制</Label>
                     <TooltipInfo text="单个语义块允许的最大字数，超过后会强制切分" />
@@ -321,13 +321,13 @@ export function StepIndexing({ control, setValue }: StepIndexingProps) {
 
         {chunkStrategy === "timeline" && (
           <motion.div key="timeline" {...panelVariants} className="overflow-hidden">
-            <Card className="border-slate-100 bg-white p-4 shadow-sm">
+            <Card className="p-4">
               <h4 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-800">
-                <Info className="h-4 w-4 text-blue-500" />
+                <Info className="h-4 w-4 text-brand-600" />
                 时间轴切分参数
               </h4>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="flex items-center justify-between rounded-lg border border-slate-100 p-3">
+                <div className="glass-inset flex items-center justify-between p-3">
                   <div className="flex items-center">
                     <Label className="text-sm text-slate-600">时间间隔（秒）</Label>
                     <TooltipInfo text="每隔多少秒将音视频切分为一个独立段落" />
@@ -340,7 +340,7 @@ export function StepIndexing({ control, setValue }: StepIndexingProps) {
                     defaultValue={30}
                   />
                 </div>
-                <div className="flex items-center justify-between rounded-lg border border-slate-100 p-3">
+                <div className="glass-inset flex items-center justify-between p-3">
                   <div className="flex items-center">
                     <Label className="text-sm text-slate-600">重叠时间（秒）</Label>
                     <TooltipInfo text="相邻两个段落之间重叠的秒数，保证上下文连贯" />
@@ -360,13 +360,13 @@ export function StepIndexing({ control, setValue }: StepIndexingProps) {
 
         {chunkStrategy === "fixed" && (
           <motion.div key="fixed" {...panelVariants} className="overflow-hidden">
-            <Card className="border-slate-100 bg-white p-4 shadow-sm">
+            <Card className="p-4">
               <h4 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-800">
-                <Info className="h-4 w-4 text-blue-500" />
+                <Info className="h-4 w-4 text-brand-600" />
                 固定长度切分参数
               </h4>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="flex items-center justify-between rounded-lg border border-slate-100 p-3">
+                <div className="glass-inset flex items-center justify-between p-3">
                   <div className="flex items-center">
                     <Label className="text-sm text-slate-600">分段长度</Label>
                     <TooltipInfo text="每个文本块固定包含的字符数" />
@@ -379,7 +379,7 @@ export function StepIndexing({ control, setValue }: StepIndexingProps) {
                     defaultValue={512}
                   />
                 </div>
-                <div className="flex items-center justify-between rounded-lg border border-slate-100 p-3">
+                <div className="glass-inset flex items-center justify-between p-3">
                   <div className="flex items-center">
                     <Label className="text-sm text-slate-600">重叠字数</Label>
                     <TooltipInfo text="相邻两个文本块之间重叠的字符数，用于保留上下文" />
@@ -399,13 +399,13 @@ export function StepIndexing({ control, setValue }: StepIndexingProps) {
 
         {chunkStrategy === "qa" && (
           <motion.div key="qa" {...panelVariants} className="overflow-hidden">
-            <Card className="border-slate-100 bg-white p-4 shadow-sm">
+            <Card className="p-4">
               <h4 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-800">
-                <Info className="h-4 w-4 text-blue-500" />
+                <Info className="h-4 w-4 text-brand-600" />
                 问答对切分参数
               </h4>
               <div className="space-y-3">
-                <div className="flex items-center justify-between rounded-lg border border-slate-100 p-3">
+                <div className="glass-inset flex items-center justify-between p-3">
                   <div className="flex items-center">
                     <Label className="text-sm text-slate-600">问答识别模式</Label>
                     <TooltipInfo text="选择识别文档中问答结构的方式" />
@@ -414,7 +414,7 @@ export function StepIndexing({ control, setValue }: StepIndexingProps) {
                     value={qaMode}
                     onValueChange={(v) => setValue("qaMode", v as QaMode, { shouldValidate: true })}
                   >
-                    <SelectTrigger className="h-8 w-44 bg-white text-sm">
+                    <SelectTrigger className="h-8 w-44 text-sm">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -437,12 +437,12 @@ export function StepIndexing({ control, setValue }: StepIndexingProps) {
 
       {/* 向量模型 */}
       <div className="space-y-2">
-        <Label className="text-base font-medium text-slate-800">向量模型</Label>
+        <Label className="text-base font-medium text-brand-800">向量模型</Label>
         <Select
           value={embeddingModel}
           onValueChange={(v) => setValue("embeddingModel", v, { shouldValidate: true })}
         >
-          <SelectTrigger className="h-10 bg-white text-sm">
+          <SelectTrigger className="h-10 text-sm">
             <SelectValue placeholder="选择 Embedding 模型" />
           </SelectTrigger>
           <SelectContent>
@@ -459,7 +459,7 @@ export function StepIndexing({ control, setValue }: StepIndexingProps) {
       {/* 高级设置 */}
       <div className="space-y-3">
         <div className="flex items-center gap-2">
-          <Label className="text-base font-medium text-slate-800">高级设置</Label>
+          <Label className="text-base font-medium text-brand-800">高级设置</Label>
           <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700">
             <Sparkles className="h-3 w-3" />
             付费功能
@@ -473,8 +473,8 @@ export function StepIndexing({ control, setValue }: StepIndexingProps) {
               className={cn(
                 "cursor-pointer border p-4 transition-all duration-200 hover:shadow-md",
                 metadataMap[opt.field]
-                  ? "border-amber-400 bg-amber-50/40"
-                  : "border-slate-100 bg-white hover:border-amber-200"
+                  ? "border-amber-300 bg-amber-50/60"
+                  : "border-white/60 bg-white/70 hover:border-amber-200 hover:bg-white/90"
               )}
             >
               <div className="flex items-center justify-between">

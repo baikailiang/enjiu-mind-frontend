@@ -107,21 +107,21 @@ export function AddDataWizard({ open, onOpenChange, kbId, onImported }: AddDataW
 
   return (
     <Dialog open={open} onOpenChange={handleClose}>
-      <DialogContent className="flex max-h-[85vh] max-w-5xl flex-col overflow-hidden border-slate-100 p-0">
-        <div className="relative border-b border-slate-100 px-8 py-5">
-          <div className="absolute left-0 top-0 h-full w-1.5 rounded-l-xl bg-blue-600" />
+      <DialogContent className="flex max-h-[85vh] max-w-5xl flex-col overflow-hidden p-0">
+        <div className="relative border-b border-brand-100/80 px-8 py-5">
+          <div className="absolute left-0 top-0 h-full w-1.5 rounded-l-2xl bg-brand-600" />
           <div className="flex items-center gap-3 pl-2">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
+            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-brand-100 text-brand-700">
               <BookOpen className="h-5 w-5" />
             </div>
-            <DialogTitle className="text-lg font-semibold text-slate-900">
+            <DialogTitle className="text-lg font-semibold text-brand-800">
               导入知识向导
             </DialogTitle>
           </div>
         </div>
 
         {/* 步骤指示器 */}
-        <div className="shrink-0 bg-slate-50 px-8 py-5">
+        <div className="shrink-0 border-b border-brand-100/60 bg-white/40 px-8 py-5">
           <div className="flex items-center justify-between">
             {STEPS.map((s, idx) => {
               const active = idx === step;
@@ -132,10 +132,10 @@ export function AddDataWizard({ open, onOpenChange, kbId, onImported }: AddDataW
                     <div
                       className={`flex h-9 w-9 items-center justify-center rounded-full text-sm font-semibold transition-colors ${
                         active
-                          ? "bg-blue-600 text-white"
+                          ? "bg-brand-600 text-white shadow-sm"
                           : completed
-                          ? "bg-blue-100 text-blue-600"
-                          : "bg-white text-slate-400 border border-slate-200"
+                          ? "bg-brand-100 text-brand-700"
+                          : "border border-brand-200/70 bg-white/70 text-slate-400"
                       }`}
                     >
                       {completed ? (
@@ -152,14 +152,14 @@ export function AddDataWizard({ open, onOpenChange, kbId, onImported }: AddDataW
                     </div>
                     <span
                       className={`mt-2 text-sm font-medium ${
-                        active ? "text-blue-600" : "text-slate-500"
+                        active ? "text-brand-700" : "text-slate-500"
                       }`}
                     >
                       {s.title}
                     </span>
                   </div>
                   {idx < STEPS.length - 1 && (
-                    <div className="mx-3 h-px flex-1 bg-slate-200" />
+                    <div className="mx-3 h-px flex-1 bg-brand-200/70" />
                   )}
                 </div>
               );
@@ -200,7 +200,7 @@ export function AddDataWizard({ open, onOpenChange, kbId, onImported }: AddDataW
         )}
 
         {/* 底部操作 */}
-        <div className="shrink-0 flex items-center justify-between border-t border-slate-100 px-8 py-4">
+        <div className="shrink-0 flex items-center justify-between border-t border-brand-100/80 px-8 py-4">
           {step > 0 ? (
             <Button
               type="button"
@@ -216,12 +216,7 @@ export function AddDataWizard({ open, onOpenChange, kbId, onImported }: AddDataW
           )}
 
           {step < STEPS.length - 1 ? (
-            <Button
-              type="button"
-              size="sm"
-              onClick={handleNext}
-              className="bg-blue-600 text-white hover:bg-blue-700"
-            >
+            <Button type="button" size="sm" onClick={handleNext}>
               下一步
               <ChevronRight className="ml-1 h-4 w-4" />
             </Button>

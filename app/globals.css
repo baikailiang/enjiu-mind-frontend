@@ -10,19 +10,22 @@
     --card-foreground: 222.2 84% 4.9%;
     --popover: 0 0% 100%;
     --popover-foreground: 222.2 84% 4.9%;
-    --primary: 222.2 47.4% 11.2%;
-    --primary-foreground: 210 40% 98%;
-    --secondary: 210 40% 96.1%;
-    --secondary-foreground: 222.2 47.4% 11.2%;
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
-    --accent: 210 40% 96.1%;
-    --accent-foreground: 222.2 47.4% 11.2%;
-    --destructive: 0 84.2% 60.2%;
+    /* 主色 = brand-600 #c4674a。Button / Switch / Progress / Tabs 都吃这个变量，
+       改这一处它们就一起跟着走，不用逐个组件改 class。 */
+    --primary: 14 46% 53%;
+    --primary-foreground: 30 60% 99%;
+    --secondary: 24 40% 96%;
+    --secondary-foreground: 18 45% 25%;
+    --muted: 24 30% 96%;
+    --muted-foreground: 20 12% 45%;
+    /* accent 是 hover 的浅底，用 brand-50 那一档 */
+    --accent: 22 60% 96%;
+    --accent-foreground: 18 45% 28%;
+    --destructive: 0 72% 51%;
     --destructive-foreground: 210 40% 98%;
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 222.2 84% 4.9%;
+    --border: 24 25% 89%;
+    --input: 24 25% 89%;
+    --ring: 14 46% 53%;
     --radius: 0.75rem;
   }
 }
@@ -37,4 +40,59 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
+}
+
+@layer components {
+  /* 内容卡片的统一底子：半透明白 + 毛玻璃，浮在整屏的暖色渐变上。
+     写成一个类而不是每处抄一遍工具类，是为了让「协调」这件事有个单一出处——
+     圆角/透明度/阴影只在这里调一次。需要局部微调时照常用工具类覆盖即可。 */
+  .glass-panel {
+    @apply rounded-2xl border border-white/60 bg-white/75 shadow-warm backdrop-blur-xl;
+  }
+
+  /* 可点击的卡片：加一点悬停抬升 */
+  .glass-panel-hover {
+    @apply transition-all duration-200 hover:-translate-y-0.5 hover:border-brand-200 hover:bg-white/90 hover:shadow-warm-lg;
+  }
+
+  /* 虚线框的空状态/占位块 */
+  .glass-panel-dashed {
+    @apply rounded-2xl border border-dashed border-brand-200/70 bg-white/50 backdrop-blur-sm;
+  }
+
+  /* 卡片里的次级容器：设置行、参数块、说明条这类。
+     比 glass-panel 更轻——它已经在一张玻璃卡片里了，再叠一层实心白会发灰。 */
+  .glass-inset {
+    @apply rounded-xl border border-brand-100/70 bg-white/55;
+  }
+
+  /* 骨架屏占位。压在渐变背景上要用半透明白，灰色块会在暖底上显出脏边 */
+  .skeleton-block {
+    @apply animate-pulse rounded-2xl border border-white/50 bg-white/45;
+  }
+}
+
+/* 自动填充后浏览器会刷一层浅蓝底（Chrome/Edge 是 rgb(232,240,254)），
+   这层来自浏览器内部样式表，background-color 覆盖不掉。
+   这里把 background-color 的过渡拖到 9999s，让它实际上永远走不到那个颜色——
+   比 `box-shadow: inset 0 0 0 1000px #fff` 的老办法好在不需要一个不透明底色，
+   输入框可以继续保持半透明，露出下面的渐变背景。
+   text-fill-color 单独兜一下，否则填充后的字色也会被浏览器改掉。 */
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+input:-webkit-autofill:active,
+textarea:-webkit-autofill,
+select:-webkit-autofill {
+  transition: background-color 9999s ease-in-out 0s;
+  -webkit-text-fill-color: inherit;
+}
+
+/* 标准写法，给不认 -webkit- 前缀的浏览器。
+   拆成两条是因为选择器列表里有一个不认识的伪类，整条规则就会被丢掉。 */
+input:autofill,
+textarea:autofill,
+select:autofill {
+  transition: background-color 9999s ease-in-out 0s;
+  -webkit-text-fill-color: inherit;
 }

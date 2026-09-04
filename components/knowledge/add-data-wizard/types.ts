@@ -52,10 +52,12 @@ export type AsrModel = "standard" | "advanced";
  */
 export type VideoImportMode = "fast" | "deep";
 /**
- * 画面理解用哪家厂商的在线多模态 API。
- * 取值需与后端 `app/services/vlm_client.py` 的 VENDORS 键一致。
+ * 画面理解用哪家厂商的在线多模态 API，值是后端 `vlm_client.VENDORS` 的键。
+ *
+ * 不写成联合类型：候选由 `/models/vendors` 里「视觉模型」那一类的厂商下发，
+ * 后端加一家前端抄的那份就对不上——之前就是这么少了五家的。
  */
-export type VlmVendor = "qwen" | "zhipu" | "doubao" | "openai";
+export type VlmVendor = string;
 export type TableFormat = "markdown" | "json";
 export type ChunkStrategy = "semantic" | "timeline" | "fixed" | "qa";
 export type SemanticSensitivity = "high" | "medium" | "low";
@@ -94,7 +96,7 @@ export interface AdvancedConfig {
   smartMetadataExtract: boolean;
 }
 
-export type PanelId = "vision" | "media" | "table" | "cleaning" | "metadata";
+export type PanelId = "vision" | "ocr" | "media" | "table" | "cleaning" | "metadata";
 
 export interface StrategyPreset {
   id: IntentType;

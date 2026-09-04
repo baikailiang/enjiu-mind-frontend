@@ -2,14 +2,12 @@
 
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Eye, EyeOff, Loader2, Lock, User } from "lucide-react";
+import { Eye, EyeOff, Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Logo } from "@/components/shared/logo";
 import { ApiError, login } from "@/lib/api";
 import { saveToken } from "@/lib/auth";
+import { cn } from "@/lib/utils";
 
 interface FormErrors {
   username?: string;
@@ -18,6 +16,50 @@ interface FormErrors {
 
 const USERNAME_MIN = 3;
 const PASSWORD_MIN = 6;
+
+/**
+ * 浮动标签输入框：标签常驻在框内左上角，输入内容在其下方。
+ *
+ * 与「placeholder 当标签」的做法相比，它在已填写状态下标签依然可见，
+ * 用户回看表单时不用清空内容才知道这一栏填的是什么。
+ */
+function FloatingField({
+  id,
+  label,
+  error,
+  children,
+}: {
+  id: string;
+  label: string;
+  error?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div>
+      <div
+        className={cn(
+          "relative rounded-xl border bg-white/70 px-4 pb-2.5 pt-3 transition-colors",
+          "focus-within:border-[#c4674a] focus-within:bg-white",
+          error ? "border-red-300" : "border-black/10"
+        )}
+      >
+        <label
+          htmlFor={id}
+          className="block text-[12px] font-medium tracking-wide text-slate-500"
+        >
+          {label}
+        </label>
+        {children}
+      </div>
+      {error && <p className="mt-1.5 px-1 text-xs text-red-500">{error}</p>}
+    </div>
+  );
+}
+
+/** 输入框本体的公共类：去掉边框与内边距，交给外层的 FloatingField 处理 */
+const BARE_INPUT =
+  "w-full border-0 bg-transparent p-0 text-[16px] text-slate-800 outline-none " +
+  "placeholder:text-slate-300 disabled:cursor-not-allowed disabled:opacity-60";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -74,130 +116,131 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="w-full max-w-md animate-fade-in">
-      {/* Logo + 标题 */}
-      <div className="flex flex-col items-center text-center">
-        <Logo size="lg" className="drop-shadow-md" />
-        <h1 className="mt-5 text-3xl font-bold tracking-tight text-blue-900 sm:text-4xl">
-          恩久智脑
-        </h1>
-      </div>
-
-      {/* 表单卡片 */}
-      <div className="mt-8 rounded-2xl border border-blue-100/80 bg-white/80 p-6 shadow-xl shadow-blue-200/40 backdrop-blur-xl sm:p-8">
-        <h2 className="mb-6 text-lg font-semibold text-blue-900">账号登录</h2>
-
-        <form onSubmit={onSubmit} noValidate className="space-y-5">
-          <div className="space-y-2">
-            <Label htmlFor="username" className="text-slate-600">
-              账号
-            </Label>
-            <div className="relative">
-              <User
-                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-blue-400"
-                aria-hidden
-              />
-              <Input
-                id="username"
-                name="username"
-                type="text"
-                autoComplete="username"
-                inputMode="text"
-                placeholder="请输入用户名"
-                value={username}
-                onChange={(e) => {
-                  setUsername(e.target.value);
-                  clearError("username");
-                }}
-                disabled={submitting}
-                aria-invalid={!!errors.username}
-                aria-describedby={errors.username ? "username-error" : undefined}
-                className="h-11 border-blue-200 bg-blue-50/60 pl-9 text-slate-800 placeholder:text-slate-400 focus-visible:border-blue-500 focus-visible:ring-blue-400/30"
-              />
-            </div>
-            {errors.username && (
-              <p id="username-error" className="text-xs text-red-500">
-                {errors.username}
-              </p>
+    <div className="flex min-h-screen w-full flex-col lg:flex-row">
+      {/* 左半：品牌字标。窄屏时收成顶部一小块，不跟表单抢空间 */}
+      <section className="flex shrink-0 items-center justify-center px-6 pb-2 pt-12 lg:w-1/2 lg:px-12 lg:py-0">
+        <div className="animate-fade-in text-center lg:text-left">
+          <h1
+            className={cn(
+              "bg-clip-text text-[2.25rem] font-extrabold tracking-tight text-transparent",
+              "sm:text-[2.75rem] lg:text-[3.75rem]",
+              // 字面的底色由 background-color 提供（bg-clip-text 同样会裁剪它），
+              // 渐变只负责那一道高光，两侧收成透明，让底色透出来。
+              // 以前把棕色写在渐变里，高光扫完必须停在某个位置上，
+              // 加上背景默认 repeat，平铺出来的下一道亮带正好落在字中间——
+              // 那就是「扫到一半停住不动」的来源。
+              "bg-[#8a4a33]",
+              "bg-[linear-gradient(100deg,transparent_0%,transparent_42%,#f6ded2_47%,#ffffff_50%,#f6ded2_53%,transparent_58%,transparent_100%)]",
+              // 不平铺：起止位置都在画外，间歇期整块字就是纯棕色
+              "bg-[length:300%_100%] bg-[position:200%_50%] bg-no-repeat",
+              // 关掉动效时把渐变整条撤掉，否则 text-transparent 会让字消失
+              "animate-text-shine motion-reduce:animate-none motion-reduce:bg-none motion-reduce:text-[#8a4a33]"
             )}
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="password" className="text-slate-600">
-              密码
-            </Label>
-            <div className="relative">
-              <Lock
-                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-blue-400"
-                aria-hidden
-              />
-              <Input
-                id="password"
-                name="password"
-                type={showPwd ? "text" : "password"}
-                autoComplete="current-password"
-                placeholder="请输入密码"
-                value={password}
-                onChange={(e) => {
-                  setPassword(e.target.value);
-                  clearError("password");
-                }}
-                disabled={submitting}
-                aria-invalid={!!errors.password}
-                aria-describedby={errors.password ? "password-error" : undefined}
-                className="h-11 border-blue-200 bg-blue-50/60 pl-9 pr-10 text-slate-800 placeholder:text-slate-400 focus-visible:border-blue-500 focus-visible:ring-blue-400/30"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPwd((v) => !v)}
-                tabIndex={-1}
-                aria-label={showPwd ? "隐藏密码" : "显示密码"}
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-blue-400 transition-colors hover:bg-blue-100/60 hover:text-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-400/40"
-              >
-                {showPwd ? (
-                  <EyeOff className="h-4 w-4" />
-                ) : (
-                  <Eye className="h-4 w-4" />
-                )}
-              </button>
-            </div>
-            {errors.password && (
-              <p id="password-error" className="text-xs text-red-500">
-                {errors.password}
-              </p>
-            )}
-          </div>
-
-          {apiError && (
-            <div
-              role="alert"
-              className="rounded-md border border-red-300/50 bg-red-50 px-3 py-2 text-sm text-red-600"
-            >
-              {apiError}
-            </div>
-          )}
-
-          <Button
-            type="submit"
-            disabled={submitting}
-            className="h-11 w-full bg-gradient-to-r from-blue-600 to-indigo-600 text-base font-semibold text-white shadow-md shadow-blue-400/30 transition-all hover:from-blue-700 hover:to-indigo-700 hover:shadow-blue-400/50 disabled:from-slate-400 disabled:to-slate-400 disabled:shadow-none"
           >
-            {submitting ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                登录中…
-              </>
-            ) : (
-              "登 录"
-            )}
-          </Button>
-        </form>
-      </div>
+            恩久智脑
+          </h1>
+          <p className="mt-3.5 text-sm text-[#a86b52] sm:text-base lg:mt-4 lg:text-[17px]">
+            打造懂教育 能执行的 AI 知识大脑
+          </p>
+        </div>
+      </section>
 
-      {/* 底部版权 */}
-      <footer className="mt-8 text-center text-xs text-blue-400/70">
-        <p>© 2026 河南恩久科技信息有限公司</p>
-      </footer>
+      {/* 右半：登录卡片 */}
+      <section className="flex flex-1 items-center justify-center px-4 pb-10 pt-4 sm:px-6 lg:py-0">
+        <div className="w-full max-w-[468px] animate-fade-in">
+          <div className="rounded-[26px] border border-white/60 bg-[#fdfaf7]/90 p-8 shadow-[0_20px_60px_-15px_rgba(120,80,60,0.25)] backdrop-blur-xl sm:p-10">
+            <h2 className="text-center text-[30px] font-bold tracking-tight text-slate-900">
+              登录
+            </h2>
+            <p className="mt-2 text-center text-[15px] text-slate-500">
+              使用账号和密码登录您的账户
+            </p>
+
+            <form onSubmit={onSubmit} noValidate className="mt-8 space-y-4">
+              <FloatingField id="username" label="账号" error={errors.username}>
+                <input
+                  id="username"
+                  name="username"
+                  type="text"
+                  autoComplete="username"
+                  placeholder="请输入用户名"
+                  value={username}
+                  onChange={(e) => {
+                    setUsername(e.target.value);
+                    clearError("username");
+                  }}
+                  disabled={submitting}
+                  aria-invalid={!!errors.username}
+                  aria-describedby={errors.username ? "username-error" : undefined}
+                  className={BARE_INPUT}
+                />
+              </FloatingField>
+
+              <FloatingField id="password" label="密码" error={errors.password}>
+                <div className="flex items-center gap-2">
+                  <input
+                    id="password"
+                    name="password"
+                    type={showPwd ? "text" : "password"}
+                    autoComplete="current-password"
+                    placeholder="请输入密码"
+                    value={password}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      clearError("password");
+                    }}
+                    disabled={submitting}
+                    aria-invalid={!!errors.password}
+                    aria-describedby={errors.password ? "password-error" : undefined}
+                    className={BARE_INPUT}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPwd((v) => !v)}
+                    tabIndex={-1}
+                    aria-label={showPwd ? "隐藏密码" : "显示密码"}
+                    className="shrink-0 rounded-md p-1 text-slate-400 transition-colors hover:text-[#c4674a] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#c4674a]/40"
+                  >
+                    {showPwd ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
+              </FloatingField>
+
+              {apiError && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-red-200 bg-red-50/80 px-3.5 py-2.5 text-sm text-red-600"
+                >
+                  {apiError}
+                </div>
+              )}
+
+              <Button
+                type="submit"
+                disabled={submitting}
+                className="mt-1 h-[52px] w-full rounded-xl bg-[#c4674a] text-base font-semibold text-white shadow-sm transition-colors hover:bg-[#b25a3f] disabled:bg-[#c4674a]/50"
+              >
+                {submitting ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    登录中…
+                  </>
+                ) : (
+                  "登录"
+                )}
+              </Button>
+            </form>
+          </div>
+
+          <footer className="mt-7 text-center text-xs text-[#a86b52]/70">
+            <p>© 2026 河南恩久科技信息有限公司</p>
+          </footer>
+        </div>
+      </section>
     </div>
   );
 }

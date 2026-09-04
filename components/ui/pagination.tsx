@@ -48,7 +48,7 @@ interface PaginationProps {
 }
 
 const arrowClass =
-  "flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition-colors hover:border-slate-300 hover:text-slate-900 disabled:cursor-not-allowed disabled:border-slate-100 disabled:text-slate-300 disabled:hover:border-slate-100";
+  "flex h-8 w-8 items-center justify-center rounded-lg border border-brand-200/70 bg-white/70 text-slate-500 transition-colors hover:border-brand-300 hover:bg-white hover:text-brand-700 disabled:cursor-not-allowed disabled:border-brand-100 disabled:text-slate-300 disabled:hover:border-brand-100 disabled:hover:bg-white/70";
 
 export function Pagination({
   page,
@@ -94,8 +94,8 @@ export function Pagination({
               className={cn(
                 "h-8 min-w-8 rounded-lg px-2 text-sm transition-colors",
                 slot === page
-                  ? "bg-blue-600 font-semibold text-white shadow-sm"
-                  : "border border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900"
+                  ? "bg-brand-600 font-semibold text-white shadow-sm"
+                  : "border border-brand-200/70 bg-white/70 text-slate-600 hover:border-brand-300 hover:bg-white hover:text-brand-700"
               )}
             >
               {slot}

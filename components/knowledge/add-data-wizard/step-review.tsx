@@ -108,7 +108,7 @@ export function StepReview({ control, onComplete, kbId, getValues }: StepReviewP
         </div>
         <div className="max-h-72 space-y-3 overflow-y-auto pr-1">
           {files.map((f) => (
-            <Card key={f.id} className="border-slate-100 p-3">
+            <Card key={f.id} className="p-3">
               <div className="flex items-center gap-2">
                 <FileIconSmall type={f.type} />
                 <span className="max-w-[220px] truncate text-sm font-medium text-slate-700">
@@ -125,18 +125,14 @@ export function StepReview({ control, onComplete, kbId, getValues }: StepReviewP
   if (uploadState === "error") {
     return (
       <div className="space-y-4">
-        <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-4">
+        <div className="flex items-start gap-2 rounded-xl border border-red-200/80 bg-red-50/70 p-4 backdrop-blur-sm">
           <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-red-500" />
           <div className="min-w-0">
             <p className="text-sm font-medium text-red-700">上传失败</p>
             <p className="mt-1 text-xs text-red-600">{errorMessage}</p>
           </div>
         </div>
-        <Button
-          type="button"
-          onClick={startProcessing}
-          className="w-full bg-blue-600 text-white hover:bg-blue-700"
-        >
+        <Button type="button" onClick={startProcessing} className="w-full">
           重试
         </Button>
       </div>
@@ -146,8 +142,8 @@ export function StepReview({ control, onComplete, kbId, getValues }: StepReviewP
   return (
     <div className="space-y-5">
       {/* 汇总清单 */}
-      <Card className="border-slate-100 p-4">
-        <h3 className="mb-3 text-sm font-semibold text-slate-800">执行摘要</h3>
+      <Card className="p-4">
+        <h3 className="mb-3 text-sm font-semibold text-brand-800">执行摘要</h3>
         <dl className="space-y-2 text-sm">
           <div className="flex justify-between">
             <dt className="text-slate-500">源文件</dt>
@@ -158,7 +154,7 @@ export function StepReview({ control, onComplete, kbId, getValues }: StepReviewP
           </div>
           <div className="flex justify-between">
             <dt className="text-slate-500">解析模式</dt>
-            <dd className="font-medium text-blue-700">{preset?.label}</dd>
+            <dd className="font-medium text-brand-700">{preset?.label}</dd>
           </div>
           <div className="flex justify-between">
             <dt className="text-slate-500">分块策略</dt>
@@ -179,7 +175,7 @@ export function StepReview({ control, onComplete, kbId, getValues }: StepReviewP
             {files.map((f) => (
               <div
                 key={f.id}
-                className="flex items-center gap-2 rounded-lg border border-slate-100 bg-white p-2 text-sm"
+                className="glass-inset flex items-center gap-2 p-2 text-sm"
               >
                 <FileIconSmall type={f.type} />
                 <span className="min-w-0 flex-1 truncate text-slate-700">{f.name}</span>
@@ -191,20 +187,16 @@ export function StepReview({ control, onComplete, kbId, getValues }: StepReviewP
       )}
 
       {url && (
-        <div className="flex items-center gap-2 rounded-lg border border-slate-100 bg-white p-2 text-sm">
+        <div className="glass-inset flex items-center gap-2 p-2 text-sm">
           <FileText className="h-4 w-4 text-slate-400" />
           <span className="min-w-0 flex-1 truncate text-slate-700">{url}</span>
-          <span className="text-xs text-blue-600">
+          <span className="text-xs text-brand-700">
             {CRAWL_PRESETS.find((p) => p.id === crawlPreset)?.label ?? "网页抓取"}
           </span>
         </div>
       )}
 
-      <Button
-        type="button"
-        onClick={startProcessing}
-        className="w-full bg-blue-600 text-white hover:bg-blue-700"
-      >
+      <Button type="button" onClick={startProcessing} className="w-full">
         开始执行
       </Button>
     </div>

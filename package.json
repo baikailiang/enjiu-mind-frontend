@@ -3,12 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "node scripts/dev.mjs",
-    "dev:turbo": "node scripts/dev.mjs --turbo",
-    "dev:plain": "next dev",
+    "dev": "node scripts/dev.mjs -p 4000",
+    "dev:turbo": "node scripts/dev.mjs --turbo -p 4000",
+    "dev:plain": "next dev -p 4000",
     "warm": "node scripts/warm-dev-routes.mjs",
     "build": "next build",
-    "start": "next start",
+    "start": "next start -p 4000",
     "lint": "next lint",
     "typecheck": "tsc --noEmit"
   },

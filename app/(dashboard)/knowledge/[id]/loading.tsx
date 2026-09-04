@@ -6,13 +6,13 @@
 export default function Loading() {
   return (
     <div className="flex h-full flex-col">
-      <div className="mb-6 h-32 animate-pulse rounded-2xl bg-slate-200" />
+      <div className="skeleton-block mb-6 h-32" />
       <div className="mb-6 grid grid-cols-2 gap-4 sm:grid-cols-4">
         {Array.from({ length: 4 }).map((_, i) => (
-          <div key={i} className="h-20 animate-pulse rounded-xl bg-slate-200" />
+          <div key={i} className="skeleton-block h-20 rounded-xl" />
         ))}
       </div>
-      <div className="flex-1 animate-pulse rounded-2xl bg-slate-200" />
+      <div className="skeleton-block flex-1" />
     </div>
   );
 }

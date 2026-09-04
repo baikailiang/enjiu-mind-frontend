@@ -96,6 +96,20 @@ export function supportedFormatsHint(): string {
   return labels.join("、");
 }
 
+/** 归类 -> 该类的扩展名列表，同样从白名单推导，用于按模态展示支持的格式 */
+export function extensionsByType(): Partial<Record<FileType, string[]>> {
+  const grouped: Partial<Record<FileType, string[]>> = {};
+  for (const [ext, type] of Object.entries(SUPPORTED_EXTENSIONS)) {
+    (grouped[type] ??= []).push(ext.replace(".", "").toUpperCase());
+  }
+  return grouped;
+}
+
+/** 白名单里一共有多少种扩展名，用于「共 N 种格式」这类文案 */
+export function supportedExtensionCount(): number {
+  return Object.keys(SUPPORTED_EXTENSIONS).length;
+}
+
 function extensionOf(name: string): string {
   const dot = name.lastIndexOf(".");
   // 开头的点是隐藏文件（".pdf"），不算扩展名
@@ -232,7 +246,7 @@ export const STRATEGY_PRESETS: StrategyPreset[] = [
     label: "学术论文",
     description: "适用于期刊、学位论文、研究报告",
     tags: ["双栏识别", "剥离引文/页眉页脚"],
-    visiblePanels: ["vision", "table", "cleaning", "metadata"],
+    visiblePanels: ["vision", "ocr", "table", "cleaning", "metadata"],
     metadataDescription: "自动提取标题、作者、DOI 等学术元数据",
     config: {
       layoutAnalysis: true,
@@ -252,7 +266,7 @@ export const STRATEGY_PRESETS: StrategyPreset[] = [
     label: "行业分析",
     description: "适用于市场报告、行业白皮书",
     tags: ["高精表格还原", "趋势数据提取", "图表OCR"],
-    visiblePanels: ["vision", "table", "cleaning", "metadata"],
+    visiblePanels: ["vision", "ocr", "table", "cleaning", "metadata"],
     metadataDescription: "自动提取行业标签、发布机构、发布时间",
     config: {
       layoutAnalysis: true,
@@ -272,7 +286,7 @@ export const STRATEGY_PRESETS: StrategyPreset[] = [
     label: "产教融合",
     description: "适用于课程大纲、实训资料、技能标准",
     tags: ["标题层级识别", "技能点NER", "结构化解构"],
-    visiblePanels: ["vision", "table", "cleaning", "metadata"],
+    visiblePanels: ["vision", "ocr", "table", "cleaning", "metadata"],
     metadataDescription: "自动识别技能点、知识点实体",
     config: {
       layoutAnalysis: true,
@@ -293,7 +307,7 @@ export const STRATEGY_PRESETS: StrategyPreset[] = [
     label: "政策法规",
     description: "适用于政府文件、标准规范、通知公告",
     tags: ["条款编号识别", "时效性检测", "发布机构提取"],
-    visiblePanels: ["vision", "table", "cleaning", "metadata"],
+    visiblePanels: ["vision", "ocr", "table", "cleaning", "metadata"],
     metadataDescription: "自动提取发布机构、文号、生效日期",
     config: {
       layoutAnalysis: true,
@@ -313,7 +327,7 @@ export const STRATEGY_PRESETS: StrategyPreset[] = [
     label: "多模态课件",
     description: "适用于音视频课程、讲座录音",
     tags: ["ASR语音转文字", "说话人识别", "画面理解"],
-    visiblePanels: ["media", "vision", "cleaning", "metadata"],
+    visiblePanels: ["media", "vision", "ocr", "cleaning", "metadata"],
     metadataDescription: "自动提取课程标题、讲师、知识点",
     config: {
       asrModel: "advanced",
@@ -336,7 +350,7 @@ export const STRATEGY_PRESETS: StrategyPreset[] = [
     label: "通用办公",
     description: "适用于日常文档、会议纪要、手册",
     tags: ["通用解析", "智能分块", "标准OCR"],
-    visiblePanels: ["vision", "media", "table", "cleaning", "metadata"],
+    visiblePanels: ["vision", "ocr", "media", "table", "cleaning", "metadata"],
     metadataDescription: "自动提取文档标题、作者、日期",
     config: {
       imageParse: [],

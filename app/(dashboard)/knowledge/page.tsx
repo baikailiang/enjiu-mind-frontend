@@ -63,19 +63,21 @@ function formatDate(iso: string): string {
   ).padStart(2, "0")}`;
 }
 
-/** 图标决定卡片配色：颜色跟着知识库这个实体走，不跟它在列表里的位置走 */
+/** 图标决定卡片配色：颜色跟着知识库这个实体走，不跟它在列表里的位置走。
+    色相取自整屏渐变背景里出现的那几种（桃橙 / 粉 / 紫 / 蓝），并统一压到 50/100 一档，
+    这样一排卡片摆在一起既能区分，又不会有哪一个跳出去。 */
 const ICON_THEME: Record<string, string> = {
-  Book: "bg-blue-50 text-blue-600",
+  Book: "bg-brand-100 text-brand-700",
   GraduationCap: "bg-emerald-50 text-emerald-600",
   Factory: "bg-amber-50 text-amber-600",
-  TrendingUp: "bg-rose-50 text-rose-600",
-  Link: "bg-cyan-50 text-cyan-600",
-  FileText: "bg-violet-50 text-violet-600",
+  TrendingUp: "bg-rose-50 text-rose-500",
+  Link: "bg-teal-50 text-teal-600",
+  FileText: "bg-violet-50 text-violet-500",
   Globe: "bg-sky-50 text-sky-600",
 };
 
 function iconTheme(icon?: string): string {
-  return (icon && ICON_THEME[icon]) || "bg-blue-50 text-blue-600";
+  return (icon && ICON_THEME[icon]) || "bg-brand-100 text-brand-700";
 }
 
 // ── 新建 / 编辑弹窗 ───────────────────────────────────────────────────────────
@@ -189,12 +191,12 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
                   type="button"
                   onClick={() => setPickerOpen((v) => !v)}
                   aria-label="选择图标"
-                  className="rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-400/40"
+                  className="rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500/40"
                 >
                   <KbIconDisplay icon={icon ?? undefined} name={name} />
                 </button>
                 {pickerOpen && (
-                  <div className="absolute left-0 top-full z-50 mt-2 w-48 rounded-xl border border-slate-200 bg-white p-2 shadow-lg">
+                  <div className="absolute left-0 top-full z-50 mt-2 w-48 rounded-xl border border-white/70 bg-[#fdfaf7]/97 p-2 shadow-warm backdrop-blur-xl">
                     <div className="grid grid-cols-4 gap-1">
                       {ICONS.map(({ name: iconName, Icon }) => (
                         <button
@@ -207,8 +209,8 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
                           className={cn(
                             "flex h-9 w-9 items-center justify-center rounded-md transition-colors",
                             icon === iconName
-                              ? "bg-blue-50 text-blue-600"
-                              : "text-slate-500 hover:bg-slate-50 hover:text-slate-700"
+                              ? "bg-brand-100 text-brand-700"
+                              : "text-slate-500 hover:bg-white/80 hover:text-brand-700"
                           )}
                           title={iconName}
                         >
@@ -223,7 +225,7 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
                           setIcon(null);
                           setPickerOpen(false);
                         }}
-                        className="mt-2 w-full rounded-md border-t border-slate-100 pt-2 text-xs text-slate-500 transition-colors hover:text-slate-700"
+                        className="mt-2 w-full rounded-md border-t border-brand-100 pt-2 text-xs text-slate-500 transition-colors hover:text-brand-700"
                       >
                         不用图标，用名称首字
                       </button>
@@ -240,7 +242,7 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
                   setName(e.target.value);
                   setError(null);
                 }}
-                className="h-9 flex-1 border-slate-200 bg-slate-50 text-sm focus-visible:border-blue-500 focus-visible:ring-blue-400/30"
+                className="h-10 flex-1"
               />
             </div>
           </div>
@@ -258,7 +260,7 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
                 setDescription(e.target.value);
                 setError(null);
               }}
-              className="w-full resize-none rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-400/30"
+              className="w-full resize-none rounded-xl border border-brand-200/70 bg-white/70 px-3 py-2 text-sm text-slate-800 transition-colors placeholder:text-slate-400 focus:border-brand-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/25"
             />
           </div>
 
@@ -274,12 +276,7 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
             >
               取消
             </Button>
-            <Button
-              type="submit"
-              size="sm"
-              disabled={pending}
-              className="bg-blue-600 text-white hover:bg-blue-700"
-            >
+            <Button type="submit" size="sm" disabled={pending}>
               {pending ? (isEdit ? "保存中…" : "创建中…") : isEdit ? "保存" : "创建"}
             </Button>
           </div>
@@ -346,10 +343,10 @@ function DeleteDialog({ kb, open, onOpenChange, onDeleted }: DeleteDialogProps) 
             </Button>
             <Button
               type="button"
+              variant="destructive"
               size="sm"
               disabled={pending}
               onClick={handleConfirm}
-              className="bg-red-600 text-white hover:bg-red-700"
             >
               {pending ? "删除中…" : "删除"}
             </Button>
@@ -386,7 +383,7 @@ function KbCard({
       prefetch
       onMouseEnter={() => prefetchKnowledgeBase(kb.id)}
       onFocus={() => prefetchKnowledgeBase(kb.id)}
-      className="group relative flex flex-col gap-4 rounded-2xl bg-white p-5 ring-1 ring-slate-200/70 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:ring-blue-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+      className="glass-panel glass-panel-hover group relative flex flex-col gap-4 p-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
     >
       <div className="absolute right-2.5 top-2.5 flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
         <button
@@ -394,7 +391,7 @@ function KbCard({
           onClick={actionHandler(onEdit)}
           aria-label={`编辑 ${kb.name}`}
           title="编辑"
-          className="rounded-md p-1.5 text-slate-400 transition-colors hover:bg-blue-50 hover:text-blue-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+          className="rounded-md p-1.5 text-slate-400 transition-colors hover:bg-brand-100 hover:text-brand-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400"
         >
           <Pencil className="h-4 w-4" />
         </button>
@@ -416,7 +413,7 @@ function KbCard({
           className={cn("shrink-0 rounded-xl", iconTheme(kb.icon))}
         />
         <div className="min-w-0 flex-1">
-          <p className="truncate font-semibold text-slate-800 transition-colors group-hover:text-blue-700">
+          <p className="truncate font-semibold text-slate-800 transition-colors group-hover:text-brand-700">
             {kb.name}
           </p>
           <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-500">
@@ -425,7 +422,7 @@ function KbCard({
         </div>
       </div>
 
-      <div className="mt-auto flex items-center justify-between border-t border-slate-100 pt-3 text-xs text-slate-500">
+      <div className="mt-auto flex items-center justify-between border-t border-brand-100/80 pt-3 text-xs text-slate-500">
         <span className="flex items-center gap-1.5">
           <FileText className="h-3.5 w-3.5 text-slate-400" />
           {formatCompact(kb.doc_count)} 个文档
@@ -440,17 +437,13 @@ function KbCard({
 
 function EmptyState({ onCreateClick }: { onCreateClick: () => void }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-200 bg-white/60 py-20 text-center">
-      <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-50">
-        <BookOpen className="h-7 w-7 text-blue-400" />
+    <div className="glass-panel-dashed flex flex-col items-center justify-center py-20 text-center">
+      <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-100">
+        <BookOpen className="h-7 w-7 text-brand-600" />
       </div>
       <p className="text-sm font-medium text-slate-700">还没有知识库</p>
       <p className="mt-1 text-xs text-slate-400">创建第一个知识库，开始构建专属 AI 知识体系</p>
-      <Button
-        size="sm"
-        onClick={onCreateClick}
-        className="mt-5 bg-blue-600 text-white hover:bg-blue-700"
-      >
+      <Button size="sm" onClick={onCreateClick} className="mt-5">
         <Plus className="mr-1.5 h-3.5 w-3.5" />
         创建知识库
       </Button>
@@ -460,9 +453,9 @@ function EmptyState({ onCreateClick }: { onCreateClick: () => void }) {
 
 function NoResults({ keyword, onClear }: { keyword: string; onClear: () => void }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-200 bg-white/60 py-20 text-center">
-      <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-50">
-        <Search className="h-6 w-6 text-slate-400" />
+    <div className="glass-panel-dashed flex flex-col items-center justify-center py-20 text-center">
+      <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-50">
+        <Search className="h-6 w-6 text-brand-400" />
       </div>
       <p className="text-sm text-slate-600">
         未找到与「<span className="font-medium text-slate-800">{keyword}</span>」相关的知识库
@@ -478,7 +471,7 @@ function GridSkeleton() {
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
       {Array.from({ length: 8 }).map((_, i) => (
-        <div key={i} className="h-[148px] animate-pulse rounded-2xl bg-slate-100" />
+        <div key={i} className="skeleton-block h-[148px]" />
       ))}
     </div>
   );
@@ -587,14 +580,15 @@ export default function KnowledgePage() {
 
   return (
     <div className="flex h-full flex-col gap-6">
-      {/* 标题 + 筛选行：筛选控件统一放在它作用范围之上 */}
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+      {/* 标题 + 筛选行：和参考稿一致，整条工具栏收进一张玻璃卡片里，
+          标题在左、作用于下方列表的筛选控件在右，不直接浮在渐变背景上 */}
+      <div className="glass-panel flex flex-col gap-4 p-4 lg:flex-row lg:items-center lg:justify-between lg:p-5">
         <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-100 text-brand-600">
             <BookOpen className="h-6 w-6" />
           </div>
           <div className="min-w-0">
-            <h1 className="whitespace-nowrap text-2xl font-bold tracking-tight text-slate-900">
+            <h1 className="whitespace-nowrap text-2xl font-bold tracking-tight text-brand-800">
               智库空间
             </h1>
           </div>
@@ -609,14 +603,14 @@ export default function KnowledgePage() {
               placeholder="搜索知识库…"
               value={keywordInput}
               onChange={(e) => setKeywordInput(e.target.value)}
-              className="h-10 w-full rounded-xl border border-slate-200 bg-white pl-9 pr-9 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
+              className="h-10 w-full rounded-xl border border-brand-200/70 bg-white/70 pl-9 pr-9 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-brand-500 focus:bg-white focus:ring-2 focus:ring-brand-500/25"
             />
             {keywordInput && (
               <button
                 type="button"
                 aria-label="清除搜索"
                 onClick={() => setKeywordInput("")}
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600"
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 transition-colors hover:bg-brand-100 hover:text-brand-700"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -625,7 +619,7 @@ export default function KnowledgePage() {
           <Button
             size="sm"
             onClick={() => setDialogOpen(true)}
-            className="h-10 shrink-0 rounded-xl bg-blue-600 px-4 text-white shadow-sm hover:bg-blue-700"
+            className="h-10 shrink-0 px-4"
           >
             <Plus className="mr-1.5 h-4 w-4" />
             创建知识库
@@ -641,7 +635,7 @@ export default function KnowledgePage() {
         {!listLoaded ? (
           <GridSkeleton />
         ) : error ? (
-          <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-rose-200 bg-rose-50/40 py-20 text-center">
+          <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-rose-200/80 bg-rose-50/50 py-20 text-center backdrop-blur-sm">
             <p className="text-sm text-slate-700">{error}</p>
             <Button
               variant="outline"

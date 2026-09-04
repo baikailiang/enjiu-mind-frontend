@@ -128,7 +128,7 @@ cp .env.example .env.local
 
 ```bash
 pnpm dev
-# 默认运行在 http://localhost:3000
+# 默认运行在 http://localhost:4000
 ```
 
 ### 5. 构建生产版本

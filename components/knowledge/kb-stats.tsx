@@ -63,10 +63,10 @@ function Sparkline({ points }: { points: DocTrendPoint[] }) {
                 className={cn(
                   "w-full rounded-t transition-colors",
                   isToday
-                    ? "bg-blue-500"
+                    ? "bg-brand-600"
                     : hovered === i
-                      ? "bg-slate-400"
-                      : "bg-slate-200"
+                      ? "bg-brand-300"
+                      : "bg-brand-200/70"
                 )}
                 style={{ height: `${Math.max(p.count === 0 ? 3 : 10, (p.count / max) * 100)}%` }}
               />
@@ -97,7 +97,7 @@ function Tile({ icon, label, wideOnSmall = false, children }: TileProps) {
   return (
     <div
       className={cn(
-        "flex flex-col justify-center gap-2 rounded-2xl bg-white p-4 ring-1 ring-slate-200/70",
+        "glass-panel flex flex-col justify-center gap-2 p-4",
         wideOnSmall && "sm:col-span-2 lg:col-span-1"
       )}
     >
@@ -128,13 +128,13 @@ export function KbStats({ stats, refreshing = false }: KbStatsProps) {
         refreshing && "opacity-60"
       )}
     >
-      {/* 主指标 */}
-      <div className="rounded-2xl bg-gradient-to-br from-blue-50/80 via-white to-white p-5 ring-1 ring-blue-100 sm:col-span-2">
+      {/* 主指标：比其它瓦片多一层品牌色渐变，把视线先带到这个数字上 */}
+      <div className="glass-panel bg-gradient-to-br from-brand-100/70 via-white/80 to-white/70 p-5 sm:col-span-2">
         <div className="flex items-center gap-1.5 text-xs font-medium text-slate-500">
-          <FileText className="h-3.5 w-3.5 text-blue-500" />
+          <FileText className="h-3.5 w-3.5 text-brand-600" />
           文档总数
         </div>
-        <p className="mt-1 text-[2.25rem] font-semibold leading-tight tracking-tight text-slate-900">
+        <p className="mt-1 text-[2.25rem] font-semibold leading-tight tracking-tight text-brand-800">
           {formatCompact(stats.doc_total)}
         </p>
         <div className="mt-3">
@@ -143,7 +143,7 @@ export function KbStats({ stats, refreshing = false }: KbStatsProps) {
       </div>
 
       <Tile icon={<FolderOpen className="h-3.5 w-3.5" />} label="知识库">
-        <p className="text-2xl font-semibold text-slate-900">{formatCompact(stats.kb_total)}</p>
+        <p className="text-2xl font-semibold text-brand-800">{formatCompact(stats.kb_total)}</p>
       </Tile>
 
       <Tile icon={<CalendarDays className="h-3.5 w-3.5" />} label="今日新增文档数">
@@ -158,7 +158,7 @@ export function KbStats({ stats, refreshing = false }: KbStatsProps) {
       </Tile>
 
       <Tile icon={<Clock className="h-3.5 w-3.5" />} label="最近更新" wideOnSmall>
-        <p className="truncate text-lg font-semibold text-slate-900">
+        <p className="truncate text-lg font-semibold text-brand-800">
           {formatRelative(stats.last_updated_at)}
         </p>
       </Tile>
@@ -169,12 +169,12 @@ export function KbStats({ stats, refreshing = false }: KbStatsProps) {
 export function KbStatsSkeleton() {
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-      <div className="h-[164px] animate-pulse rounded-2xl bg-slate-100 sm:col-span-2" />
+      <div className="skeleton-block h-[164px] sm:col-span-2" />
       {Array.from({ length: 3 }).map((_, i) => (
         <div
           key={i}
           className={cn(
-            "h-[164px] animate-pulse rounded-2xl bg-slate-100",
+            "skeleton-block h-[164px]",
             i === 2 && "sm:col-span-2 lg:col-span-1"
           )}
         />

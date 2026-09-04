@@ -45,7 +45,7 @@ function TooltipInfo({ text }: { text: string }) {
     <TooltipProvider delayDuration={100}>
       <Tooltip>
         <TooltipTrigger asChild>
-          <button type="button" className="ml-1 inline-flex text-slate-400 hover:text-blue-500">
+          <button type="button" className="ml-1 inline-flex text-slate-400 hover:text-brand-600">
             <Info className="h-3.5 w-3.5" />
           </button>
         </TooltipTrigger>
@@ -120,14 +120,14 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
                   onClick={() => setValue("crawlPreset", preset.id)}
                   className={`cursor-pointer p-4 transition-all ${
                     active
-                      ? "border-blue-300 bg-blue-50/60 ring-1 ring-blue-200"
-                      : "border-slate-100 bg-white hover:border-blue-200 hover:bg-blue-50/30"
+                      ? "border-brand-300 bg-brand-50 ring-1 ring-brand-200"
+                      : "border-white/60 bg-white/70 hover:border-brand-300 hover:bg-white/90"
                   }`}
                 >
-                  <div className={`mb-2 ${active ? "text-blue-600" : "text-slate-400"}`}>
+                  <div className={`mb-2 ${active ? "text-brand-600" : "text-slate-400"}`}>
                     {PRESET_ICONS[preset.id]}
                   </div>
-                  <p className={`text-sm font-semibold ${active ? "text-blue-700" : "text-slate-700"}`}>
+                  <p className={`text-sm font-semibold ${active ? "text-brand-800" : "text-slate-700"}`}>
                     {preset.label}
                   </p>
                   <p className="mt-1 text-sm leading-snug text-slate-400 line-clamp-2">
@@ -142,7 +142,7 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
               {activePreset.tags.map((tag) => (
                 <span
                   key={tag}
-                  className="rounded-full bg-blue-50 px-2.5 py-0.5 text-sm font-medium text-blue-600"
+                  className="rounded-full bg-brand-100/80 px-2.5 py-0.5 text-sm font-medium text-brand-700"
                 >
                   {tag}
                 </span>
@@ -152,13 +152,13 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
         </div>
 
         {/* 核心开关 */}
-        <div className="flex items-center gap-6 rounded-lg border border-slate-100 bg-white px-4 py-3.5 shadow-sm">
+        <div className="glass-panel flex items-center gap-6 px-4 py-3.5">
           <label className="flex cursor-pointer items-center gap-2">
             <input
               type="checkbox"
               checked={includeAttachments}
               onChange={(e) => setValue("includeAttachments", e.target.checked)}
-              className="h-4 w-4 rounded border-slate-300 accent-blue-500"
+              className="h-4 w-4 rounded border-brand-300 accent-[#c4674a]"
             />
             <span className="text-sm font-medium text-slate-700">包含附件</span>
             <TooltipInfo text="自动发现并下载页面中的 PDF/PPTX/DOCX 等附件资源" />
@@ -169,7 +169,7 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
               value={syncFrequency}
               onValueChange={(v) => setValue("syncFrequency", v as typeof syncFrequency)}
             >
-              <SelectTrigger className="h-9 w-28 bg-slate-50 text-sm">
+              <SelectTrigger className="h-9 w-28 text-sm">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -188,7 +188,7 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
       <button
         type="button"
         onClick={() => setShowAdvanced((v) => !v)}
-        className="flex w-full items-center justify-center gap-1.5 text-sm font-medium text-blue-600 transition-colors hover:text-blue-700"
+        className="flex w-full items-center justify-center gap-1.5 text-sm font-medium text-brand-700 transition-colors hover:text-brand-800"
       >
         {showAdvanced ? "收起" : "显示"}高级抓取设置
         <ChevronDown
@@ -200,7 +200,7 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
       {showAdvanced && (
         <Accordion type="multiple" defaultValue={["scope", "deep"]} className="space-y-3">
           {/* 第二层：范围与逻辑控制 */}
-          <AccordionItem value="scope" className="rounded-lg border border-slate-100 bg-white px-5 shadow-sm">
+          <AccordionItem value="scope" className="glass-panel px-5">
             <AccordionTrigger className="text-base font-semibold text-slate-700">
               范围与逻辑控制
             </AccordionTrigger>
@@ -216,7 +216,7 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
                     value={String(crawlDepth)}
                     onValueChange={(v) => setValue("crawlDepth", Number(v))}
                   >
-                    <SelectTrigger className="h-10 bg-slate-50 text-sm">
+                    <SelectTrigger className="h-10 text-sm">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -239,7 +239,7 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
                     max={10000}
                     value={maxPages}
                     onChange={(e) => setValue("maxPages", Number(e.target.value) || 500)}
-                    className="h-10 bg-slate-50 text-sm"
+                    className="h-10 text-sm"
                   />
                 </div>
               </div>
@@ -255,7 +255,7 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
                     placeholder="例如：*/news/*"
                     value={includePaths}
                     onChange={(e) => setValue("includePaths", e.target.value)}
-                    className="h-10 bg-slate-50 text-sm"
+                    className="h-10 text-sm"
                   />
                 </div>
                 <div className="space-y-1.5">
@@ -267,14 +267,14 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
                     placeholder="例如：*/login/*, */search/*"
                     value={excludePaths}
                     onChange={(e) => setValue("excludePaths", e.target.value)}
-                    className="h-10 bg-slate-50 text-sm"
+                    className="h-10 text-sm"
                   />
                 </div>
               </div>
 
               {/* 附件发现策略 */}
               {includeAttachments && (
-                <div className="space-y-3 rounded-lg border border-slate-100 bg-slate-50/50 p-4">
+                <div className="glass-inset space-y-3 p-4">
                   <p className="text-sm font-semibold text-slate-600">附件发现策略</p>
                   <div>
                     <Label className="mb-2 block text-sm text-slate-500">文件格式限制</Label>
@@ -285,7 +285,7 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
                             type="checkbox"
                             checked={attachmentFormats.includes(opt.value)}
                             onChange={() => toggleFormat(opt.value)}
-                            className="h-4 w-4 rounded border-slate-300 accent-blue-500"
+                            className="h-4 w-4 rounded border-brand-300 accent-[#c4674a]"
                           />
                           <span className="text-sm text-slate-600">{opt.label}</span>
                         </label>
@@ -301,7 +301,7 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
                         max={fileSizeMax}
                         value={fileSizeMin}
                         onChange={(e) => setValue("fileSizeMin", Number(e.target.value) || 0)}
-                        className="h-10 bg-white text-sm"
+                        className="h-10 text-sm"
                       />
                     </div>
                     <div className="space-y-1.5">
@@ -312,7 +312,7 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
                         max={100}
                         value={fileSizeMax}
                         onChange={(e) => setValue("fileSizeMax", Number(e.target.value) || 100)}
-                        className="h-10 bg-white text-sm"
+                        className="h-10 text-sm"
                       />
                     </div>
                   </div>
@@ -320,7 +320,7 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
               )}
 
               {/* 引用溯源快照 */}
-              <div className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50/50 p-4">
+              <div className="glass-inset flex items-center justify-between p-4">
                 <div>
                   <p className="text-sm font-medium text-slate-700">引用溯源快照</p>
                   <p className="mt-0.5 text-sm text-slate-400">
@@ -336,7 +336,7 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
           </AccordionItem>
 
           {/* 第三层：深度解析与性能 */}
-          <AccordionItem value="deep" className="rounded-lg border border-slate-100 bg-white px-5 shadow-sm">
+          <AccordionItem value="deep" className="glass-panel px-5">
             <AccordionTrigger className="text-base font-semibold text-slate-700">
               深度解析与性能
             </AccordionTrigger>
@@ -356,12 +356,12 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
                   max={30}
                   value={waitDuration}
                   onChange={(e) => setValue("waitDuration", Number(e.target.value) || 0)}
-                  className="h-10 w-24 bg-slate-50 text-sm"
+                  className="h-10 w-24 text-sm"
                 />
               </div>
 
               {/* 差量更新 */}
-              <div className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50/50 p-4">
+              <div className="glass-inset flex items-center justify-between p-4">
                 <div>
                   <p className="text-sm font-medium text-slate-700">
                     差量更新 (ETag)
@@ -393,7 +393,7 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
                   step={100}
                   value={requestInterval}
                   onChange={(e) => setValue("requestInterval", Number(e.target.value) || 500)}
-                  className="h-10 w-28 bg-slate-50 text-sm"
+                  className="h-10 w-28 text-sm"
                 />
               </div>
             </AccordionContent>

@@ -8,6 +8,14 @@ import type {
   KnowledgeBaseStats,
   KnowledgeBaseUpdate,
 } from "@/types/knowledge";
+import type {
+  AiModel,
+  AiModelCreate,
+  AiModelListResponse,
+  AiModelUpdate,
+  ModelCatalog,
+  ModelType,
+} from "@/types/model";
 import { clearAuth } from "@/lib/auth";
 
 const API_BASE_URL =
@@ -181,4 +189,46 @@ export function listImportTasks(
     `/knowledge/${kbId}/import-tasks${qs ? `?${qs}` : ""}`,
     { auth: true }
   );
+}
+
+// ── 模型管理 ────────────────────────────────────────────────────────────────
+
+/**
+ * 厂商目录：三类用途各自可选的云厂商、接口地址与推荐模型。
+ * 前端的厂商下拉与「选完厂商自动填地址」全部依赖它，不在前端另抄一份。
+ */
+export function getModelCatalog(): Promise<ModelCatalog> {
+  return request<ModelCatalog>("/models/vendors", { auth: true });
+}
+
+export function listModels(modelType?: ModelType): Promise<AiModelListResponse> {
+  const qs = modelType ? `?model_type=${modelType}` : "";
+  return request<AiModelListResponse>(`/models${qs}`, { auth: true });
+}
+
+export function createModel(payload: AiModelCreate): Promise<AiModel> {
+  return request<AiModel>("/models", {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+/** 更新。payload 里不带 api_key 就表示不改密钥（编辑时前端拿不到明文） */
+export function updateModel(id: number, payload: AiModelUpdate): Promise<AiModel> {
+  return request<AiModel>(`/models/${id}`, {
+    method: "PUT",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function setDefaultModel(id: number): Promise<AiModel> {
+  return request<AiModel>(`/models/${id}/default`, { method: "POST", auth: true });
+}
+
+export function deleteModel(id: number): Promise<void> {
+  return request<void>(`/models/${id}`, { method: "DELETE", auth: true });
 }

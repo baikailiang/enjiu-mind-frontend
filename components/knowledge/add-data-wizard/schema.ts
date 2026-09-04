@@ -57,8 +57,9 @@ export const wizardSchema = z
       videoMode: z.enum(["fast", "deep"]).default("fast"),
       // 抽帧间隔，下限放到 1 秒（需求默认 2 秒一帧）
       videoSampleRate: z.number().min(1).max(30).default(2),
-      // 画面理解的厂商，取值需与后端 vlm_client.VENDORS 一致
-      vlmVendor: z.enum(["qwen", "zhipu", "doubao", "openai"]).default("qwen"),
+      // 画面理解的厂商，候选由后端 /models/vendors 下发，这里不再枚举一份。
+      // 值认不出来时后端 normalize_vendor 会回落到默认厂商，不会因此报错
+      vlmVendor: z.string().min(1).default("qwen"),
       tableFormat: z.enum(["markdown", "json"]).default("markdown"),
       layoutAnalysis: z.boolean().default(false),
       stripHeaderFooter: z.boolean().default(false),

@@ -9,8 +9,8 @@ import { warmDevRoutes } from "./warm-dev-routes.mjs";
 
 const args = process.argv.slice(2);
 
-// 让预热脚本用到正确端口
-const portFlagIndex = args.findIndex((a) => a === "-p" || a === "--port");
+// 让预热脚本用到正确端口（取最后一个 -p，命令行显式传入的会覆盖 npm script 里的默认值）
+const portFlagIndex = args.findLastIndex((a) => a === "-p" || a === "--port");
 if (portFlagIndex !== -1 && args[portFlagIndex + 1]) {
   process.env.PORT = args[portFlagIndex + 1];
 }

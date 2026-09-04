@@ -119,9 +119,9 @@ export default function KnowledgeDetailPage() {
           返回知识库
         </Button>
         <div className="flex flex-1 items-center justify-center">
-          <div className="rounded-2xl border border-slate-100 bg-white p-10 text-center shadow-sm">
-            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-slate-50">
-              <BookOpen className="h-7 w-7 text-slate-400" />
+          <div className="glass-panel p-10 text-center">
+            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-brand-50">
+              <BookOpen className="h-7 w-7 text-brand-400" />
             </div>
             <p className="text-sm font-medium text-slate-700">{error ?? "加载失败"}</p>
             <p className="mt-1 text-xs text-slate-400">请检查知识库是否存在，或稍后重试</p>
@@ -133,24 +133,20 @@ export default function KnowledgeDetailPage() {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="mb-6 flex items-center justify-between">
+      {/* 页头收进玻璃卡片，和列表页的工具栏、参考稿里的筛选面板保持同一种壳 */}
+      <div className="glass-panel mb-6 flex items-center justify-between p-4 sm:p-5">
         <div className="flex items-center gap-3">
           <Button
             variant="ghost"
             size="sm"
             onClick={() => router.push("/knowledge")}
-            className="h-8 w-8 rounded-full p-0 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            className="h-8 w-8 rounded-full p-0 text-slate-400 hover:bg-white/70 hover:text-brand-700"
           >
             <ArrowLeft className="h-4 w-4" />
           </Button>
-          <h1 className="text-xl font-bold text-slate-900">{kb.name}</h1>
+          <h1 className="text-xl font-bold text-brand-800">{kb.name}</h1>
         </div>
-        <Button
-          type="button"
-          size="sm"
-          onClick={() => setWizardOpen(true)}
-          className="bg-blue-600 text-white shadow-sm hover:bg-blue-700"
-        >
+        <Button type="button" size="sm" onClick={() => setWizardOpen(true)}>
           <Plus className="mr-1.5 h-4 w-4" />
           导入知识
         </Button>
@@ -161,7 +157,7 @@ export default function KnowledgeDetailPage() {
       <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           icon={<FileText className="h-5 w-5" />}
-          iconBg="bg-blue-50 text-blue-600"
+          iconBg="bg-brand-100 text-brand-700"
           label="文档数量"
           value={docStats?.doc_total ?? kb.doc_count}
           hint={docCountHint(docStats)}
@@ -194,7 +190,7 @@ export default function KnowledgeDetailPage() {
         />
       </div>
 
-      <div className="flex-1 rounded-2xl border border-slate-100 bg-white p-6 shadow-sm">
+      <div className="glass-panel flex-1 p-6">
         <ImportTaskList
           kbId={id}
           refreshKey={taskRefreshKey}
@@ -242,14 +238,14 @@ function StatCard({
   hintTone?: "muted" | "busy" | "bad";
 }) {
   return (
-    <div className="flex items-center gap-3 rounded-xl border border-slate-100 bg-white p-4 shadow-sm transition-all hover:border-blue-200 hover:shadow-md">
+    <div className="glass-panel glass-panel-hover flex items-center gap-3 p-4">
       <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${iconBg}`}>
         {icon}
       </div>
       <div className="min-w-0 flex-1">
         <p className="truncate text-xs text-slate-500">{label}</p>
         <p
-          className="truncate text-lg font-semibold text-slate-900"
+          className="truncate text-lg font-semibold text-brand-800"
           title={typeof value === "string" ? value : undefined}
         >
           {value}
@@ -259,7 +255,7 @@ function StatCard({
           className={
             "h-4 truncate text-xs " +
             (hintTone === "busy"
-              ? "text-blue-600"
+              ? "text-brand-600"
               : hintTone === "bad"
                 ? "text-rose-500"
                 : "text-slate-400")
@@ -275,19 +271,15 @@ function StatCard({
 function EmptyDataState({ onImport }: { onImport: () => void }) {
   return (
     <div className="flex h-full flex-col items-center justify-center py-16 text-center">
-      <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-100 to-blue-50 shadow-sm">
-        <BookOpen className="h-8 w-8 text-blue-500" />
+      <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-200 to-brand-50 shadow-sm">
+        <BookOpen className="h-8 w-8 text-brand-600" />
       </div>
       <h3 className="text-base font-semibold text-slate-800">开始构建知识库</h3>
       <p className="mt-1 w-full text-center text-sm text-slate-500">
         支持多种格式文档和音视频数据导入，让 AI 基于真实资料回答问题。
       </p>
       <div className="mt-6">
-        <Button
-          type="button"
-          onClick={onImport}
-          className="bg-blue-600 text-white hover:bg-blue-700"
-        >
+        <Button type="button" onClick={onImport}>
           <Plus className="mr-1.5 h-4 w-4" />
           导入知识
         </Button>
@@ -299,13 +291,13 @@ function EmptyDataState({ onImport }: { onImport: () => void }) {
 function DetailSkeleton() {
   return (
     <div className="flex h-full flex-col">
-      <div className="mb-6 h-32 animate-pulse rounded-2xl bg-slate-200" />
+      <div className="skeleton-block mb-6 h-32" />
       <div className="mb-6 grid grid-cols-2 gap-4 sm:grid-cols-4">
         {Array.from({ length: 4 }).map((_, i) => (
-          <div key={i} className="h-20 animate-pulse rounded-xl bg-slate-200" />
+          <div key={i} className="skeleton-block h-20 rounded-xl" />
         ))}
       </div>
-      <div className="flex-1 animate-pulse rounded-2xl bg-slate-200" />
+      <div className="skeleton-block flex-1" />
     </div>
   );
 }

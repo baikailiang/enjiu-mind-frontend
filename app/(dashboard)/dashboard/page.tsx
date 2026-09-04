@@ -6,39 +6,40 @@ const cards = [
     title: "智能体",
     desc: "创建和管理 AI 智能体，配置技能与知识库",
     href: "/agents",
-    icon: <Bot className="h-6 w-6 text-blue-600" />,
-    bg: "bg-blue-50",
+    icon: <Bot className="h-6 w-6 text-brand-600" />,
+    bg: "bg-brand-100/80",
   },
   {
     title: "技能",
     desc: "管理智能体可调用的技能与工具集合",
     href: "/skills",
-    icon: <Wrench className="h-6 w-6 text-indigo-600" />,
-    bg: "bg-indigo-50",
+    icon: <Wrench className="h-6 w-6 text-amber-600" />,
+    bg: "bg-amber-50",
   },
   {
     title: "知识库",
     desc: "上传文档、构建企业专属知识检索库",
     href: "/knowledge",
-    icon: <BookOpen className="h-6 w-6 text-sky-600" />,
-    bg: "bg-sky-50",
+    icon: <BookOpen className="h-6 w-6 text-rose-500" />,
+    bg: "bg-rose-50",
   },
   {
-    title: "模型",
-    desc: "接入并管理大语言模型配置与调用参数",
+    title: "模型中心",
+    // 三类模型（向量 / 大语言 / 视觉）都在这里接入，不是只有大语言模型
+    desc: "接入向量、大语言与视觉模型，供平台各处调用",
     href: "/models",
-    icon: <Cpu className="h-6 w-6 text-violet-600" />,
+    icon: <Cpu className="h-6 w-6 text-violet-500" />,
     bg: "bg-violet-50",
   },
 ];
 
 export default function DashboardPage() {
   return (
-    <div className="mx-auto max-w-4xl">
-      {/* 欢迎区 */}
-      <div className="mb-8">
-        <h1 className="text-2xl font-bold text-slate-800">工作台</h1>
-        <p className="mt-1 text-sm text-slate-500">
+    <div className="mx-auto flex max-w-5xl flex-col gap-6">
+      {/* 欢迎区。壳和其它页面的页头一致，整站的第一屏不该是唯一一个裸标题 */}
+      <div className="glass-panel p-4 sm:p-5">
+        <h1 className="text-2xl font-bold tracking-tight text-brand-800">工作台</h1>
+        <p className="mt-1.5 text-sm text-slate-500">
           欢迎回来，从这里开始管理您的 AI 能力。
         </p>
       </div>
@@ -49,15 +50,15 @@ export default function DashboardPage() {
           <Link
             key={card.href}
             href={card.href}
-            className="group flex items-start gap-4 rounded-xl border border-slate-100 bg-white p-5 shadow-sm transition-all hover:border-blue-200 hover:shadow-md"
+            className="glass-panel glass-panel-hover group flex items-start gap-4 p-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
           >
             <div
-              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-lg ${card.bg}`}
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${card.bg}`}
             >
               {card.icon}
             </div>
             <div>
-              <p className="font-semibold text-slate-800 group-hover:text-blue-700">
+              <p className="font-semibold text-slate-800 transition-colors group-hover:text-brand-700">
                 {card.title}
               </p>
               <p className="mt-0.5 text-sm text-slate-500">{card.desc}</p>
