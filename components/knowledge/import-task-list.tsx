@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  FileSearch,
   FileText,
   Loader2,
   Trash2,
@@ -18,10 +19,17 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { ImportTaskDetailDialog } from "@/components/knowledge/import-task-detail";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { ApiError, deleteImportTask, listImportTasks } from "@/lib/api";
 import { formatFileSize } from "@/components/knowledge/add-data-wizard/utils";
 import { cn } from "@/lib/utils";
-import { isImportTaskRunning, type ImportTask, type ImportTaskStatus } from "@/types/knowledge";
+import { isImportTaskRunning, type ImportTask, type ImportTaskStage } from "@/types/knowledge";
 
 const PAGE_SIZE = 10;
 /** 存在未完成任务时的轮询间隔（毫秒） */
@@ -44,7 +52,7 @@ const POLL_INTERVAL = 3000;
  * 隐藏的单元格不占轨道，所以两个断点的轨道数量分别是 3 和 5。
  */
 const GRID_COLS =
-  "grid items-center gap-3 grid-cols-[minmax(0,1fr)_112px_72px] md:grid-cols-[minmax(0,1.8fr)_minmax(0,1fr)_minmax(0,1.05fr)_minmax(0,1.3fr)_72px]";
+  "grid items-center gap-3 grid-cols-[minmax(0,1fr)_112px_96px] md:grid-cols-[minmax(0,1.8fr)_minmax(0,1fr)_minmax(0,1.05fr)_minmax(0,1.3fr)_96px]";
 
 /** 只在 md 以上出现的列 */
 const MD_ONLY = "hidden md:block";
@@ -70,16 +78,38 @@ function formatDateTime(iso: string): string {
  * 往右偏一截，那正是之前看着别扭的地方。图标顶在单元格左边缘，和表头严格对齐。
  * 颜色也从不单独承载含义，始终配图标和文字。
  */
-function StatusCell({ status }: { status: ImportTaskStatus }) {
-  if (isImportTaskRunning(status)) {
+const STAGE_LABELS: Record<ImportTaskStage, string> = {
+  queued: "排队中",
+  parsing: "解析中",
+  ocr: "识别图片文字",
+  transcribing: "语音转写",
+  extracting_frames: "抽取视频帧",
+  understanding_images: "理解画面",
+  chunking: "切分内容",
+  embedding: "生成向量",
+  indexing: "写入索引",
+  success: "已完成",
+  failed: "导入失败",
+};
+
+function StatusCell({ task }: { task: ImportTask }) {
+  if (isImportTaskRunning(task.status)) {
+    const progress = Math.max(0, Math.min(100, task.progress));
+    const label = task.stage_message || STAGE_LABELS[task.current_stage] || "导入中";
     return (
-      <span className="flex items-center gap-1.5 text-sm text-brand-700">
-        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden />
-        导入中
-      </span>
+      <div className="min-w-0 space-y-1">
+        <div className="flex items-center gap-1.5 text-sm text-brand-700">
+          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden />
+          <span className="truncate">{label}</span>
+          <span className="shrink-0 tabular-nums text-xs text-brand-500">{progress}%</span>
+        </div>
+        <div className="h-1 w-full overflow-hidden rounded-full bg-brand-100" aria-label={`进度 ${progress}%`}>
+          <div className="h-full rounded-full bg-brand-500 transition-[width]" style={{ width: `${progress}%` }} />
+        </div>
+      </div>
     );
   }
-  if (status === "success") {
+  if (task.status === "success") {
     return (
       <span className="flex items-center gap-1.5 text-sm text-slate-700">
         <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" aria-hidden />
@@ -181,6 +211,7 @@ export function ImportTaskList({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [deletingTask, setDeletingTask] = useState<ImportTask | null>(null);
+  const [detailTask, setDetailTask] = useState<ImportTask | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
   // 新提交的任务在第一页，回到首页再刷新
@@ -303,7 +334,7 @@ export function ImportTaskList({
               {formatFileSize(task.file_size)}
             </span>
 
-            <StatusCell status={task.status} />
+            <StatusCell task={task} />
 
             <span className={cn(MD_ONLY, "text-sm tabular-nums text-slate-500")}>
               {formatDateTime(task.created_at)}
@@ -311,17 +342,39 @@ export function ImportTaskList({
 
             {/* 操作列：后面加操作往这里追加按钮即可，列宽跟着 GRID_COLS 调。
                 这一列有表头，所以按钮常显（只是压低对比度），不做 hover 才出现——
-                否则没悬停的行下面会是一片空白，看着像坏了。 */}
+                否则没悬停的行下面会是一片空白。图标含义用 Tooltip 提示。 */}
             <div className="flex items-center justify-end gap-0.5">
-              <button
-                type="button"
-                onClick={() => setDeletingTask(task)}
-                aria-label={`删除 ${task.filename}`}
-                title="删除"
-                className="rounded-md p-1.5 text-slate-300 transition-colors hover:bg-red-50 hover:text-red-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 group-hover/row:text-slate-400"
-              >
-                <Trash2 className="h-4 w-4" />
-              </button>
+              <TooltipProvider delayDuration={200}>
+                {/* 结果详情只对已结束的任务开放：在途任务没有可展示的产物 */}
+                {!isImportTaskRunning(task.status) && (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <button
+                        type="button"
+                        onClick={() => setDetailTask(task)}
+                        aria-label={`查看 ${task.filename} 的结果详情`}
+                        className="rounded-md p-1.5 text-slate-300 transition-colors hover:bg-brand-50 hover:text-brand-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-300 group-hover/row:text-slate-400"
+                      >
+                        <FileSearch className="h-4 w-4" />
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent side="top">查看结果详情</TooltipContent>
+                  </Tooltip>
+                )}
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      onClick={() => setDeletingTask(task)}
+                      aria-label={`删除 ${task.filename}`}
+                      className="rounded-md p-1.5 text-slate-300 transition-colors hover:bg-red-50 hover:text-red-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 group-hover/row:text-slate-400"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent side="top">删除导入记录</TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
             </div>
           </li>
         ))}
@@ -362,6 +415,14 @@ export function ImportTaskList({
           if (!v) setDeletingTask(null);
         }}
         onDeleted={handleDeleted}
+      />
+
+      <ImportTaskDetailDialog
+        kbId={kbId}
+        task={detailTask}
+        onOpenChange={(v) => {
+          if (!v) setDetailTask(null);
+        }}
       />
     </div>
   );

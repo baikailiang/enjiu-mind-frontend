@@ -15,6 +15,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -30,6 +37,7 @@ import {
   deleteKnowledgeBase,
   getKnowledgeBaseStats,
   listKnowledgeBases,
+  listModels,
   updateKnowledgeBase,
 } from "@/lib/api";
 import {
@@ -38,6 +46,7 @@ import {
   setCachedKnowledgeBase,
 } from "@/lib/kb-cache";
 import { cn } from "@/lib/utils";
+import type { AiModel } from "@/types/model";
 import type {
   KnowledgeBase,
   KnowledgeBaseCreate,
@@ -96,6 +105,8 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [icon, setIcon] = useState<KnowledgeBaseIcon | null>(null);
+  const [embeddingModelId, setEmbeddingModelId] = useState<number | null>(null);
+  const [embeddingModels, setEmbeddingModels] = useState<AiModel[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pending, startTransition] = useTransition();
@@ -108,10 +119,28 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
     setName(kb?.name ?? "");
     setDescription(kb?.description ?? "");
     setIcon(kb?.icon ?? null);
+    setEmbeddingModelId(kb?.embedding_model_id ?? null);
     setError(null);
     setPickerOpen(false);
     setTimeout(() => nameRef.current?.focus(), 50);
   }, [open, kb]);
+
+  // 向量模型候选来自模型中心登记的「文本向量」模型；拉不到就只留默认项
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    listModels("embedding")
+      .then((res) => {
+        if (!alive) return;
+        setEmbeddingModels(
+          res.items.filter((m) => m.modality === "text"),
+        );
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [open]);
 
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
@@ -145,6 +174,7 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
             name: trimmedName,
             description: trimmedDesc,
             icon,
+            embedding_model_id: embeddingModelId,
           });
           onSaved(updated);
         } else {
@@ -152,6 +182,7 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
             name: trimmedName,
             description: trimmedDesc,
             ...(icon ? { icon } : {}),
+            ...(embeddingModelId ? { embedding_model_id: embeddingModelId } : {}),
           };
           await createKnowledgeBase(payload);
           onSaved();
@@ -175,7 +206,7 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
           <DialogTitle>{isEdit ? "编辑知识库" : "创建知识库"}</DialogTitle>
           <DialogDescription>
             {isEdit
-              ? "修改名称、描述和图标。已导入的文档不受影响。"
+              ? "修改名称、描述、图标和向量模型。已导入的文档不受影响。"
               : "填写基本信息后即可创建，文档可在知识库内上传。"}
           </DialogDescription>
         </DialogHeader>
@@ -262,6 +293,37 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
               }}
               className="w-full resize-none rounded-xl border border-brand-200/70 bg-white/70 px-3 py-2 text-sm text-slate-800 transition-colors placeholder:text-slate-400 focus:border-brand-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/25"
             />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="kb-embedding">向量模型</Label>
+            <Select
+              value={embeddingModelId === null ? "default" : String(embeddingModelId)}
+              onValueChange={(v) =>
+                setEmbeddingModelId(v === "default" ? null : Number(v))
+              }
+            >
+              <SelectTrigger id="kb-embedding" className="h-10 w-full text-sm">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="default">默认（跟随模型中心）</SelectItem>
+                {embeddingModelId !== null &&
+                  !embeddingModels.some((m) => m.id === embeddingModelId) && (
+                    <SelectItem value={String(embeddingModelId)}>
+                      当前模型（已不可用）
+                    </SelectItem>
+                  )}
+                {embeddingModels.map((model) => (
+                  <SelectItem key={model.id} value={String(model.id)}>
+                    {model.name}（{model.model_name}）
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <p className="pt-1.5 text-xs leading-relaxed text-slate-400">
+              选「默认」则使用模型中心标记为默认的文本向量模型。
+            </p>
           </div>
 
           {error && <p className="text-xs text-red-500">{error}</p>}

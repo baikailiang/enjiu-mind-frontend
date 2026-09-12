@@ -1,5 +1,6 @@
 import type { UseFormSetValue } from "react-hook-form";
-import type { WizardFile, FileType, IntentType, StrategyPreset, WizardFormData, CrawlPreset } from "./types";
+import type { WizardFile, FileType, IntentType, StrategyPreset, WizardFormData } from "./types";
+import { capabilityAllows, type CapabilityMap, type WizardModality } from "./capabilities";
 
 /* ── 可上传格式 ───────────────────────────────────────────────────────────────
  * 这一段是后端 `app/services/document_formats.py` 的镜像，以后端为准。
@@ -246,19 +247,9 @@ export const STRATEGY_PRESETS: StrategyPreset[] = [
     label: "学术论文",
     description: "适用于期刊、学位论文、研究报告",
     tags: ["双栏识别", "剥离引文/页眉页脚"],
-    visiblePanels: ["vision", "ocr", "table", "cleaning", "metadata"],
-    metadataDescription: "自动提取标题、作者、DOI 等学术元数据",
+    visiblePanels: ["vision", "ocr"],
     config: {
-      layoutAnalysis: true,
-      tableFormat: "markdown",
       imageParse: [],
-      stripHeaderFooter: true,
-      stripPageNumbers: true,
-      filterReferences: true,
-      stripWatermark: false,
-      stripFillerWords: false,
-      protectTocStructure: false,
-      smartMetadataExtract: true,
     },
   },
   {
@@ -266,19 +257,9 @@ export const STRATEGY_PRESETS: StrategyPreset[] = [
     label: "行业分析",
     description: "适用于市场报告、行业白皮书",
     tags: ["高精表格还原", "趋势数据提取", "图表OCR"],
-    visiblePanels: ["vision", "ocr", "table", "cleaning", "metadata"],
-    metadataDescription: "自动提取行业标签、发布机构、发布时间",
+    visiblePanels: ["vision", "ocr"],
     config: {
-      layoutAnalysis: true,
-      tableFormat: "markdown",
       imageParse: ["chart_data"],
-      stripHeaderFooter: false,
-      stripPageNumbers: false,
-      stripWatermark: true,
-      filterReferences: false,
-      stripFillerWords: false,
-      protectTocStructure: false,
-      smartMetadataExtract: true,
     },
   },
   {
@@ -286,20 +267,9 @@ export const STRATEGY_PRESETS: StrategyPreset[] = [
     label: "产教融合",
     description: "适用于课程大纲、实训资料、技能标准",
     tags: ["标题层级识别", "技能点NER", "结构化解构"],
-    visiblePanels: ["vision", "ocr", "table", "cleaning", "metadata"],
-    metadataDescription: "自动识别技能点、知识点实体",
+    visiblePanels: ["vision", "ocr"],
     config: {
-      layoutAnalysis: true,
       imageParse: ["visual_semantic"],
-      stripHeaderFooter: false,
-      stripPageNumbers: false,
-      stripWatermark: false,
-      filterReferences: false,
-      stripFillerWords: false,
-      protectTocStructure: true,
-      smartMetadataExtract: true,
-      extractPublisher: true,
-      tagSkills: true,
     },
   },
   {
@@ -307,19 +277,9 @@ export const STRATEGY_PRESETS: StrategyPreset[] = [
     label: "政策法规",
     description: "适用于政府文件、标准规范、通知公告",
     tags: ["条款编号识别", "时效性检测", "发布机构提取"],
-    visiblePanels: ["vision", "ocr", "table", "cleaning", "metadata"],
-    metadataDescription: "自动提取发布机构、文号、生效日期",
+    visiblePanels: ["vision", "ocr"],
     config: {
-      layoutAnalysis: true,
-      stripHeaderFooter: true,
-      stripPageNumbers: true,
-      stripWatermark: false,
-      filterReferences: false,
-      stripFillerWords: false,
-      protectTocStructure: false,
-      smartMetadataExtract: true,
-      extractPublisher: true,
-      detectTimeliness: true,
+      imageParse: [],
     },
   },
   {
@@ -327,22 +287,13 @@ export const STRATEGY_PRESETS: StrategyPreset[] = [
     label: "多模态课件",
     description: "适用于音视频课程、讲座录音",
     tags: ["ASR语音转文字", "说话人识别", "画面理解"],
-    visiblePanels: ["media", "vision", "ocr", "cleaning", "metadata"],
-    metadataDescription: "自动提取课程标题、讲师、知识点",
+    visiblePanels: ["media", "vision", "ocr"],
     config: {
       asrModel: "advanced",
       speakerId: true,
       videoSampleRate: 5,
-      // 多模态课件默认走深度模式：板书 / PPT 上的信息只在画面里
       videoMode: "deep",
       imageParse: ["visual_semantic"],
-      stripHeaderFooter: false,
-      stripPageNumbers: false,
-      stripWatermark: false,
-      filterReferences: false,
-      stripFillerWords: true,
-      protectTocStructure: false,
-      smartMetadataExtract: true,
     },
   },
   {
@@ -350,17 +301,9 @@ export const STRATEGY_PRESETS: StrategyPreset[] = [
     label: "通用办公",
     description: "适用于日常文档、会议纪要、手册",
     tags: ["通用解析", "智能分块", "标准OCR"],
-    visiblePanels: ["vision", "ocr", "media", "table", "cleaning", "metadata"],
-    metadataDescription: "自动提取文档标题、作者、日期",
+    visiblePanels: ["vision", "ocr", "media"],
     config: {
       imageParse: [],
-      stripHeaderFooter: false,
-      stripPageNumbers: false,
-      stripWatermark: false,
-      filterReferences: false,
-      stripFillerWords: false,
-      protectTocStructure: false,
-      smartMetadataExtract: false,
     },
   },
 ];
@@ -383,83 +326,110 @@ export function applyPreset(
   if (cfg.videoSampleRate !== undefined) set("advanced.videoSampleRate", cfg.videoSampleRate);
   if (cfg.videoMode) set("advanced.videoMode", cfg.videoMode);
   if (cfg.vlmVendor) set("advanced.vlmVendor", cfg.vlmVendor);
-  if (cfg.tableFormat) set("advanced.tableFormat", cfg.tableFormat);
-  if (cfg.layoutAnalysis !== undefined) set("advanced.layoutAnalysis", cfg.layoutAnalysis);
-  if (cfg.stripHeaderFooter !== undefined) set("advanced.stripHeaderFooter", cfg.stripHeaderFooter);
-  if (cfg.stripPageNumbers !== undefined) set("advanced.stripPageNumbers", cfg.stripPageNumbers);
-  if (cfg.stripWatermark !== undefined) set("advanced.stripWatermark", cfg.stripWatermark);
-  if (cfg.filterReferences !== undefined) set("advanced.filterReferences", cfg.filterReferences);
-  if (cfg.stripFillerWords !== undefined) set("advanced.stripFillerWords", cfg.stripFillerWords);
-  if (cfg.protectTocStructure !== undefined) set("advanced.protectTocStructure", cfg.protectTocStructure);
-  if (cfg.smartMetadataExtract !== undefined) set("advanced.smartMetadataExtract", cfg.smartMetadataExtract);
-
-  if (cfg.extractPublisher !== undefined) set("extractPublisher", cfg.extractPublisher);
-  if (cfg.tagSkills !== undefined) set("tagSkills", cfg.tagSkills);
-  if (cfg.detectTimeliness !== undefined) set("detectTimeliness", cfg.detectTimeliness);
 }
 
-export const EMBEDDING_MODELS = [
-  { value: "bge-large-zh", label: "bge-large-zh (中文)", recommendMaxChars: 512 },
-  { value: "bge-m3", label: "bge-m3 (多语言)", recommendMaxChars: 8192 }
-];
+/**
+ * 只序列化当前导入来源确实会消费的配置。
+ * 这里是前端提交边界，不能把向导中的展示字段原样传给后端。
+ *
+ * capabilities 是后端能力清单（拉取失败时为 null，按全量发送的原行为兜底）：
+ * 不在清单 / 不适用当前模态的键一律不进 payload——后端对未知键是直接 400 的，
+ * 带着表单默认值硬发会让整批导入失败。
+ */
+export function buildImportConfig(
+  values: WizardFormData,
+  capabilities?: CapabilityMap | null
+): Record<string, unknown> {
+  const hasUrl = values.url.trim().length > 0;
+  const hasDocument = values.files.some((file) =>
+    ["pdf", "word", "ppt", "sheet", "text"].includes(file.type),
+  );
+  const hasImage = values.files.some((file) => file.type === "image");
+  const hasAudio = values.files.some((file) => file.type === "audio");
+  const hasVideo = values.files.some((file) => file.type === "video");
+  const hasTextContent = hasDocument || hasImage;
+  const hasMedia = hasAudio || hasVideo;
+  const config: Record<string, unknown> = {};
 
-export interface CrawlPresetConfig {
-  id: CrawlPreset;
-  label: string;
-  description: string;
-  tags: string[];
-  autoSettings: Partial<WizardFormData>;
-}
+  const allows = (key: string, modalities: WizardModality[]) =>
+    capabilityAllows(capabilities ?? null, key, modalities);
 
-export const CRAWL_PRESETS: CrawlPresetConfig[] = [
-  {
-    id: "academic_site",
-    label: "学术官网模式",
-    description: "适合高校、研究院所官网，自动下载 PDF 附件，保留层级结构",
-    tags: ["PDF附件下载", "剔除导航/页脚", "保留层级结构"],
-    autoSettings: {
-      includeAttachments: true,
-      attachmentFormats: ["pdf"],
-      archivedSnapshot: false,
-    },
-  },
-  {
-    id: "dynamic_news",
-    label: "动态新闻模式",
-    description: "适合新闻门户和动态网站，自动同步更新，支持 JS 渲染",
-    tags: ["定期同步", "JS渲染", "提取发布日期"],
-    autoSettings: {
-      syncFrequency: "daily",
-      waitDuration: 3,
-      etagCheck: true,
-      detectTimeliness: true,
-    },
-  },
-  {
-    id: "general_snapshot",
-    label: "通用快照模式",
-    description: "仅保存正文文字，追求极致解析速度",
-    tags: ["纯文本", "最快速度", "零配置"],
-    autoSettings: {
-      includeAttachments: false,
-      attachmentFormats: [],
-      archivedSnapshot: false,
-    },
-  },
-];
-
-export function applyCrawlPreset(
-  presetId: CrawlPreset,
-  setValue: UseFormSetValue<WizardFormData>
-) {
-  const preset = CRAWL_PRESETS.find((p) => p.id === presetId);
-  if (!preset) return;
-
-  const set = (field: string, value: unknown) => {
-    setValue(field as Parameters<UseFormSetValue<WizardFormData>>[0], value as never);
-  };
-
-  for (const [key, value] of Object.entries(preset.autoSettings)) {
-    set(key, value);
+  if (hasUrl) {
+    const urlKeys: (keyof WizardFormData)[] = [
+      "syncFrequency",
+      "crawlDepth",
+      "maxPages",
+      "requestInterval",
+      "includePaths",
+      "excludePaths",
+      "includeAttachments",
+      "attachmentFormats",
+      "fileSizeMin",
+      "fileSizeMax",
+      "etagCheck",
+    ];
+    for (const key of urlKeys) {
+      if (allows(key, ["url"])) {
+        config[key] = values[key];
+      }
+    }
   }
+
+  if (hasTextContent) {
+    const textKeys: (keyof WizardFormData)[] = [
+      "chunkStrategy",
+      "semanticSensitivity",
+      "maxChunkSize",
+      "segmentLength",
+      "overlapChars",
+      "qaMode",
+    ];
+    for (const key of textKeys) {
+      if (allows(key, ["document", "image"])) {
+        config[key] = values[key];
+      }
+    }
+    const advanced: Record<string, unknown> = {};
+    if (allows("advanced.imageParse", ["document", "image"])) {
+      advanced.imageParse = values.advanced.imageParse;
+    }
+    if (allows("advanced.vlmVendor", ["document", "image"])) {
+      advanced.vlmVendor = values.advanced.vlmVendor;
+    }
+    if (Object.keys(advanced).length > 0) {
+      config.advanced = advanced;
+    }
+  }
+
+  if (hasMedia) {
+    const advanced: Record<string, unknown> = {};
+    if (allows("advanced.asrModel", ["audio", "video"])) {
+      advanced.asrModel = values.advanced.asrModel;
+    }
+    if (allows("advanced.speakerId", ["audio", "video"])) {
+      advanced.speakerId = values.advanced.speakerId;
+    }
+    if (hasVideo) {
+      if (allows("advanced.videoMode", ["video"])) {
+        advanced.videoMode = values.advanced.videoMode;
+      }
+      if (allows("advanced.videoSampleRate", ["video"])) {
+        advanced.videoSampleRate = values.advanced.videoSampleRate;
+      }
+      if (allows("advanced.vlmVendor", ["video"])) {
+        advanced.vlmVendor = values.advanced.vlmVendor;
+      }
+    }
+    if (Object.keys(advanced).length > 0) {
+      config.advanced = { ...((config.advanced as Record<string, unknown>) ?? {}), ...advanced };
+    }
+    if (allows("timeInterval", ["audio", "video"])) {
+      config.timeInterval = values.timeInterval;
+    }
+    if (allows("overlapTime", ["audio", "video"])) {
+      config.overlapTime = values.overlapTime;
+    }
+  }
+
+  return config;
 }

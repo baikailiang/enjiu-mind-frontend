@@ -13,7 +13,7 @@ import {
 import dynamic from "next/dynamic";
 import { Button } from "@/components/ui/button";
 import { ImportTaskList } from "@/components/knowledge/import-task-list";
-import { formatRelative } from "@/components/knowledge/kb-stats";
+import { UrlSourcePanel } from "@/components/knowledge/url-source-panel";
 import { formatFileSize } from "@/components/knowledge/add-data-wizard/utils";
 import { getKnowledgeBase, getKnowledgeBaseDocStats } from "@/lib/api";
 import { getCachedKnowledgeBase, setCachedKnowledgeBase } from "@/lib/kb-cache";
@@ -180,7 +180,6 @@ export default function KnowledgeDetailPage() {
           iconBg="bg-amber-50 text-amber-600"
           label="最近更新"
           value={formatDateTime(docStats?.last_activity_at ?? kb.updated_at ?? null)}
-          hint={formatRelative(docStats?.last_activity_at ?? kb.updated_at ?? null)}
         />
         <StatCard
           icon={<CalendarDays className="h-5 w-5" />}
@@ -189,6 +188,9 @@ export default function KnowledgeDetailPage() {
           value={formatDateTime(docStats?.created_at ?? kb.created_at ?? null)}
         />
       </div>
+
+      {/* 网页来源：同步状态、溯源快照开关与页面级快照查看/下载入口 */}
+      <UrlSourcePanel kbId={id} />
 
       <div className="glass-panel flex-1 p-6">
         <ImportTaskList

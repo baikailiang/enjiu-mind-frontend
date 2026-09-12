@@ -1,15 +1,8 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useWatch, type UseFormSetValue } from "react-hook-form";
-import {
-  GraduationCap,
-  Newspaper,
-  Camera,
-  Info,
-  ChevronDown,
-} from "lucide-react";
-import { Card } from "@/components/ui/card";
+import { Info } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -32,8 +25,8 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import type { WizardFormData, WizardControl, CrawlPreset, AttachmentFormat } from "./types";
-import { CRAWL_PRESETS, applyCrawlPreset } from "./utils";
+import type { WizardFormData, WizardControl, AttachmentFormat } from "./types";
+import { isRenderable, useCapability } from "./capabilities";
 
 interface UrlConfigProps {
   control: WizardControl;
@@ -57,22 +50,15 @@ function TooltipInfo({ text }: { text: string }) {
   );
 }
 
-const PRESET_ICONS: Record<CrawlPreset, React.ReactNode> = {
-  academic_site: <GraduationCap className="h-6 w-6" />,
-  dynamic_news: <Newspaper className="h-6 w-6" />,
-  general_snapshot: <Camera className="h-6 w-6" />,
-};
-
 const FORMAT_OPTIONS: { value: AttachmentFormat; label: string }[] = [
   { value: "pdf", label: "PDF" },
-  { value: "ppt", label: "PPT" },
-  { value: "word", label: "Word" },
-  { value: "excel", label: "Excel" },
+  { value: "ppt", label: "PPTX" },
+  { value: "word", label: "DOCX" },
+  { value: "excel", label: "XLSX" },
   { value: "image", label: "图片" },
 ];
 
 export function UrlConfig({ control, setValue }: UrlConfigProps) {
-  const crawlPreset = useWatch({ control, name: "crawlPreset" });
   const crawlDepth = useWatch({ control, name: "crawlDepth" });
   const maxPages = useWatch({ control, name: "maxPages" });
   const includeAttachments = useWatch({ control, name: "includeAttachments" });
@@ -80,18 +66,38 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
   const attachmentFormats = useWatch({ control, name: "attachmentFormats" });
   const fileSizeMin = useWatch({ control, name: "fileSizeMin" });
   const fileSizeMax = useWatch({ control, name: "fileSizeMax" });
-  const archivedSnapshot = useWatch({ control, name: "archivedSnapshot" });
-  const waitDuration = useWatch({ control, name: "waitDuration" });
   const etagCheck = useWatch({ control, name: "etagCheck" });
   const requestInterval = useWatch({ control, name: "requestInterval" });
   const includePaths = useWatch({ control, name: "includePaths" });
   const excludePaths = useWatch({ control, name: "excludePaths" });
 
-  const [showAdvanced, setShowAdvanced] = useState(false);
+  // 每个抓取参数先过后端能力清单：不在清单 / 不适用 url 的控件直接不渲染。
+  // 后端增删配置项时这份界面自动跟随，不用两边人肉对齐。
+  const capIncludeAttachments = useCapability("includeAttachments", ["url"]);
+  const capSyncFrequency = useCapability("syncFrequency", ["url"]);
+  const capCrawlDepth = useCapability("crawlDepth", ["url"]);
+  const capMaxPages = useCapability("maxPages", ["url"]);
+  const capIncludePaths = useCapability("includePaths", ["url"]);
+  const capExcludePaths = useCapability("excludePaths", ["url"]);
+  const capAttachmentFormats = useCapability("attachmentFormats", ["url"]);
+  const capFileSizeMin = useCapability("fileSizeMin", ["url"]);
+  const capFileSizeMax = useCapability("fileSizeMax", ["url"]);
+  const capEtagCheck = useCapability("etagCheck", ["url"]);
+  const capRequestInterval = useCapability("requestInterval", ["url"]);
 
-  useEffect(() => {
-    applyCrawlPreset(crawlPreset, setValue);
-  }, [crawlPreset, setValue]);
+  const basicVisible =
+    isRenderable(capIncludeAttachments) || isRenderable(capSyncFrequency);
+  const scopeVisible =
+    isRenderable(capCrawlDepth) ||
+    isRenderable(capMaxPages) ||
+    isRenderable(capIncludePaths) ||
+    isRenderable(capExcludePaths) ||
+    isRenderable(capAttachmentFormats) ||
+    isRenderable(capFileSizeMin) ||
+    isRenderable(capFileSizeMax);
+  const deepVisible = isRenderable(capEtagCheck) || isRenderable(capRequestInterval);
+
+  const [showAdvanced, setShowAdvanced] = useState(false);
 
   function toggleFormat(format: AttachmentFormat) {
     const next = attachmentFormats.includes(format)
@@ -100,113 +106,71 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
     setValue("attachmentFormats", next);
   }
 
-  const activePreset = CRAWL_PRESETS.find((p) => p.id === crawlPreset);
-
   return (
     <div className="space-y-5">
-      {/* 第一层：基础配置 */}
-      <div className="space-y-4">
-        {/* 抓取预设 */}
-        <div>
-          <Label className="mb-2 block text-base font-medium text-slate-700">
-            抓取预设
-          </Label>
-          <div className="grid grid-cols-3 gap-3">
-            {CRAWL_PRESETS.map((preset) => {
-              const active = crawlPreset === preset.id;
-              return (
-                <Card
-                  key={preset.id}
-                  onClick={() => setValue("crawlPreset", preset.id)}
-                  className={`cursor-pointer p-4 transition-all ${
-                    active
-                      ? "border-brand-300 bg-brand-50 ring-1 ring-brand-200"
-                      : "border-white/60 bg-white/70 hover:border-brand-300 hover:bg-white/90"
-                  }`}
-                >
-                  <div className={`mb-2 ${active ? "text-brand-600" : "text-slate-400"}`}>
-                    {PRESET_ICONS[preset.id]}
-                  </div>
-                  <p className={`text-sm font-semibold ${active ? "text-brand-800" : "text-slate-700"}`}>
-                    {preset.label}
-                  </p>
-                  <p className="mt-1 text-sm leading-snug text-slate-400 line-clamp-2">
-                    {preset.description}
-                  </p>
-                </Card>
-              );
-            })}
-          </div>
-          {activePreset && (
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {activePreset.tags.map((tag) => (
-                <span
-                  key={tag}
-                  className="rounded-full bg-brand-100/80 px-2.5 py-0.5 text-sm font-medium text-brand-700"
-                >
-                  {tag}
-                </span>
-              ))}
+      {/* 基础配置 */}
+      {basicVisible && (
+        <div className="glass-panel flex items-center gap-6 px-4 py-3.5">
+          {isRenderable(capIncludeAttachments) && (
+            <label className="flex cursor-pointer items-center gap-2">
+              <input
+                type="checkbox"
+                checked={includeAttachments}
+                onChange={(e) => setValue("includeAttachments", e.target.checked)}
+                className="h-4 w-4 rounded border-brand-300 accent-[#c4674a]"
+              />
+              <span className="text-sm font-medium text-slate-700">抓取附件</span>
+              <TooltipInfo text="自动发现并下载页面中的 PDF、PPTX、DOCX、XLSX 和图片附件" />
+            </label>
+          )}
+          {isRenderable(capSyncFrequency) && (
+            <div className="flex items-center gap-2">
+              <Label className="whitespace-nowrap text-sm font-medium text-slate-700">定期同步</Label>
+              <Select
+                value={syncFrequency}
+                onValueChange={(v) => setValue("syncFrequency", v as typeof syncFrequency)}
+              >
+                <SelectTrigger className="h-9 w-28 text-sm">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="manual">手动</SelectItem>
+                  <SelectItem value="daily">每天</SelectItem>
+                  <SelectItem value="weekly">每周</SelectItem>
+                  <SelectItem value="monthly">每月</SelectItem>
+                </SelectContent>
+              </Select>
+              <TooltipInfo text="系统自动检查网页变动并差量更新知识库" />
             </div>
           )}
         </div>
+      )}
 
-        {/* 核心开关 */}
-        <div className="glass-panel flex items-center gap-6 px-4 py-3.5">
-          <label className="flex cursor-pointer items-center gap-2">
-            <input
-              type="checkbox"
-              checked={includeAttachments}
-              onChange={(e) => setValue("includeAttachments", e.target.checked)}
-              className="h-4 w-4 rounded border-brand-300 accent-[#c4674a]"
-            />
-            <span className="text-sm font-medium text-slate-700">包含附件</span>
-            <TooltipInfo text="自动发现并下载页面中的 PDF/PPTX/DOCX 等附件资源" />
-          </label>
-          <div className="flex items-center gap-2">
-            <Label className="whitespace-nowrap text-sm font-medium text-slate-700">定期同步</Label>
-            <Select
-              value={syncFrequency}
-              onValueChange={(v) => setValue("syncFrequency", v as typeof syncFrequency)}
-            >
-              <SelectTrigger className="h-9 w-28 text-sm">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="manual">手动</SelectItem>
-                <SelectItem value="daily">每天</SelectItem>
-                <SelectItem value="weekly">每周</SelectItem>
-                <SelectItem value="monthly">每月</SelectItem>
-              </SelectContent>
-            </Select>
-            <TooltipInfo text="系统自动检查网页变动并差量更新知识库" />
-          </div>
-        </div>
-      </div>
-
-      {/* 高级设置展开入口 */}
-      <button
-        type="button"
-        onClick={() => setShowAdvanced((v) => !v)}
-        className="flex w-full items-center justify-center gap-1.5 text-sm font-medium text-brand-700 transition-colors hover:text-brand-800"
-      >
-        {showAdvanced ? "收起" : "显示"}高级抓取设置
-        <ChevronDown
-          className={`h-4 w-4 transition-transform ${showAdvanced ? "rotate-180" : ""}`}
-        />
-      </button>
+      {/* 高级设置展开入口：两区都没了可显示的控件时连入口一起隐藏 */}
+      {(scopeVisible || deepVisible) && (
+        <button
+          type="button"
+          onClick={() => setShowAdvanced((v) => !v)}
+          className="flex w-full items-center justify-center gap-1.5 text-sm font-medium text-brand-700 transition-colors hover:text-brand-800"
+        >
+          {showAdvanced ? "收起" : "显示"}高级抓取设置
+          <span aria-hidden className={`text-xs transition-transform ${showAdvanced ? "rotate-180" : ""}`}>⌄</span>
+        </button>
+      )}
 
       {/* 第二层 + 第三层：高级配置 */}
-      {showAdvanced && (
+      {showAdvanced && (scopeVisible || deepVisible) && (
         <Accordion type="multiple" defaultValue={["scope", "deep"]} className="space-y-3">
-          {/* 第二层：范围与逻辑控制 */}
+          {/* 第二层：抓取范围与数量 */}
+          {scopeVisible && (
           <AccordionItem value="scope" className="glass-panel px-5">
             <AccordionTrigger className="text-base font-semibold text-slate-700">
-              范围与逻辑控制
+              抓取范围与数量
             </AccordionTrigger>
             <AccordionContent className="space-y-4 pb-2">
               {/* 深度与数量 */}
               <div className="grid grid-cols-2 gap-3">
+                {isRenderable(capCrawlDepth) && (
                 <div className="space-y-1.5">
                   <Label className="text-sm text-slate-600">
                     抓取深度
@@ -228,6 +192,8 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
                     </SelectContent>
                   </Select>
                 </div>
+                )}
+                {isRenderable(capMaxPages) && (
                 <div className="space-y-1.5">
                   <Label className="text-sm text-slate-600">
                     最大页面数
@@ -242,10 +208,12 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
                     className="h-10 text-sm"
                   />
                 </div>
+                )}
               </div>
 
               {/* 路径过滤 */}
               <div className="grid grid-cols-2 gap-3">
+                {isRenderable(capIncludePaths) && (
                 <div className="space-y-1.5">
                   <Label className="text-sm text-slate-600">
                     包含路径
@@ -258,6 +226,8 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
                     className="h-10 text-sm"
                   />
                 </div>
+                )}
+                {isRenderable(capExcludePaths) && (
                 <div className="space-y-1.5">
                   <Label className="text-sm text-slate-600">
                     排除路径
@@ -270,134 +240,127 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
                     className="h-10 text-sm"
                   />
                 </div>
+                )}
               </div>
 
               {/* 附件发现策略 */}
-              {includeAttachments && (
+              {includeAttachments &&
+                isRenderable(capIncludeAttachments) &&
+                (isRenderable(capAttachmentFormats) ||
+                  isRenderable(capFileSizeMin) ||
+                  isRenderable(capFileSizeMax)) && (
                 <div className="glass-inset space-y-3 p-4">
                   <p className="text-sm font-semibold text-slate-600">附件发现策略</p>
-                  <div>
-                    <Label className="mb-2 block text-sm text-slate-500">文件格式限制</Label>
-                    <div className="flex flex-wrap gap-4">
-                      {FORMAT_OPTIONS.map((opt) => (
-                        <label key={opt.value} className="flex cursor-pointer items-center gap-2">
-                          <input
-                            type="checkbox"
-                            checked={attachmentFormats.includes(opt.value)}
-                            onChange={() => toggleFormat(opt.value)}
-                            className="h-4 w-4 rounded border-brand-300 accent-[#c4674a]"
+                  {isRenderable(capAttachmentFormats) && (
+                    <div>
+                      <Label className="mb-2 block text-sm text-slate-500">
+                        附件格式（不选择则抓取全部支持格式）
+                        {capAttachmentFormats.visibility === "partial" &&
+                          capAttachmentFormats.limitations && (
+                            <TooltipInfo text={capAttachmentFormats.limitations} />
+                          )}
+                      </Label>
+                      <div className="flex flex-wrap gap-4">
+                        {FORMAT_OPTIONS.map((opt) => (
+                          <label key={opt.value} className="flex cursor-pointer items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={attachmentFormats.includes(opt.value)}
+                              onChange={() => toggleFormat(opt.value)}
+                              className="h-4 w-4 rounded border-brand-300 accent-[#c4674a]"
+                            />
+                            <span className="text-sm text-slate-600">{opt.label}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {(isRenderable(capFileSizeMin) || isRenderable(capFileSizeMax)) && (
+                    <div className="grid grid-cols-2 gap-3">
+                      {isRenderable(capFileSizeMin) && (
+                        <div className="space-y-1.5">
+                          <Label className="text-sm text-slate-500">最小文件 (MB)</Label>
+                          <Input
+                            type="number"
+                            min={0}
+                            max={fileSizeMax}
+                            value={fileSizeMin}
+                            onChange={(e) => setValue("fileSizeMin", Number(e.target.value) || 0)}
+                            className="h-10 text-sm"
                           />
-                          <span className="text-sm text-slate-600">{opt.label}</span>
-                        </label>
-                      ))}
+                        </div>
+                      )}
+                      {isRenderable(capFileSizeMax) && (
+                        <div className="space-y-1.5">
+                          <Label className="text-sm text-slate-500">最大文件 (MB)</Label>
+                          <Input
+                            type="number"
+                            min={fileSizeMin}
+                            max={100}
+                            value={fileSizeMax}
+                            onChange={(e) => setValue("fileSizeMax", Number(e.target.value) || 100)}
+                            className="h-10 text-sm"
+                          />
+                        </div>
+                      )}
                     </div>
+                  )}
+                </div>
+              )}
+            </AccordionContent>
+          </AccordionItem>
+          )}
+
+          {/* 第三层：更新检测与请求节奏 */}
+          {deepVisible && (
+          <AccordionItem value="deep" className="glass-panel px-5">
+            <AccordionTrigger className="text-base font-semibold text-slate-700">
+              更新检测与请求节奏
+            </AccordionTrigger>
+            <AccordionContent className="space-y-4 pb-2">
+              {/* 差量更新 */}
+              {isRenderable(capEtagCheck) && (
+                <div className="glass-inset flex items-center justify-between p-4">
+                  <div>
+                    <p className="text-sm font-medium text-slate-700">
+                      差量更新 (ETag)
+                      <TooltipInfo text="仅当网页内容发生字节级变动时才更新，节省向量消耗" />
+                    </p>
+                    <p className="mt-0.5 text-sm text-slate-400">
+                      仅内容变动时更新，节省向量消耗
+                    </p>
                   </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="space-y-1.5">
-                      <Label className="text-sm text-slate-500">最小文件 (MB)</Label>
-                      <Input
-                        type="number"
-                        min={0}
-                        max={fileSizeMax}
-                        value={fileSizeMin}
-                        onChange={(e) => setValue("fileSizeMin", Number(e.target.value) || 0)}
-                        className="h-10 text-sm"
-                      />
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label className="text-sm text-slate-500">最大文件 (MB)</Label>
-                      <Input
-                        type="number"
-                        min={fileSizeMin}
-                        max={100}
-                        value={fileSizeMax}
-                        onChange={(e) => setValue("fileSizeMax", Number(e.target.value) || 100)}
-                        className="h-10 text-sm"
-                      />
-                    </div>
-                  </div>
+                  <Switch
+                    checked={etagCheck}
+                    onCheckedChange={(v) => setValue("etagCheck", v)}
+                  />
                 </div>
               )}
 
-              {/* 引用溯源快照 */}
-              <div className="glass-inset flex items-center justify-between p-4">
-                <div>
-                  <p className="text-sm font-medium text-slate-700">引用溯源快照</p>
-                  <p className="mt-0.5 text-sm text-slate-400">
-                    保存网页原始 HTML 快照，确保学术引用的真实性
-                  </p>
-                </div>
-                <Switch
-                  checked={archivedSnapshot}
-                  onCheckedChange={(v) => setValue("archivedSnapshot", v)}
-                />
-              </div>
-            </AccordionContent>
-          </AccordionItem>
-
-          {/* 第三层：深度解析与性能 */}
-          <AccordionItem value="deep" className="glass-panel px-5">
-            <AccordionTrigger className="text-base font-semibold text-slate-700">
-              深度解析与性能
-            </AccordionTrigger>
-            <AccordionContent className="space-y-4 pb-2">
-              {/* 等待时长 */}
-              <div className="flex items-center justify-between gap-4">
-                <div>
-                  <Label className="text-sm font-medium text-slate-700">
-                    等待时长 (秒)
-                    <TooltipInfo text="页面加载后的等待秒数，处理延迟加载的内容（如动态渲染的表格）" />
-                  </Label>
-                  <p className="mt-0.5 text-sm text-slate-400">处理延迟加载内容</p>
-                </div>
-                <Input
-                  type="number"
-                  min={0}
-                  max={30}
-                  value={waitDuration}
-                  onChange={(e) => setValue("waitDuration", Number(e.target.value) || 0)}
-                  className="h-10 w-24 text-sm"
-                />
-              </div>
-
-              {/* 差量更新 */}
-              <div className="glass-inset flex items-center justify-between p-4">
-                <div>
-                  <p className="text-sm font-medium text-slate-700">
-                    差量更新 (ETag)
-                    <TooltipInfo text="仅当网页内容发生字节级变动时才更新，节省向量消耗" />
-                  </p>
-                  <p className="mt-0.5 text-sm text-slate-400">
-                    仅内容变动时更新，节省向量消耗
-                  </p>
-                </div>
-                <Switch
-                  checked={etagCheck}
-                  onCheckedChange={(v) => setValue("etagCheck", v)}
-                />
-              </div>
-
               {/* 采集礼仪 */}
-              <div className="flex items-center justify-between gap-4">
-                <div>
-                  <Label className="text-sm font-medium text-slate-700">
-                    请求间隔 (ms)
-                    <TooltipInfo text="两次请求之间的延迟毫秒数，防止被目标网站封禁 IP" />
-                  </Label>
-                  <p className="mt-0.5 text-sm text-slate-400">防止被目标网站封禁 IP</p>
+              {isRenderable(capRequestInterval) && (
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <Label className="text-sm font-medium text-slate-700">
+                      请求间隔 (ms)
+                      <TooltipInfo text="两次请求之间的最小间隔毫秒数，防止被目标网站封禁 IP。抓取是纯静态 HTTP 请求，不会执行 JavaScript，动态渲染的内容可能无法获取" />
+                    </Label>
+                    <p className="mt-0.5 text-sm text-slate-400">防止被目标网站封禁 IP</p>
+                  </div>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={10000}
+                    step={100}
+                    value={requestInterval}
+                    onChange={(e) => setValue("requestInterval", Number(e.target.value) || 500)}
+                    className="h-10 w-28 text-sm"
+                  />
                 </div>
-                <Input
-                  type="number"
-                  min={0}
-                  max={10000}
-                  step={100}
-                  value={requestInterval}
-                  onChange={(e) => setValue("requestInterval", Number(e.target.value) || 500)}
-                  className="h-10 w-28 text-sm"
-                />
-              </div>
+              )}
             </AccordionContent>
           </AccordionItem>
+          )}
         </Accordion>
       )}
     </div>

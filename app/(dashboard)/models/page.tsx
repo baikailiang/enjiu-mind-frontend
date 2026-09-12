@@ -4,11 +4,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
   Boxes,
-  Cloud,
   Cpu,
   Eye,
-  HardDrive,
-  KeyRound,
+  Layers,
   Pencil,
   Plus,
   Sparkles,
@@ -24,7 +22,14 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { ModelDialog } from "@/components/models/model-dialog";
-import { ModalityBadge } from "@/components/models/modality-badge";
+import { ActiveBadge } from "@/components/models/active-badge";
+import {
+  MODALITY_GROUP_LABELS,
+  ModalityGroupIcon,
+  groupByModality,
+  modalityAccent,
+  resolveModality,
+} from "@/components/models/modality-badge";
 import {
   ApiError,
   deleteModel,
@@ -35,7 +40,6 @@ import {
 import { cn } from "@/lib/utils";
 import type {
   AiModel,
-  DeployType,
   Modality,
   ModelCatalog,
   ModelType,
@@ -64,11 +68,6 @@ const TYPE_META: Record<
   },
 };
 
-const DEPLOY_LABELS: Record<DeployType, string> = {
-  local: "私有模型",
-  cloud: "公有模型",
-};
-
 // ── 模型卡片 ────────────────────────────────────────────────────────────────
 
 function ModelCard({
@@ -88,6 +87,13 @@ function ModelCard({
   busy: boolean;
 }) {
   const meta = TYPE_META[model.model_type];
+  /**
+   * 向量模型这一类里，顶线和图标块跟着「文本 / 多模态」走，而不是整类共用一个色：
+   * 一枚小徽标要凑近了才看得见，卡片一多就得逐张找；顶上那条线和左上角那块色是
+   * 整张卡最先被看到的两处，染上分类色之后隔着一屏也能把两类分开。
+   * 模态未知（手填的模型名）时退回用途本身的配色，跟另外两类一样。
+   */
+  const accent = modalityAccent(modality ?? "") ?? meta.accent;
   return (
     <div
       className={cn(
@@ -95,11 +101,6 @@ function ModelCard({
         !model.enabled && "bg-white/45"
       )}
     >
-      <span
-        className={cn("absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r", meta.accent)}
-        aria-hidden
-      />
-
       {/* 图标占一角、操作按钮占另一角，名称与部署方式各自成段。
           维度和接口地址撤掉后卡片只剩两行内容，再让名称和按钮共用一行，
           整张卡就被压成一条扁横杠——分三段铺开才撑得起它的宽度 */}
@@ -107,7 +108,7 @@ function ModelCard({
         <span
           className={cn(
             "inline-flex shrink-0 rounded-xl bg-gradient-to-br p-2.5 text-white",
-            meta.accent
+            accent
           )}
           aria-hidden
         >
@@ -117,7 +118,13 @@ function ModelCard({
           {!model.is_default && model.enabled && (
             <button
               type="button"
-              title="设为默认"
+              // 向量模型按分类各有一个默认的，点这颗星只在自己那一组里生效，
+              // tooltip 里说清是哪一组，免得以为会把另一种向量模型顶掉
+              title={
+                modality
+                  ? `设为${MODALITY_GROUP_LABELS[modality]}的默认模型`
+                  : "设为默认"
+              }
               disabled={busy}
               onClick={onSetDefault}
               className="rounded-md p-1.5 text-slate-400 transition-colors hover:bg-amber-50 hover:text-amber-600 disabled:opacity-50"
@@ -149,12 +156,7 @@ function ModelCard({
       <div className="mt-4 min-w-0">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="truncate font-semibold text-slate-800">{model.name}</h3>
-          {model.is_default && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
-              <Star className="h-3 w-3 fill-emerald-500 text-emerald-500" />
-              默认
-            </span>
-          )}
+          {model.is_default && <ActiveBadge />}
           {!model.enabled && (
             <span className="rounded-full bg-slate-200/70 px-2 py-0.5 text-[11px] font-medium text-slate-500">
               已停用
@@ -166,38 +168,13 @@ function ModelCard({
         </p>
       </div>
 
-      {/* 部署方式与上面的名称之间拉一条细线：上半段说「这是哪个模型」，
-          下半段说「怎么接入的」，有这道分隔两段内容才不像随手堆在一起 */}
-      <div className="mt-4 flex flex-wrap items-center gap-1.5 border-t border-brand-100/70 pt-3.5">
-        <span
-          className={cn(
-            "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium",
-            model.deploy_type === "cloud"
-              ? "bg-sky-50 text-sky-700"
-              : "bg-brand-50 text-brand-700"
-          )}
-        >
-          {model.deploy_type === "cloud" ? (
-            <Cloud className="h-3 w-3" />
-          ) : (
-            <HardDrive className="h-3 w-3" />
-          )}
-          {DEPLOY_LABELS[model.deploy_type]}
-        </span>
-        {/* 向量模型分「文本 / 多模态」，两者的集合互不通用，列表里要看得出来 */}
-        {modality && <ModalityBadge modality={modality} />}
-        {/* 没配密钥的（私有部署基本都是）不再占一枚「无密钥」徽标——那是条空信息；
-            配了的才把掩码显示出来，方便核对填进去的是哪一把 */}
-        {model.has_api_key && (
-          <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700">
-            <KeyRound className="h-3 w-3" />
-            {model.api_key_masked}
-          </span>
-        )}
-      </div>
-
-      {/* 维度、接口地址都从卡片上撤了：前者只有 embedding 有、后者又长又不影响判断，
-          需要核对时点「编辑」看得到。卡片只留「这是哪个模型、什么部署方式、是否默认」 */}
+      {/* 徽标那一行整个撤了：部署方式、「文本 / 多模态」、密钥掩码三枚小标签挤在
+          一起，谁都不显眼，反而把「这是哪个模型」压下去了。这几件事别处都能看——
+          分类看所在的分组（标题、段首图标、卡片顶线和左上角图标块都是分类色），
+          部署方式和密钥点「编辑」看得到，那里才是核对的地方。
+          最后一枚徽标去掉后那条分隔线也没有可分隔的内容了，跟着一起撤 */}
+      {/* 维度、接口地址也早从卡片上撤了（前者只有 embedding 有、后者又长又不影响
+          判断）。卡片现在只回答「这是哪个模型、是否默认」，其余一律点「编辑」看 */}
       {model.remark && (
         <p className="mt-2 line-clamp-2 text-xs text-slate-500">{model.remark}</p>
       )}
@@ -257,19 +234,27 @@ export default function ModelsPage() {
   }, [models]);
 
   /**
-   * 登记记录里没存「文本 / 多模态」，按模型名回目录里反查。
-   * 手填的模型名目录里没有，那就不标——猜一个比不标更糟。
+   * 登记记录里存了「文本 / 多模态」就用它，存量记录没存的回目录里按模型名反查。
+   * 手填的模型名目录里也没有，那就不标——猜一个比不标更糟。
    */
   const modalityOf = useCallback(
-    (model: AiModel): Modality | undefined => {
-      const choices =
-        model.deploy_type === "cloud"
-          ? activeCatalog?.vendors.find((v) => v.value === model.vendor)?.models
-          : activeCatalog?.local_models;
-      return choices?.find((c) => c.value === model.model_name)?.modality;
-    },
+    (model: AiModel): Modality => resolveModality(model, activeCatalog),
     [activeCatalog],
   );
+
+  /**
+   * 向量模型按模态分组显示。文本向量和多模态向量建出来的集合互不通用、「默认」
+   * 也各算一个（后端 `_clear_other_defaults` 只清同组的），一锅端着列，两枚
+   * 「默认」徽标看上去就像是出了错。
+   * 两个已知分类固定都列出来——空的那组也留个标题，用户才知道还能配另一种；
+   * 认不出模态的那组只在真有内容时才出现。
+   */
+  const modalityGroups = useMemo(() => {
+    if (activeType !== "embedding") return null;
+    return groupByModality(visibleModels, modalityOf).filter(
+      (g) => g.key !== "" || g.items.length > 0,
+    );
+  }, [activeType, visibleModels, modalityOf]);
 
   async function handleSetDefault(model: AiModel) {
     setBusyId(model.id);
@@ -296,27 +281,39 @@ export default function ModelsPage() {
       setBusyId(null);
     }
   }
+
+  /** 平铺和按模态分组两种排法用的是同一张卡，抽出来免得两处各写一遍 */
+  const renderCard = (model: AiModel) => (
+    <ModelCard
+      key={model.id}
+      model={model}
+      modality={modalityOf(model)}
+      busy={busyId === model.id}
+      onEdit={() => {
+        setEditing(model);
+        setDialogOpen(true);
+      }}
+      onDelete={() => setPendingDelete(model)}
+      onSetDefault={() => void handleSetDefault(model)}
+    />
+  );
   return (
     <div className="flex flex-col gap-6">
       {/* 页头 + 用途切换：和参考稿一致，收进同一张玻璃卡片。
           Tab 切换的是下方列表，跟页头放在一起才看得出这层从属关系。 */}
       <div className="glass-panel flex flex-col gap-4 p-4 sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-brand-800">
               <Cpu className="h-6 w-6 text-brand-600" />
               模型中心
             </h1>
-            {/* 「默认」直接用卡片上那枚徽标的同一套形状内联进句子里：
-                说明文字和它描述的那个 UI 元素长成一样，读者不用先猜「默认」指的是什么 */}
-            <p className="mt-3 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm text-slate-500">
-              每类可配多个，带
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
-                <Star className="h-3 w-3 fill-emerald-500 text-emerald-500" />
-                默认
-              </span>
-              标记的会被优先调用
-            </p>
+            {/* 这句定位语做成带图标的胶囊徽标，而不是一行飘着的灰字：
+                它是整个模型中心的核心概念，值得一个视觉锚点 */}
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-brand-200/60 bg-white/70 px-3 py-1 text-xs font-medium text-slate-500 shadow-sm">
+              <Layers className="h-3.5 w-3.5 text-brand-500" aria-hidden />
+              每类可配置多个模型
+            </span>
           </div>
           <Button
             onClick={() => {
@@ -376,8 +373,7 @@ export default function ModelsPage() {
             );
           })}
         </div>
-        {/* 只放后端给的那一句。部署方式（本地 / 云厂商）在新增弹窗里已经交代过，
-            这里再补一段「仅支持云厂商接入」只是把这行撑长 */}
+        {/* 当前页签的说明：一句话讲清这一类模型的定位，随页签切换 */}
         {activeCatalog && (
           <p className="text-xs text-slate-400">{activeCatalog.description}</p>
         )}
@@ -407,22 +403,65 @@ export default function ModelsPage() {
            让空轨道塌陷，剩下那张卡被拉满整行，正是要避开的样子。
            min(260px,100%) 是为窄屏兜底：侧栏不会在小屏收起，容器比 260px 还窄时
            固定下限会把整行顶出去，取 100% 就退回单列 */
-        <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr))]">
-          {visibleModels.map((model) => (
-            <ModelCard
-              key={model.id}
-              model={model}
-              modality={modalityOf(model)}
-              busy={busyId === model.id}
-              onEdit={() => {
-                setEditing(model);
-                setDialogOpen(true);
-              }}
-              onDelete={() => setPendingDelete(model)}
-              onSetDefault={() => void handleSetDefault(model)}
-            />
-          ))}
-        </div>
+        modalityGroups ? (
+          /* 向量模型分组列：标题 + 该组的卡片栅格，栅格本身和平铺那支一模一样 */
+          <div className="flex flex-col gap-5">
+            {modalityGroups.map((group) => (
+              <section key={group.key || "unknown"} className="flex flex-col gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  {group.key ? (
+                    <ModalityGroupIcon modality={group.key} />
+                  ) : (
+                    <span
+                      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded bg-slate-100 text-slate-500"
+                      aria-hidden
+                    >
+                      <Boxes className="h-3 w-3" />
+                    </span>
+                  )}
+                  {/* 标题也吃分类色：和段首图标、底下卡片的顶线同一个色系，
+                      三者连起来才读得出「这一段是一类」。未标注那组留灰——
+                      灰在这套界面里就是「没有分类」的意思 */}
+                  <h2
+                    className={cn(
+                      "text-sm font-semibold",
+                      group.key === "text"
+                        ? "text-sky-700"
+                        : group.key === "multimodal"
+                          ? "text-violet-700"
+                          : "text-slate-700",
+                    )}
+                  >
+                    {group.label}
+                  </h2>
+                  <span className="rounded bg-brand-50 px-1.5 py-0.5 text-[11px] font-medium text-slate-500">
+                    {group.items.length}
+                  </span>
+                  {!group.key && (
+                    <span className="text-[11px] text-slate-400">
+                      手填的模型名在厂商目录里查不到，认不出属于哪一类
+                    </span>
+                  )}
+                </div>
+                {group.items.length > 0 ? (
+                  <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr))]">
+                    {group.items.map(renderCard)}
+                  </div>
+                ) : (
+                  /* 空的那组不给按钮：顶上那颗「新增向量模型」是同一条路，
+                     摆两个入口反而要让人先想它俩有什么区别 */
+                  <p className="glass-panel-dashed px-4 py-3 text-center text-xs text-slate-400">
+                    还没有配置{group.label}
+                  </p>
+                )}
+              </section>
+            ))}
+          </div>
+        ) : (
+          <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr))]">
+            {visibleModels.map(renderCard)}
+          </div>
+        )
       ) : (
         <div className="glass-panel-dashed flex flex-col items-center justify-center px-6 py-14">
           <Cpu className="mb-3 h-10 w-10 text-brand-300" />
@@ -455,7 +494,6 @@ export default function ModelsPage() {
           catalog={activeCatalog}
           editing={editing}
           isFirstOfType={visibleModels.length === 0}
-          currentDefaultName={visibleModels.find((m) => m.is_default)?.name}
           existing={visibleModels}
           onSaved={() => void load(true)}
         />

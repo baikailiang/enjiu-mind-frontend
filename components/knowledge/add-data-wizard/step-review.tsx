@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { importKnowledge, ApiError } from "@/lib/api";
 import type { WizardFormData, FileType, WizardControl } from "./types";
-import { STRATEGY_PRESETS, EMBEDDING_MODELS, formatFileSize, CRAWL_PRESETS } from "./utils";
+import { STRATEGY_PRESETS, formatFileSize, buildImportConfig } from "./utils";
 
 interface StepReviewProps {
   control: WizardControl;
@@ -43,14 +43,11 @@ export function StepReview({ control, onComplete, kbId, getValues }: StepReviewP
   const url = useWatch({ control, name: "url" });
   const intent = useWatch({ control, name: "intent" });
   const chunkStrategy = useWatch({ control, name: "chunkStrategy" });
-  const embeddingModel = useWatch({ control, name: "embeddingModel" });
-  const crawlPreset = useWatch({ control, name: "crawlPreset" });
 
   const [uploadState, setUploadState] = useState<"idle" | "uploading" | "error">("idle");
   const [errorMessage, setErrorMessage] = useState("");
 
   const preset = STRATEGY_PRESETS.find((p) => p.id === intent);
-  const modelLabel = EMBEDDING_MODELS.find((m) => m.value === embeddingModel)?.label ?? embeddingModel;
 
   const chunkLabel = useMemo(() => {
     switch (chunkStrategy) {
@@ -83,8 +80,7 @@ export function StepReview({ control, onComplete, kbId, getValues }: StepReviewP
         formData.append("url", allValues.url.trim());
       }
 
-      const { files: _files, url: _url, ...configFields } = allValues;
-      formData.append("config", JSON.stringify(configFields));
+      formData.append("config", JSON.stringify(buildImportConfig(allValues)));
 
       await importKnowledge(kbId, formData);
       // 任务已提交到后端，解析在后台进行：直接关闭向导，由详情页的任务列表跟进状态
@@ -160,10 +156,6 @@ export function StepReview({ control, onComplete, kbId, getValues }: StepReviewP
             <dt className="text-slate-500">分块策略</dt>
             <dd className="font-medium text-slate-800">{chunkLabel}</dd>
           </div>
-          <div className="flex justify-between">
-            <dt className="text-slate-500">向量模型</dt>
-            <dd className="max-w-[220px] truncate font-medium text-slate-800">{modelLabel}</dd>
-          </div>
         </dl>
       </Card>
 
@@ -190,9 +182,7 @@ export function StepReview({ control, onComplete, kbId, getValues }: StepReviewP
         <div className="glass-inset flex items-center gap-2 p-2 text-sm">
           <FileText className="h-4 w-4 text-slate-400" />
           <span className="min-w-0 flex-1 truncate text-slate-700">{url}</span>
-          <span className="text-xs text-brand-700">
-            {CRAWL_PRESETS.find((p) => p.id === crawlPreset)?.label ?? "网页抓取"}
-          </span>
+          <span className="text-xs text-brand-700">网页抓取</span>
         </div>
       )}
 

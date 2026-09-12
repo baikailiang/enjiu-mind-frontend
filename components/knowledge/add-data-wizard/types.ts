@@ -58,13 +58,23 @@ export type VideoImportMode = "fast" | "deep";
  * 后端加一家前端抄的那份就对不上——之前就是这么少了五家的。
  */
 export type VlmVendor = string;
-export type TableFormat = "markdown" | "json";
 export type ChunkStrategy = "semantic" | "timeline" | "fixed" | "qa";
 export type SemanticSensitivity = "high" | "medium" | "low";
 export type QaMode = "auto" | "marker" | "dialogue";
-export type CrawlPreset = "academic_site" | "dynamic_news" | "general_snapshot";
 export type SyncFrequency = "manual" | "daily" | "weekly" | "monthly";
 export type AttachmentFormat = "pdf" | "ppt" | "word" | "excel" | "image";
+
+export type ImportModality = "document" | "image" | "audio" | "video" | "url";
+
+export interface ImportCapability {
+  key: string;
+  status: "implemented" | "partial" | "unimplemented" | "unsupported";
+  value_type: string;
+  default: unknown;
+  applies_to: ImportModality[];
+  description: string;
+  limitations?: string | null;
+}
 
 export interface AdvancedConfig {
   // 视觉/OCR
@@ -82,21 +92,9 @@ export interface AdvancedConfig {
   videoSampleRate: number;
   /** 画面理解调哪家厂商的在线 API，仅在深度模式下生效 */
   vlmVendor: VlmVendor;
-  // 表格/结构
-  tableFormat: TableFormat;
-  layoutAnalysis: boolean;
-  // 内容清洗
-  stripHeaderFooter: boolean;
-  stripPageNumbers: boolean;
-  stripWatermark: boolean;
-  filterReferences: boolean;
-  stripFillerWords: boolean;
-  protectTocStructure: boolean;
-  // 元数据提取
-  smartMetadataExtract: boolean;
 }
 
-export type PanelId = "vision" | "ocr" | "media" | "table" | "cleaning" | "metadata";
+export type PanelId = "vision" | "ocr" | "media";
 
 export interface StrategyPreset {
   id: IntentType;
@@ -104,30 +102,13 @@ export interface StrategyPreset {
   description: string;
   tags: string[];
   visiblePanels: PanelId[];
-  metadataDescription: string;
-  config: Partial<AdvancedConfig> & {
-    dualColumn?: boolean;
-    stripCitations?: boolean;
-    trendData?: boolean;
-    chartOcr?: boolean;
-    headingLevels?: boolean;
-    skillNer?: boolean;
-    asr?: boolean;
-    keyFrame?: boolean;
-    vlmDesc?: boolean;
-    axisData?: boolean;
-    extractPublisher?: boolean;
-    tagSkills?: boolean;
-    detectTimeliness?: boolean;
-  };
+  config: Partial<AdvancedConfig>;
 }
 
 export interface WizardFormData {
   files: WizardFile[];
   url: string;
   crawlDepth: number;
-  crawlFilter: string;
-  crawlPreset: CrawlPreset;
   includeAttachments: boolean;
   syncFrequency: SyncFrequency;
   maxPages: number;
@@ -136,8 +117,6 @@ export interface WizardFormData {
   attachmentFormats: AttachmentFormat[];
   fileSizeMin: number;
   fileSizeMax: number;
-  archivedSnapshot: boolean;
-  waitDuration: number;
   etagCheck: boolean;
   requestInterval: number;
   intent: IntentType;
@@ -150,9 +129,5 @@ export interface WizardFormData {
   segmentLength: number;
   overlapChars: number;
   qaMode: QaMode;
-  embeddingModel: string;
-  extractPublisher: boolean;
-  tagSkills: boolean;
-  detectTimeliness: boolean;
 }
 

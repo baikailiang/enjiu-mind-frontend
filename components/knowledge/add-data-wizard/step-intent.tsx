@@ -9,7 +9,6 @@ import {
   Check,
   Info,
   ScanLine,
-  Tags,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getModelCatalog } from "@/lib/api";
@@ -36,8 +35,9 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import type { WizardFormData, WizardControl, ImageParseStrategy, PanelId } from "./types";
+import type { WizardFormData, WizardControl, ImageParseStrategy } from "./types";
 import { STRATEGY_PRESETS, applyPreset } from "./utils";
+import { isRenderable, mergeLimitation, useCapability } from "./capabilities";
 
 interface StepIntentProps {
   control: WizardControl;
@@ -91,7 +91,7 @@ function TooltipInfo({ text }: { text: React.ReactNode }) {
 export function StepIntent({ control, setValue }: StepIntentProps) {
   const intent = useWatch({ control, name: "intent" });
   const advanced = useWatch({ control, name: "advanced" });
-  const url = useWatch({ control, name: "url" });
+  const files = useWatch({ control, name: "files" });
 
   useEffect(() => {
     applyPreset(intent, setValue);
@@ -104,7 +104,10 @@ export function StepIntent({ control, setValue }: StepIntentProps) {
    * 只有深度模式才露出这个下拉，所以也只在那时才去拉；拉到一次就不再重复请求。
    */
   const [vlmVendors, setVlmVendors] = useState<VendorOption[]>([]);
-  const needVlmVendors = advanced.videoMode === "deep";
+  const needsImageVlm = advanced.imageParse.length > 0;
+  const needsVideoVlm =
+    files.some((file) => file.type === "video") && advanced.videoMode === "deep";
+  const needVlmVendors = needsImageVlm || needsVideoVlm;
 
   useEffect(() => {
     if (!needVlmVendors || vlmVendors.length > 0) return;
@@ -129,8 +132,12 @@ export function StepIntent({ control, setValue }: StepIntentProps) {
       ? vlmVendors
       : [{ value: advanced.vlmVendor, label: advanced.vlmVendor }];
 
-  const activePreset = STRATEGY_PRESETS.find((p) => p.id === intent);
-  const visiblePanels: PanelId[] = activePreset?.visiblePanels ?? ["vision", "ocr", "media", "table", "cleaning", "metadata"];
+  const hasImage = files.some((file) => file.type === "image");
+  const hasTextContent = files.some((file) =>
+    ["pdf", "word", "ppt", "sheet", "text"].includes(file.type),
+  );
+  const hasAudio = files.some((file) => file.type === "audio");
+  const hasVideo = files.some((file) => file.type === "video");
 
   const set = (field: string, value: unknown) =>
     setValue(field as Parameters<UseFormSetValue<WizardFormData>>[0], value as never);
@@ -146,12 +153,31 @@ export function StepIntent({ control, setValue }: StepIntentProps) {
     );
   };
 
-  const show = (panel: PanelId) => visiblePanels.includes(panel);
+  const show = (panel: "vision" | "ocr" | "media") => {
+    if (panel === "vision") return hasImage || hasTextContent;
+    if (panel === "ocr") return hasImage || hasTextContent;
+    return hasAudio || hasVideo;
+  };
+
+  // 控件先过后端能力清单：不在清单 / 不适用当前模态的不渲染，partial 带出后端限制说明。
+  // 后端增删或降级配置项时界面自动跟随。
+  const capImageParse = useCapability("advanced.imageParse", ["document", "image"]);
+  const capVlmVendorImage = useCapability("advanced.vlmVendor", ["document", "image"]);
+  const capAsrModel = useCapability("advanced.asrModel", ["audio", "video"]);
+  const capSpeakerId = useCapability("advanced.speakerId", ["audio", "video"]);
+  const capVideoSampleRate = useCapability("advanced.videoSampleRate", ["video"]);
+  const capVideoMode = useCapability("advanced.videoMode", ["video"]);
+  const capVlmVendorVideo = useCapability("advanced.vlmVendor", ["video"]);
+  const mediaPanelVisible =
+    isRenderable(capAsrModel) ||
+    isRenderable(capSpeakerId) ||
+    isRenderable(capVideoSampleRate) ||
+    isRenderable(capVideoMode);
 
   return (
     <div className="space-y-6">
       {/* 高级配置 */}
-      <Accordion type="multiple" defaultValue={["vision", "ocr", "media", "table", "cleaning", "metadata"]} className="space-y-3">
+      <Accordion type="multiple" defaultValue={["vision", "ocr", "media"]} className="space-y-3">
         <AnimatePresence initial={false}>
           {/* 视觉：让模型「看懂」配图，不只是把字抠出来 */}
           {show("vision") && (
@@ -173,6 +199,7 @@ export function StepIntent({ control, setValue }: StepIntentProps) {
                   </div>
 
                   {/* 配图深度理解（可多选，走多模态大模型） */}
+                  {isRenderable(capImageParse) && (
                   <div className="space-y-2.5">
                     <div className="flex items-center">
                       <Label className="text-sm font-medium text-slate-700">配图深度理解</Label>
@@ -234,12 +261,34 @@ export function StepIntent({ control, setValue }: StepIntentProps) {
                         );
                       })}
                     </div>
-                    {(advanced.imageParse ?? []).length > 0 && (
-                      <p className="text-xs text-slate-400">
-                        使用「媒体处理」里配置的多模态厂商，与视频画面理解共用一套配置。
-                      </p>
+                    {(advanced.imageParse ?? []).length > 0 && isRenderable(capVlmVendorImage) && (
+                      <div className="flex items-center justify-between rounded-xl border border-brand-200/70 bg-brand-50/70 p-3">
+                        <div className="flex items-center">
+                          <Label className="text-sm text-slate-600">多模态厂商</Label>
+                          <TooltipInfo text={mergeLimitation(
+                            "图片理解调用哪家厂商的在线 API。需要在后端配置对应厂商的密钥与模型。",
+                            capVlmVendorImage
+                          )} />
+                        </div>
+                        <Select
+                          value={advanced.vlmVendor}
+                          onValueChange={(v) => set("advanced.vlmVendor", v)}
+                        >
+                          <SelectTrigger className="h-8 w-44 text-sm">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {vlmVendorOptions.map((v) => (
+                              <SelectItem key={v.value} value={v.value}>
+                                {v.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
                     )}
                   </div>
+                  )}
                 </AccordionContent>
               </AccordionItem>
             </motion.div>
@@ -277,7 +326,7 @@ export function StepIntent({ control, setValue }: StepIntentProps) {
           )}
 
           {/* 媒体处理 */}
-          {show("media") && (
+          {show("media") && mediaPanelVisible && (
             <motion.div key="media" {...panelFade}>
               <AccordionItem value="media" className="glass-panel px-5">
                 <AccordionTrigger className="text-base font-semibold text-slate-700 hover:no-underline">
@@ -287,7 +336,8 @@ export function StepIntent({ control, setValue }: StepIntentProps) {
                   </span>
                 </AccordionTrigger>
                 <AccordionContent className="space-y-4 pb-3">
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <div className={cn("grid grid-cols-1 gap-3", hasVideo ? "sm:grid-cols-2 lg:grid-cols-4" : "sm:grid-cols-2")}>
+                    {isRenderable(capAsrModel) && (
                     <div className="glass-inset flex items-center justify-between p-3">
                       <div className="flex items-center">
                         <Label className="text-sm text-slate-600">ASR 精度</Label>
@@ -313,66 +363,79 @@ export function StepIntent({ control, setValue }: StepIntentProps) {
                         </SelectContent>
                       </Select>
                     </div>
+                    )}
+                    {isRenderable(capSpeakerId) && (
                     <div className="glass-inset flex items-center justify-between p-3">
                       <div className="flex items-center">
                         <Label className="text-sm text-slate-600">说话人识别</Label>
-                        <TooltipInfo text="自动区分不同说话人，适合会议记录和访谈录音。" />
+                        <TooltipInfo text={mergeLimitation(
+                          "自动区分不同说话人，适合会议记录和访谈录音。",
+                          capSpeakerId
+                        )} />
                       </div>
                       <Switch
                         checked={advanced.speakerId}
                         onCheckedChange={(v) => setValue("advanced.speakerId", v)}
                       />
                     </div>
-                    <div className="glass-inset flex items-center justify-between p-3">
-                      <div className="flex items-center">
-                        <Label className="text-sm text-slate-600">采样率 {advanced.videoSampleRate}s</Label>
-                        <TooltipInfo text="每隔多少秒提取一帧关键画面进行视觉描述，数值越小细节越丰富。" />
-                      </div>
-                      <input
-                        type="range"
-                        min={1}
-                        max={30}
-                        step={1}
-                        value={advanced.videoSampleRate}
-                        onChange={(e) => set("advanced.videoSampleRate", Number(e.target.value))}
-                        className="w-24 accent-[#c4674a]"
-                      />
-                    </div>
-                    <div className="glass-inset flex items-center justify-between p-3">
-                      <div className="flex items-center">
-                        <Label className="text-sm text-slate-600">视频导入模式</Label>
-                        <TooltipInfo
-                          text={
-                            <div className="space-y-1">
-                              <div>纯文案：只做语音转文字，解析快、成本低</div>
-                              <div>
-                                文案 + 画面：额外按采样率抽帧，调多模态大模型把画面描述成文字，
-                                和文案一起向量化
-                              </div>
-                              <div>检索命中画面后可直接跳到对应播放点，适合板书、PPT、图表多的视频</div>
-                            </div>
-                          }
+                    )}
+                    {hasVideo && isRenderable(capVideoSampleRate) && (
+                      <div className="glass-inset flex items-center justify-between p-3">
+                        <div className="flex items-center">
+                          <Label className="text-sm text-slate-600">采样率 {advanced.videoSampleRate}s</Label>
+                          <TooltipInfo text="每隔多少秒提取一帧关键画面进行视觉描述，数值越小细节越丰富。" />
+                        </div>
+                        <input
+                          type="range"
+                          min={1}
+                          max={30}
+                          step={1}
+                          value={advanced.videoSampleRate}
+                          onChange={(e) => set("advanced.videoSampleRate", Number(e.target.value))}
+                          className="w-24 accent-[#c4674a]"
                         />
                       </div>
-                      <Select
-                        value={advanced.videoMode}
-                        onValueChange={(v) => set("advanced.videoMode", v)}
-                      >
-                        <SelectTrigger className="h-8 w-32 text-sm">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="fast">纯文案</SelectItem>
-                          <SelectItem value="deep">文案 + 画面</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
+                    )}
+                    {hasVideo && isRenderable(capVideoMode) && (
+                      <div className="glass-inset flex items-center justify-between p-3">
+                        <div className="flex items-center">
+                          <Label className="text-sm text-slate-600">视频导入模式</Label>
+                          <TooltipInfo
+                            text={
+                              <div className="space-y-1">
+                                <div>纯文案：只做语音转文字，解析快、成本低</div>
+                                <div>
+                                  文案 + 画面：额外按采样率抽帧，调多模态大模型把画面描述成文字，
+                                  和文案一起向量化
+                                </div>
+                                <div>检索命中画面后可直接跳到对应播放点，适合板书、PPT、图表多的视频</div>
+                              </div>
+                            }
+                          />
+                        </div>
+                        <Select
+                          value={advanced.videoMode}
+                          onValueChange={(v) => set("advanced.videoMode", v)}
+                        >
+                          <SelectTrigger className="h-8 w-32 text-sm">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="fast">纯文案</SelectItem>
+                            <SelectItem value="deep">文案 + 画面</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    )}
                   </div>
-                  {advanced.videoMode === "deep" && (
+                  {hasVideo && advanced.videoMode === "deep" && isRenderable(capVlmVendorVideo) && (
                     <div className="flex items-center justify-between rounded-xl border border-brand-200/70 bg-brand-50/70 p-3">
                       <div className="flex items-center">
                         <Label className="text-sm text-slate-600">多模态厂商</Label>
-                        <TooltipInfo text="画面理解调用哪家厂商的在线 API。需要在后端配置对应厂商的密钥与模型，没配则只抽帧不理解画面。" />
+                        <TooltipInfo text={mergeLimitation(
+                          "画面理解调用哪家厂商的在线 API。需要在后端配置对应厂商的密钥与模型，没配则只抽帧不理解画面。",
+                          capVlmVendorVideo
+                        )} />
                       </div>
                       <Select
                         value={advanced.vlmVendor}
@@ -391,37 +454,6 @@ export function StepIntent({ control, setValue }: StepIntentProps) {
                       </Select>
                     </div>
                   )}
-                </AccordionContent>
-              </AccordionItem>
-            </motion.div>
-          )}
-
-          {/* 智能标签与元数据 */}
-          {show("metadata") && (
-            <motion.div key="metadata" {...panelFade}>
-              <AccordionItem value="metadata" className="glass-panel px-5">
-                <AccordionTrigger className="text-base font-semibold text-slate-700 hover:no-underline">
-                  <span className="flex items-center gap-2">
-                    <Tags className="h-4 w-4 text-brand-600" />
-                    智能标签与信息提取
-                  </span>
-                </AccordionTrigger>
-                <AccordionContent className="space-y-3 pb-3">
-                  <div className="glass-inset flex items-center justify-between p-4">
-                    <div className="flex-1 pr-4">
-                      <div className="flex items-center">
-                        <Label className="text-sm font-medium text-slate-700">智能元数据提取</Label>
-                        <TooltipInfo text="开启后，解析过程会自动提取文档的标题、作者、发布日期等关键信息，并将其存入元数据字段，而不仅仅是解析正文。" />
-                      </div>
-                      <p className="mt-1 text-xs text-slate-400">
-                        {activePreset?.metadataDescription ?? "自动提取文档标题、作者、发布日期等信息"}
-                      </p>
-                    </div>
-                    <Switch
-                      checked={advanced.smartMetadataExtract}
-                      onCheckedChange={(v) => setValue("advanced.smartMetadataExtract", v)}
-                    />
-                  </div>
                 </AccordionContent>
               </AccordionItem>
             </motion.div>

@@ -23,10 +23,16 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { WizardFormData, WizardFile, FileType, WizardControl } from "./types";
 import { fileToWizardFile, formatFileSize, ACCEPTED_FILE_TYPES, MAX_FILE_SIZES, extensionsByType, supportedExtensionCount, validateFile, type FileValidationError } from "./utils";
+import { UrlConfig } from "./url-config";
+
+export type InputMode = "file" | "url";
 
 interface StepInputProps {
   control: WizardControl;
   setValue: UseFormSetValue<WizardFormData>;
+  /** 上传文件 / 网页链接的切换状态由向导层持有：向导要据此决定展示几步 */
+  mode: InputMode;
+  onModeChange: (mode: InputMode) => void;
 }
 
 /** 说明限额用的整数写法：formatFileSize 固定两位小数，「10.00 MB」读起来啰嗦 */
@@ -214,7 +220,13 @@ const VIDEO_MODE_OPTIONS = [
  * 上传列表里出现视频时才显示：选极速 / 深度模式，深度模式再露出抽帧间隔。
  * 值写进 advanced.videoMode / advanced.videoSampleRate，随 config 一起提交给后端。
  */
-function VideoModeSelector({ control, setValue }: StepInputProps) {
+function VideoModeSelector({
+  control,
+  setValue,
+}: {
+  control: WizardControl;
+  setValue: UseFormSetValue<WizardFormData>;
+}) {
   const videoMode = useWatch({ control, name: "advanced.videoMode" });
   const interval = useWatch({ control, name: "advanced.videoSampleRate" });
 
@@ -276,12 +288,11 @@ function VideoModeSelector({ control, setValue }: StepInputProps) {
   );
 }
 
-export function StepInput({ control, setValue }: StepInputProps) {
+export function StepInput({ control, setValue, mode, onModeChange }: StepInputProps) {
   const files = useWatch({ control, name: "files" });
   const url = useWatch({ control, name: "url" });
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
-  const [mode, setMode] = useState<"file" | "url">(url ? "url" : "file");
   const [rejectedFiles, setRejectedFiles] = useState<FileValidationError[]>([]);
 
   useEffect(() => {
@@ -330,7 +341,7 @@ export function StepInput({ control, setValue }: StepInputProps) {
 
   function switchMode(next: "file" | "url") {
     if (next === mode) return;
-    setMode(next);
+    onModeChange(next);
   }
 
   return (
@@ -499,9 +510,7 @@ export function StepInput({ control, setValue }: StepInputProps) {
             onChange={(e) => setValue("url", e.target.value, { shouldValidate: true })}
             className="h-10 text-sm"
           />
-          <p className="text-sm text-slate-400">
-            输入目标网页链接，下一步可配置抓取策略与解析参数
-          </p>
+          <UrlConfig control={control} setValue={setValue} />
         </div>
       )}
     </div>

@@ -4,6 +4,15 @@ export type ModelType = "embedding" | "llm" | "vlm";
 /** 部署方式。只有向量模型允许 local，大语言模型与视觉模型必须 cloud */
 export type DeployType = "local" | "cloud";
 
+/**
+ * 向量模型吃什么内容：text 只吃文本，multimodal 还能直接把图片转成向量。
+ * 空串表示未知——手填的模型名在厂商目录里查不到，界面上就不标。
+ *
+ * 两者建出来的集合互不通用，所以「默认」也按它分组：把一个文本向量设为默认
+ * 不会把多模态那个顶掉（后端 `_clear_other_defaults`）。
+ */
+export type Modality = "" | "text" | "multimodal";
+
 /** 一条模型配置。注意没有 api_key——后端只回脱敏值 */
 export interface AiModel {
   id: number;
@@ -20,6 +29,8 @@ export interface AiModel {
   has_api_key: boolean;
   /** 向量维度，仅向量模型有值 */
   dimension: number | null;
+  /** 仅向量模型有值；空串表示未知 */
+  modality: Modality;
   is_default: boolean;
   enabled: boolean;
   remark: string;
@@ -41,6 +52,8 @@ export interface AiModelCreate {
   api_base: string;
   api_key?: string;
   dimension?: number | null;
+  /** 仅向量模型：来自目录里选中的那个模型；手填时给空串 */
+  modality?: Modality;
   enabled?: boolean;
   is_default?: boolean;
   remark?: string;
@@ -53,17 +66,11 @@ export interface AiModelUpdate {
   api_base?: string;
   api_key?: string;
   dimension?: number | null;
+  modality?: Modality;
   enabled?: boolean;
   is_default?: boolean;
   remark?: string;
 }
-
-/**
- * 向量模型吃什么内容。只有 embedding 那一类的候选会带这个字段：
- * text 只吃文本，multimodal 除文本外还能直接把图片转成向量。
- * 两者建出来的集合互不通用，选错了要重新入库，所以在界面上要标出来。
- */
-export type Modality = "text" | "multimodal";
 
 /** 厂商目录里的一个推荐模型 */
 export interface ModelChoice {
@@ -75,12 +82,29 @@ export interface ModelChoice {
   modality?: Modality;
 }
 
+/**
+ * 接口地址模板里要用户自己填的那一段。
+ *
+ * 地址里以 `{name}` 出现（如百炼向量地址里的 `{WorkspaceId}`），前端给一个输入框，
+ * 填完替换掉占位符再提交。为空数组时地址是完整的，照旧只读展示。
+ */
+export interface ApiBaseVar {
+  name: string;
+  label: string;
+  /** 填写说明，当 placeholder 用 */
+  hint: string;
+  /** 去哪儿查这个值；为空则不显示链接 */
+  doc_url: string;
+}
+
 /** 厂商目录里的一家云厂商 */
 export interface VendorOption {
   value: string;
   label: string;
-  /** 选完厂商后自动填进「接口地址」的值 */
+  /** 选完厂商后自动填进「接口地址」的值，可能含 `{占位符}` */
   api_base: string;
+  /** 地址模板里的占位符，需要用户逐个填写 */
+  api_base_vars: ApiBaseVar[];
   models: ModelChoice[];
   /** 没有通用模型名时的填写提示（如豆包要填推理接入点 ID） */
   model_hint: string;

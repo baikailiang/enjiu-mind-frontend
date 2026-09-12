@@ -1,12 +1,15 @@
 import type {
   ImportTask,
   ImportTaskListResponse,
+  ImportTaskResultDetail,
   KnowledgeBase,
   KnowledgeBaseCreate,
   KnowledgeBaseDocStats,
   KnowledgeBaseListResponse,
   KnowledgeBaseStats,
   KnowledgeBaseUpdate,
+  UrlPageListResponse,
+  UrlSource,
 } from "@/types/knowledge";
 import type {
   AiModel,
@@ -17,6 +20,7 @@ import type {
   ModelType,
 } from "@/types/model";
 import { clearAuth } from "@/lib/auth";
+import { applyCatalogSupplements } from "@/lib/model-catalog-supplement";
 
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
@@ -33,10 +37,12 @@ export class ApiError extends Error {
 
 interface RequestOptions extends RequestInit {
   auth?: boolean;
+  /** true 时返回 Blob（快照这类二进制/文件响应），跳过 JSON 解析 */
+  raw?: boolean;
 }
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { auth = false, headers, ...rest } = options;
+  const { auth = false, raw = false, headers, ...rest } = options;
   const finalHeaders: Record<string, string> = {
     Accept: "application/json",
     ...(headers as Record<string, string> | undefined),
@@ -71,6 +77,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     throw new ApiError(message, res.status);
   }
 
+  if (raw) return (await res.blob()) as T;
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
 }
@@ -149,10 +156,45 @@ export function deleteKnowledgeBase(id: number): Promise<void> {  return request
   });
 }
 
+export interface SkippedImportFile {
+  filename: string;
+  reason: string;
+}
+
+export type ImportCapabilityStatus =
+  | "implemented"
+  | "partial"
+  | "unimplemented"
+  | "unsupported";
+
+export interface ImportCapability {
+  key: string;
+  status: ImportCapabilityStatus;
+  value_type: string;
+  default: unknown;
+  applies_to: string[];
+  description: string;
+  limitations?: string | null;
+}
+
+export interface ImportCapabilitiesResponse {
+  items: ImportCapability[];
+}
+
 export interface ImportKnowledgeResponse {
   message: string;
   batch_id: string;
   tasks: ImportTask[];
+  skipped: SkippedImportFile[];
+  url_source_id?: number | null;
+  parent_task_id?: string | null;
+  progress_url?: string | null;
+}
+
+export function getImportCapabilities(kbId: number): Promise<ImportCapabilitiesResponse> {
+  return request<ImportCapabilitiesResponse>(`/knowledge/${kbId}/import-capabilities`, {
+    auth: true,
+  });
 }
 
 export function importKnowledge(
@@ -191,14 +233,118 @@ export function listImportTasks(
   );
 }
 
+// ── 导入任务结果详情 ──────────────────────────────────────────────────────────
+
+export function getImportTaskResult(
+  kbId: number,
+  taskId: string
+): Promise<ImportTaskResultDetail> {
+  return request<ImportTaskResultDetail>(
+    `/knowledge/${kbId}/import-tasks/${taskId}/result`,
+    { auth: true }
+  );
+}
+
+/** 解析后的 Markdown 正文（音视频任务即转写文本）。Blob 交给调用方转文本或下载 */
+export function fetchImportTaskMarkdown(
+  kbId: number,
+  taskId: string
+): Promise<Blob> {
+  return request<Blob>(
+    `/knowledge/${kbId}/import-tasks/${taskId}/result/markdown`,
+    { auth: true, raw: true }
+  );
+}
+
+/** 按序号取解析产出的图片 */
+export function fetchImportTaskImage(
+  kbId: number,
+  taskId: string,
+  index: number
+): Promise<Blob> {
+  return request<Blob>(
+    `/knowledge/${kbId}/import-tasks/${taskId}/result/images/${index}`,
+    { auth: true, raw: true }
+  );
+}
+
+/** 原始文件（上传件或 URL 页面/附件落盘文件），按附件下载、保留原文件名 */
+export function fetchImportTaskSource(
+  kbId: number,
+  taskId: string
+): Promise<Blob> {
+  return request<Blob>(
+    `/knowledge/${kbId}/import-tasks/${taskId}/result/source`,
+    { auth: true, raw: true }
+  );
+}
+
+// ── URL 来源（网页抓取与溯源） ────────────────────────────────────────────────
+
+export function listUrlSources(kbId: number): Promise<UrlSource[]> {
+  return request<UrlSource[]>(`/knowledge/${kbId}/url-sources`, { auth: true });
+}
+
+export function listUrlPages(
+  kbId: number,
+  sourceId: number,
+  params?: { page?: number; page_size?: number }
+): Promise<UrlPageListResponse> {
+  const q = new URLSearchParams();
+  if (params?.page) q.set("page", String(params.page));
+  if (params?.page_size) q.set("page_size", String(params.page_size));
+  const qs = q.toString();
+  return request<UrlPageListResponse>(
+    `/knowledge/${kbId}/url-sources/${sourceId}/pages${qs ? `?${qs}` : ""}`,
+    { auth: true }
+  );
+}
+
+/** 更新来源配置。config 传完整 JSON 字符串；后端会校验并整体替换 */
+export function updateUrlSource(
+  kbId: number,
+  sourceId: number,
+  payload: { config?: string }
+): Promise<UrlSource> {
+  return request<UrlSource>(`/knowledge/${kbId}/url-sources/${sourceId}`, {
+    method: "PATCH",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+/**
+ * 拉取页面原始 HTML 快照（Blob，带鉴权）。
+ * 内容来自第三方网站，调用方必须放进 sandbox 环境预览或走下载，
+ * 不能直接写进本站的 document。
+ */
+export function fetchUrlPageSnapshot(
+  kbId: number,
+  sourceId: number,
+  pageId: number
+): Promise<Blob> {
+  return request<Blob>(
+    `/knowledge/${kbId}/url-sources/${sourceId}/pages/${pageId}/snapshot`,
+    { auth: true, raw: true }
+  );
+}
+
 // ── 模型管理 ────────────────────────────────────────────────────────────────
 
 /**
  * 厂商目录：三类用途各自可选的云厂商、接口地址与推荐模型。
  * 前端的厂商下拉与「选完厂商自动填地址」全部依赖它，不在前端另抄一份。
+ *
+ * applyCatalogSupplements 是后端目录补齐前的临时兜底（只追加目录里没有的模型名，
+ * 撞名以目录为准；另把用途名换成产品口径「深度思考」「视觉理解」），挂在这里而不是
+ * 各页面里，是为了让所有取目录的地方看到同一份清单和同一套叫法。
+ * 后端补齐后把它和 lib/model-catalog-supplement.ts 一起删掉。
  */
 export function getModelCatalog(): Promise<ModelCatalog> {
-  return request<ModelCatalog>("/models/vendors", { auth: true });
+  return request<ModelCatalog>("/models/vendors", { auth: true }).then(
+    applyCatalogSupplements,
+  );
 }
 
 export function listModels(modelType?: ModelType): Promise<AiModelListResponse> {

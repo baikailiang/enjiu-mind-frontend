@@ -2,11 +2,10 @@
 
 import { useState, useEffect, useMemo } from "react";
 import { useWatch, type UseFormSetValue } from "react-hook-form";
-import { Check, Info, Sparkles } from "lucide-react";
+import { Check, Info } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
 import {
@@ -24,7 +23,7 @@ import {
 } from "@/components/ui/tooltip";
 import { Card } from "@/components/ui/card";
 import type { WizardFormData, ChunkStrategy, SemanticSensitivity, QaMode, WizardControl } from "./types";
-import { EMBEDDING_MODELS } from "./utils";
+import { isRenderable, useCapability } from "./capabilities";
 
 interface StepIndexingProps {
   control: WizardControl;
@@ -71,24 +70,6 @@ const SENSITIVITY_DESC: Record<SemanticSensitivity, string> = {
   medium: "平衡召回与语义连贯性",
   high: "切分更细碎，保留最精确的语义边界",
 };
-
-const METADATA_OPTIONS = [
-  {
-    field: "extractPublisher" as const,
-    label: "自动提取发布机构",
-    tooltip: "从文档元数据和正文中识别发布机构或作者单位。",
-  },
-  {
-    field: "tagSkills" as const,
-    label: "自动打技能标签",
-    tooltip: "识别文档中的技能实体并自动归类到职业技能体系。",
-  },
-  {
-    field: "detectTimeliness" as const,
-    label: "自动识别时效性",
-    tooltip: "判断政策、标准、数据等内容的生效或过期时间。",
-  },
-];
 
 function TooltipInfo({ text }: { text: string }) {
   return (
@@ -205,7 +186,6 @@ const panelVariants = {
 export function StepIndexing({ control, setValue }: StepIndexingProps) {
   const files = useWatch({ control, name: "files" });
   const chunkStrategy = useWatch({ control, name: "chunkStrategy" });
-  const embeddingModel = useWatch({ control, name: "embeddingModel" });
   const semanticSensitivity = useWatch({ control, name: "semanticSensitivity" });
   const maxChunkSize = useWatch({ control, name: "maxChunkSize" });
   const timeInterval = useWatch({ control, name: "timeInterval" });
@@ -213,23 +193,33 @@ export function StepIndexing({ control, setValue }: StepIndexingProps) {
   const segmentLength = useWatch({ control, name: "segmentLength" });
   const overlapChars = useWatch({ control, name: "overlapChars" });
   const qaMode = useWatch({ control, name: "qaMode" });
-  const extractPublisher = useWatch({ control, name: "extractPublisher" });
-  const tagSkills = useWatch({ control, name: "tagSkills" });
-  const detectTimeliness = useWatch({ control, name: "detectTimeliness" });
-
-  const metadataMap = { extractPublisher, tagSkills, detectTimeliness };
 
   const isMediaFiles = useMemo(
     () => files.some((f) => f.type === "audio" || f.type === "video"),
     [files]
   );
 
+  // 分块控件先过后端能力清单：不在清单 / 不适用当前模态的卡片与参数不渲染
+  const capChunkStrategy = useCapability("chunkStrategy", ["document", "image"]);
+  const capSemanticSensitivity = useCapability("semanticSensitivity", ["document", "image"]);
+  const capMaxChunkSize = useCapability("maxChunkSize", ["document", "image"]);
+  const capSegmentLength = useCapability("segmentLength", ["document", "image"]);
+  const capOverlapChars = useCapability("overlapChars", ["document", "image"]);
+  const capQaMode = useCapability("qaMode", ["document", "image"]);
+  const capTimeInterval = useCapability("timeInterval", ["audio", "video"]);
+  const capOverlapTime = useCapability("overlapTime", ["audio", "video"]);
+
   const availableOptions = useMemo(() => {
-    if (isMediaFiles) {
-      return ALL_CHUNK_OPTIONS.filter((o) => o.value === "timeline");
-    }
-    return ALL_CHUNK_OPTIONS.filter((o) => o.value !== "timeline");
-  }, [isMediaFiles]);
+    const byMedia = isMediaFiles
+      ? ALL_CHUNK_OPTIONS.filter((o) => o.value === "timeline")
+      : ALL_CHUNK_OPTIONS.filter((o) => o.value !== "timeline");
+    // 时间轴卡片的实际参数是 timeInterval/overlapTime；文本三种策略的开关是 chunkStrategy
+    return byMedia.filter((o) =>
+      o.value === "timeline"
+        ? isRenderable(capTimeInterval) || isRenderable(capOverlapTime)
+        : isRenderable(capChunkStrategy)
+    );
+  }, [isMediaFiles, capChunkStrategy, capTimeInterval, capOverlapTime]);
 
   useEffect(() => {
     if (isMediaFiles && chunkStrategy !== "timeline") {
@@ -280,7 +270,7 @@ export function StepIndexing({ control, setValue }: StepIndexingProps) {
 
       {/* 分块参数面板 */}
       <AnimatePresence initial={false} mode="wait">
-        {chunkStrategy === "semantic" && (
+        {chunkStrategy === "semantic" && (isRenderable(capSemanticSensitivity) || isRenderable(capMaxChunkSize)) && (
           <motion.div key="semantic" {...panelVariants} className="overflow-hidden">
             <Card className="p-4">
               <h4 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-800">
@@ -288,6 +278,7 @@ export function StepIndexing({ control, setValue }: StepIndexingProps) {
                 语义切分参数
               </h4>
               <div className="space-y-4">
+                {isRenderable(capSemanticSensitivity) && (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <Label className="text-sm text-slate-600">语义灵敏度</Label>
@@ -301,6 +292,8 @@ export function StepIndexing({ control, setValue }: StepIndexingProps) {
                   />
                   <p className="text-xs text-slate-400">{SENSITIVITY_DESC[semanticSensitivity]}</p>
                 </div>
+                )}
+                {isRenderable(capMaxChunkSize) && (
                 <div className="glass-inset flex items-center justify-between p-3">
                   <div className="flex items-center">
                     <Label className="text-sm text-slate-600">最大字数限制</Label>
@@ -314,12 +307,13 @@ export function StepIndexing({ control, setValue }: StepIndexingProps) {
                     defaultValue={512}
                   />
                 </div>
+                )}
               </div>
             </Card>
           </motion.div>
         )}
 
-        {chunkStrategy === "timeline" && (
+        {chunkStrategy === "timeline" && (isRenderable(capTimeInterval) || isRenderable(capOverlapTime)) && (
           <motion.div key="timeline" {...panelVariants} className="overflow-hidden">
             <Card className="p-4">
               <h4 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-800">
@@ -327,6 +321,7 @@ export function StepIndexing({ control, setValue }: StepIndexingProps) {
                 时间轴切分参数
               </h4>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {isRenderable(capTimeInterval) && (
                 <div className="glass-inset flex items-center justify-between p-3">
                   <div className="flex items-center">
                     <Label className="text-sm text-slate-600">时间间隔（秒）</Label>
@@ -340,6 +335,8 @@ export function StepIndexing({ control, setValue }: StepIndexingProps) {
                     defaultValue={30}
                   />
                 </div>
+                )}
+                {isRenderable(capOverlapTime) && (
                 <div className="glass-inset flex items-center justify-between p-3">
                   <div className="flex items-center">
                     <Label className="text-sm text-slate-600">重叠时间（秒）</Label>
@@ -353,12 +350,13 @@ export function StepIndexing({ control, setValue }: StepIndexingProps) {
                     defaultValue={5}
                   />
                 </div>
+                )}
               </div>
             </Card>
           </motion.div>
         )}
 
-        {chunkStrategy === "fixed" && (
+        {chunkStrategy === "fixed" && (isRenderable(capSegmentLength) || isRenderable(capOverlapChars)) && (
           <motion.div key="fixed" {...panelVariants} className="overflow-hidden">
             <Card className="p-4">
               <h4 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-800">
@@ -366,6 +364,7 @@ export function StepIndexing({ control, setValue }: StepIndexingProps) {
                 固定长度切分参数
               </h4>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {isRenderable(capSegmentLength) && (
                 <div className="glass-inset flex items-center justify-between p-3">
                   <div className="flex items-center">
                     <Label className="text-sm text-slate-600">分段长度</Label>
@@ -379,6 +378,8 @@ export function StepIndexing({ control, setValue }: StepIndexingProps) {
                     defaultValue={512}
                   />
                 </div>
+                )}
+                {isRenderable(capOverlapChars) && (
                 <div className="glass-inset flex items-center justify-between p-3">
                   <div className="flex items-center">
                     <Label className="text-sm text-slate-600">重叠字数</Label>
@@ -392,12 +393,13 @@ export function StepIndexing({ control, setValue }: StepIndexingProps) {
                     defaultValue={50}
                   />
                 </div>
+                )}
               </div>
             </Card>
           </motion.div>
         )}
 
-        {chunkStrategy === "qa" && (
+        {chunkStrategy === "qa" && isRenderable(capQaMode) && (
           <motion.div key="qa" {...panelVariants} className="overflow-hidden">
             <Card className="p-4">
               <h4 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-800">
@@ -435,62 +437,6 @@ export function StepIndexing({ control, setValue }: StepIndexingProps) {
         )}
       </AnimatePresence>
 
-      {/* 向量模型 */}
-      <div className="space-y-2">
-        <Label className="text-base font-medium text-brand-800">向量模型</Label>
-        <Select
-          value={embeddingModel}
-          onValueChange={(v) => setValue("embeddingModel", v, { shouldValidate: true })}
-        >
-          <SelectTrigger className="h-10 text-sm">
-            <SelectValue placeholder="选择 Embedding 模型" />
-          </SelectTrigger>
-          <SelectContent>
-            {EMBEDDING_MODELS.map((m) => (
-              <SelectItem key={m.value} value={m.value} className="text-sm">
-                {m.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-
-      </div>
-
-      {/* 高级设置 */}
-      <div className="space-y-3">
-        <div className="flex items-center gap-2">
-          <Label className="text-base font-medium text-brand-800">高级设置</Label>
-          <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700">
-            <Sparkles className="h-3 w-3" />
-            付费功能
-          </span>
-        </div>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          {METADATA_OPTIONS.map((opt) => (
-            <Card
-              key={opt.field}
-              onClick={() => setValue(opt.field, !metadataMap[opt.field], { shouldValidate: true })}
-              className={cn(
-                "cursor-pointer border p-4 transition-all duration-200 hover:shadow-md",
-                metadataMap[opt.field]
-                  ? "border-amber-300 bg-amber-50/60"
-                  : "border-white/60 bg-white/70 hover:border-amber-200 hover:bg-white/90"
-              )}
-            >
-              <div className="flex items-center justify-between">
-                <div className="flex items-center">
-                  <span className="text-sm font-medium text-slate-700">{opt.label}</span>
-                  <TooltipInfo text={opt.tooltip} />
-                </div>
-                <Switch
-                  checked={metadataMap[opt.field]}
-                  onCheckedChange={(v) => setValue(opt.field, v)}
-                />
-              </div>
-            </Card>
-          ))}
-        </div>
-      </div>
     </div>
   );
 }
