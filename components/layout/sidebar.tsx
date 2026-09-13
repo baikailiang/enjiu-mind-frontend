@@ -12,6 +12,7 @@ import {
   LayoutDashboard,
   LogOut,
   Settings,
+  Workflow,
   Wrench,
 } from "lucide-react";
 import { useState } from "react";
@@ -49,6 +50,11 @@ const navGroups: NavGroup[] = [
         label: "智能体",
         href: "/agents",
         icon: <Bot className="h-5 w-5" />,
+      },
+      {
+        label: "工作流",
+        href: "/workflows",
+        icon: <Workflow className="h-5 w-5" />,
       },
       {
         label: "技能",

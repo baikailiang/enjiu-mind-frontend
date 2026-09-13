@@ -1,0 +1,186 @@
+/**
+ * 前端 DSL 工具层：GraphDSL <-> ReactFlow 节点/边 转换、结构校验、环检测、
+ * YAML/JSON 导入导出（js-yaml）。
+ */
+import { dump as yamlDump, load as yamlLoad } from "js-yaml";
+import type { GraphDSL, WfEdge, WfNode, WorkflowNodeType } from "@/types/workflow";
+
+export function emptyGraph(): GraphDSL {
+  return { version: "1.0", nodes: [], edges: [], features: {} };
+}
+
+/** 后端 DSL 转换已天然对齐（id/type/title/position/data + sourceHandle），这里做防御性规整 */
+export function normalizeGraph(raw: unknown): GraphDSL {
+  const obj = (raw || {}) as Partial<GraphDSL> & Record<string, unknown>;
+  const nodes = Array.isArray(obj.nodes) ? obj.nodes : [];
+  const edges = Array.isArray(obj.edges) ? obj.edges : [];
+  return {
+    version: typeof obj.version === "string" ? obj.version : "1.0",
+    nodes: nodes.map((n, i) => ({
+      id: String(n?.id ?? `node_${i + 1}`),
+      type: (n?.type || "code") as WorkflowNodeType,
+      title: String(n?.title || n?.type || "节点"),
+      position: {
+        x: Number(n?.position?.x ?? 0),
+        y: Number(n?.position?.y ?? 0),
+      },
+      data: (n?.data && typeof n.data === "object" ? n.data : {}) as Record<string, unknown>,
+    })),
+    edges: edges.map((e, i) => ({
+      id: String(e?.id ?? `edge_${i + 1}`),
+      source: String(e?.source ?? ""),
+      target: String(e?.target ?? ""),
+      sourceHandle: e?.sourceHandle ?? null,
+    })),
+    features: (obj.features && typeof obj.features === "object" ? obj.features : {}) as Record<string, unknown>,
+  };
+}
+
+export function isValidNodeId(id: string): boolean {
+  return /^[A-Za-z0-9_\-]{1,64}$/.test(id);
+}
+
+/** 轻量结构校验（提交后端前的前置反馈；权威校验在后端 parse_graph） */
+export function validateGraph(graph: GraphDSL): string[] {
+  const errors: string[] = [];
+  const ids = new Set<string>();
+  if (!graph.nodes.length) errors.push("画布为空，请先添加节点");
+  for (const n of graph.nodes) {
+    if (!isValidNodeId(n.id)) errors.push(`节点 ID 非法：${n.id}`);
+    if (ids.has(n.id)) errors.push(`节点 ID 重复：${n.id}`);
+    ids.add(n.id);
+  }
+  const starts = graph.nodes.filter((n) => n.type === "start");
+  if (starts.length > 1) errors.push("开始节点最多只能有一个");
+  if (graph.nodes.length > 0 && starts.length === 0) errors.push("缺少开始节点");
+  for (const e of graph.edges) {
+    if (!ids.has(e.source) || !ids.has(e.target)) errors.push(`连线引用了不存在的节点：${e.source} → ${e.target}`);
+  }
+  if (detectCycle(graph)) errors.push("存在循环依赖，请检查连线");
+  return errors;
+}
+
+/** DFS 环检测，返回是否成环 */
+export function detectCycle(graph: GraphDSL): boolean {
+  const adj = new Map<string, string[]>();
+  for (const n of graph.nodes) adj.set(n.id, []);
+  for (const e of graph.edges) adj.get(e.source)?.push(e.target);
+  const WHITE = 0;
+  const GRAY = 1;
+  const BLACK = 2;
+  const color = new Map<string, number>(graph.nodes.map((n) => [n.id, WHITE]));
+  for (const root of graph.nodes.map((n) => n.id)) {
+    if (color.get(root) !== WHITE) continue;
+    const stack: { node: string; rest: string[] }[] = [{ node: root, rest: [...(adj.get(root) || [])] }];
+    color.set(root, GRAY);
+    while (stack.length) {
+      const top = stack[stack.length - 1];
+      const next = top.rest.shift();
+      if (next === undefined) {
+        color.set(top.node, BLACK);
+        stack.pop();
+        continue;
+      }
+      const c = color.get(next);
+      if (c === GRAY) return true;
+      if (c === WHITE) {
+        color.set(next, GRAY);
+        stack.push({ node: next, rest: [...(adj.get(next) || [])] });
+      }
+    }
+  }
+  return false;
+}
+
+/** 加节点后是否会成环（连线预检） */
+export function wouldCreateCycle(graph: GraphDSL, source: string, target: string): boolean {
+  // 从 target 出发沿现有边能否到达 source
+  const adj = new Map<string, string[]>();
+  for (const e of graph.edges) {
+    if (!adj.has(e.source)) adj.set(e.source, []);
+    adj.get(e.source)!.push(e.target);
+  }
+  const seen = new Set<string>();
+  const stack = [target];
+  while (stack.length) {
+    const cur = stack.pop()!;
+    if (cur === source) return true;
+    if (seen.has(cur)) continue;
+    seen.add(cur);
+    for (const nxt of adj.get(cur) || []) stack.push(nxt);
+  }
+  return false;
+}
+
+// ---------- 序列化 ----------
+export interface DslEnvelope {
+  kind: string;
+  version: string;
+  app: { name: string; description: string; icon: string };
+  workflow: GraphDSL;
+}
+
+export function toYamlEnvelope(graph: GraphDSL, meta: { name: string; description: string; icon: string }): string {
+  const envelope: DslEnvelope = { kind: "enjiu-workflow", version: "1.0", app: meta, workflow: graph };
+  return yamlDump(envelope, { noRefs: true, lineWidth: -1 });
+}
+
+export function toJsonEnvelope(graph: GraphDSL, meta: { name: string; description: string; icon: string }): string {
+  const envelope: DslEnvelope = { kind: "enjiu-workflow", version: "1.0", app: meta, workflow: graph };
+  return JSON.stringify(envelope, null, 2);
+}
+
+/** 解析导入文本（YAML / JSON 自动识别），返回图与元信息 */
+export function parseDslText(
+  text: string,
+): { graph: GraphDSL; name: string; description: string; icon: string } {
+  let doc: unknown;
+  try {
+    doc = yamlLoad(text);
+  } catch (err) {
+    throw new Error(`DSL 解析失败：${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (!doc || typeof doc !== "object") throw new Error("DSL 必须是对象");
+  const obj = doc as Record<string, unknown>;
+  const workflowPart = (obj.workflow && typeof obj.workflow === "object" ? obj.workflow : obj) as Record<string, unknown>;
+  if (!Array.isArray(workflowPart.nodes)) throw new Error("DSL 缺少 nodes 图定义");
+  const app = (obj.app && typeof obj.app === "object" ? obj.app : {}) as Record<string, unknown>;
+  return {
+    graph: normalizeGraph(workflowPart),
+    name: String(app.name || "导入的工作流"),
+    description: String(app.description || ""),
+    icon: String(app.icon || "🧩"),
+  };
+}
+
+export function downloadTextFile(filename: string, content: string, mime: string) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+/** 生成唯一节点 ID：type_N */
+export function genNodeId(type: string, existing: Set<string>): string {
+  const base = type === "http_request" ? "http" : type === "variable_aggregator" ? "agg" : type;
+  let n = 1;
+  while (existing.has(`${base}_${n}`)) n += 1;
+  return `${base}_${n}`;
+}
+
+export function genEdgeId(source: string, target: string, handle: string | null, existing: Set<string>): string {
+  let n = 1;
+  let id = `edge_${source}_${target}${handle ? `_${handle}` : ""}`;
+  const base = id;
+  while (existing.has(id)) id = `${base}_${n++}`;
+  return id;
+}
+
+export function edgeToKey(e: Pick<WfEdge, "source" | "target" | "sourceHandle">): string {
+  return `${e.source}::${e.sourceHandle || ""}::${e.target}`;
+}
+
+export type { WfNode, WfEdge };

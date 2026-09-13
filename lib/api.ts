@@ -378,3 +378,151 @@ export function setDefaultModel(id: number): Promise<AiModel> {
 export function deleteModel(id: number): Promise<void> {
   return request<void>(`/models/${id}`, { method: "DELETE", auth: true });
 }
+
+// =====================================================================
+// 工作流模块（完全隔离的新增区块，不改动上方任何既有逻辑）
+// =====================================================================
+import type {
+  GraphDSL,
+  NodeTestResult,
+  RunListResponse,
+  UpstreamVarSource,
+  WorkflowDetail,
+  WorkflowListResponse,
+  WorkflowRun,
+  WorkflowVersion,
+} from "@/types/workflow";
+
+export interface WorkflowCreatePayload {
+  name: string;
+  description?: string;
+  icon?: string;
+  graph_dsl?: GraphDSL | null;
+}
+
+export interface WorkflowUpdatePayload {
+  name?: string;
+  description?: string;
+  icon?: string;
+  graph_dsl?: GraphDSL | null;
+}
+
+export function listWorkflows(params?: { keyword?: string; page?: number; page_size?: number }): Promise<WorkflowListResponse> {
+  const q = new URLSearchParams();
+  if (params?.keyword) q.set("keyword", params.keyword);
+  if (params?.page) q.set("page", String(params.page));
+  if (params?.page_size) q.set("page_size", String(params.page_size));
+  const qs = q.toString();
+  return request<WorkflowListResponse>(`/workflows${qs ? `?${qs}` : ""}`, { auth: true });
+}
+
+export function createWorkflow(payload: WorkflowCreatePayload): Promise<WorkflowDetail> {
+  return request<WorkflowDetail>("/workflows", {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getWorkflow(id: number | string): Promise<WorkflowDetail> {
+  return request<WorkflowDetail>(`/workflows/${id}`, { auth: true });
+}
+
+export function updateWorkflow(id: number | string, payload: WorkflowUpdatePayload): Promise<WorkflowDetail> {
+  return request<WorkflowDetail>(`/workflows/${id}`, {
+    method: "PATCH",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteWorkflow(id: number): Promise<{ msg: string }> {
+  return request<{ msg: string }>(`/workflows/${id}`, { method: "DELETE", auth: true });
+}
+
+export function publishWorkflow(id: number | string, note = ""): Promise<{ version: number }> {
+  return request<{ version: number }>(`/workflows/${id}/publish`, {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ note }),
+  });
+}
+
+export function listWorkflowVersions(id: number | string): Promise<WorkflowVersion[]> {
+  return request<WorkflowVersion[]>(`/workflows/${id}/versions`, { auth: true });
+}
+
+export function rollbackWorkflow(id: number | string, version: number): Promise<WorkflowDetail> {
+  return request<WorkflowDetail>(`/workflows/${id}/versions/${version}/rollback`, { method: "POST", auth: true });
+}
+
+export function importWorkflowDSL(dsl: string, name?: string): Promise<WorkflowDetail> {
+  return request<WorkflowDetail>("/workflows/import", {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ dsl, name: name || undefined }),
+  });
+}
+
+export function runWorkflow(
+  id: number | string,
+  payload: { inputs: Record<string, unknown>; source?: "draft" | "published" },
+): Promise<WorkflowRun> {
+  return request<WorkflowRun>(`/workflows/${id}/run`, {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listWorkflowRuns(id: number | string, page = 1, page_size = 20): Promise<RunListResponse> {
+  return request<RunListResponse>(`/workflows/${id}/runs?page=${page}&page_size=${page_size}`, { auth: true });
+}
+
+export function getWorkflowRun(id: number | string, runId: number): Promise<WorkflowRun> {
+  return request<WorkflowRun>(`/workflows/${id}/runs/${runId}`, { auth: true });
+}
+
+export function testWorkflowNode(payload: {
+  node_type: string;
+  data: Record<string, unknown>;
+  inputs?: Record<string, unknown>;
+}): Promise<NodeTestResult> {
+  return request<NodeTestResult>("/workflows/nodes/test", {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getUpstreamVars(id: number | string, nodeId: string): Promise<UpstreamVarSource[]> {
+  return request<UpstreamVarSource[]>(`/workflows/${id}/nodes/${nodeId}/upstream-vars`, { auth: true });
+}
+
+/** 导出的 DSL 文本（YAML/JSON）。文本响应不能走 request()（它固定 res.json()），单独 fetch */
+export async function exportWorkflowDSLText(id: number | string, format: "yaml" | "json"): Promise<string> {
+  const token = typeof window !== "undefined" ? window.localStorage.getItem("enjiu_token") : null;
+  const res = await fetch(`${API_BASE_URL}${API_PREFIX}/workflows/${id}/export?format=${format}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+  });
+  if (!res.ok) {
+    throw new ApiError(`导出失败 (${res.status})`, res.status);
+  }
+  return await res.text();
+}
+
+/** SSE 流地址（fetch 流式读取用，EventSource 也可直接用 GET 版本） */
+export function workflowRunStreamUrl(id: number | string): string {
+  return `${API_BASE_URL}${API_PREFIX}/workflows/${id}/run/stream`;
+}
+
+/** 运行级节点排错日志（可观测性） */
+export function getRunLogs(workflowId: number | string, runId: number): Promise<import("@/types/workflow").NodeExecutionLog[]> {
+  return request<import("@/types/workflow").NodeExecutionLog[]>(`/workflows/${workflowId}/runs/${runId}/logs`, { auth: true });
+}
