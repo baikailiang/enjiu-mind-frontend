@@ -28,37 +28,37 @@ export function MeshBackdrop({ muted = false }: { muted?: boolean }) {
       <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
         {/* 左上：暖桃 */}
         <div
-          className={`absolute -left-[10%] -top-[15%] h-[55vw] w-[55vw] rounded-full bg-[#f9c9a3] blur-[100px] ${
+          className={`absolute -left-[10%] -top-[15%] h-[55vw] w-[55vw] rounded-full bg-[#f9c9a3] blur-[100px] dark:bg-[#4a3325] ${
             muted ? "opacity-50" : "opacity-70"
           }`}
         />
         {/* 左中偏下：橙红，整屏最暖的一块 */}
         <div
-          className={`absolute -left-[5%] top-[35%] h-[45vw] w-[45vw] rounded-full bg-[#f4a582] blur-[100px] ${
+          className={`absolute -left-[5%] top-[35%] h-[45vw] w-[45vw] rounded-full bg-[#f4a582] blur-[100px] dark:bg-[#4a2a1d] ${
             muted ? "opacity-40" : "opacity-60"
           }`}
         />
         {/* 中部：淡紫，衔接暖色与冷色 */}
         <div
-          className={`absolute left-[28%] top-[10%] h-[50vw] w-[50vw] rounded-full bg-[#d9c2e8] blur-[100px] ${
+          className={`absolute left-[28%] top-[10%] h-[50vw] w-[50vw] rounded-full bg-[#d9c2e8] blur-[100px] dark:bg-[#2e2840] ${
             muted ? "opacity-35" : "opacity-55"
           }`}
         />
         {/* 右上：天蓝 */}
         <div
-          className={`absolute -right-[8%] -top-[10%] h-[48vw] w-[48vw] rounded-full bg-[#bcd4f0] blur-[100px] ${
+          className={`absolute -right-[8%] -top-[10%] h-[48vw] w-[48vw] rounded-full bg-[#bcd4f0] blur-[100px] dark:bg-[#22334a] ${
             muted ? "opacity-45" : "opacity-65"
           }`}
         />
         {/* 右下：粉 */}
         <div
-          className={`absolute -bottom-[20%] right-[5%] h-[50vw] w-[50vw] rounded-full bg-[#f2c4d4] blur-[100px] ${
+          className={`absolute -bottom-[20%] right-[5%] h-[50vw] w-[50vw] rounded-full bg-[#f2c4d4] blur-[100px] dark:bg-[#3f2a33] ${
             muted ? "opacity-40" : "opacity-60"
           }`}
         />
         {/* 左下：奶白，把左下角提亮，避免暖色压得太沉 */}
         <div
-          className={`absolute -bottom-[15%] -left-[10%] h-[40vw] w-[40vw] rounded-full bg-[#fdf1e3] blur-[100px] ${
+          className={`absolute -bottom-[15%] -left-[10%] h-[40vw] w-[40vw] rounded-full bg-[#fdf1e3] blur-[100px] dark:bg-[#2a221b] ${
             muted ? "opacity-55" : "opacity-70"
           }`}
         />

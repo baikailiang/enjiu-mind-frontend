@@ -98,12 +98,12 @@ function StatusCell({ task }: { task: ImportTask }) {
     const label = task.stage_message || STAGE_LABELS[task.current_stage] || "导入中";
     return (
       <div className="min-w-0 space-y-1">
-        <div className="flex items-center gap-1.5 text-sm text-brand-700">
+        <div className="flex items-center gap-1.5 text-sm text-brand-700 dark:text-brand-300">
           <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden />
           <span className="truncate">{label}</span>
-          <span className="shrink-0 tabular-nums text-xs text-brand-500">{progress}%</span>
+          <span className="shrink-0 tabular-nums text-xs text-brand-500 dark:text-brand-400">{progress}%</span>
         </div>
-        <div className="h-1 w-full overflow-hidden rounded-full bg-brand-100" aria-label={`进度 ${progress}%`}>
+        <div className="h-1 w-full overflow-hidden rounded-full bg-brand-100 dark:bg-brand-500/15" aria-label={`进度 ${progress}%`}>
           <div className="h-full rounded-full bg-brand-500 transition-[width]" style={{ width: `${progress}%` }} />
         </div>
       </div>
@@ -111,17 +111,17 @@ function StatusCell({ task }: { task: ImportTask }) {
   }
   if (task.status === "success") {
     return (
-      <span className="flex items-center gap-1.5 text-sm text-slate-700">
-        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" aria-hidden />
+      <span className="flex items-center gap-1.5 text-sm text-slate-700 dark:text-stone-200">
+        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />
         已完成
       </span>
     );
   }
   return (
-    <span className="flex items-center gap-1.5 text-sm text-rose-600">
-      <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden />
-      导入失败
-    </span>
+      <span className="flex items-center gap-1.5 text-sm text-rose-600 dark:text-rose-300">
+        <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden />
+        导入失败
+      </span>
   );
 }
 
@@ -172,7 +172,7 @@ function DeleteTaskDialog({
         </DialogHeader>
 
         <div className="space-y-4">
-          {error && <p className="text-xs text-red-500">{error}</p>}
+          {error && <p className="text-xs text-red-500 dark:text-red-400">{error}</p>}
           <div className="flex justify-end gap-2 pt-1">
             <Button
               type="button"
@@ -275,7 +275,7 @@ export function ImportTaskList({
     return (
       <div className="flex flex-col items-center justify-center gap-3 py-16 text-center">
         <AlertCircle className="h-8 w-8 text-rose-400" />
-        <p className="text-sm text-slate-600">{error}</p>
+        <p className="text-sm text-slate-600 dark:text-stone-300">{error}</p>
         <Button type="button" variant="outline" size="sm" onClick={() => void load(false)}>
           重新加载
         </Button>
@@ -290,15 +290,15 @@ export function ImportTaskList({
   return (
     <div className="flex h-full flex-col">
       <div className="mb-3 flex items-center justify-between">
-        <h3 className="text-sm font-semibold text-brand-800">导入任务</h3>
-        <span className="text-xs text-slate-400">共 {total} 条</span>
+        <h3 className="text-sm font-semibold text-brand-800 dark:text-brand-200">导入任务</h3>
+        <span className="text-xs text-slate-400 dark:text-stone-500">共 {total} 条</span>
       </div>
 
       {/* 表头：每一列的对齐方式必须和下面的数据单元格逐一对应 */}
       <div
         className={cn(
           GRID_COLS,
-          "border-b border-brand-100/80 px-3 pb-2.5 text-xs font-medium text-slate-400"
+          "border-b border-brand-100/80 dark:border-brand-500/30 px-3 pb-2.5 text-xs font-medium text-slate-400 dark:text-stone-500"
         )}
       >
         <span>文件</span>
@@ -308,20 +308,20 @@ export function ImportTaskList({
         <span className="text-right">操作</span>
       </div>
 
-      <ul className="divide-y divide-brand-100/70">
+      <ul className="divide-y divide-brand-100/70 dark:divide-brand-500/30">
         {items.map((task) => (
           <li
             key={task.task_id}
-            className={cn(GRID_COLS, "group/row px-3 py-2.5 transition-colors hover:bg-white/60")}
+            className={cn(GRID_COLS, "group/row px-3 py-2.5 transition-colors hover:bg-white/60 dark:hover:bg-white/10")}
           >
             <div className="flex min-w-0 items-center gap-2">
-              <FileText className="h-4 w-4 shrink-0 text-slate-400" />
+              <FileText className="h-4 w-4 shrink-0 text-slate-400 dark:text-stone-500" />
               <div className="min-w-0">
-                <p className="truncate text-sm text-slate-700" title={task.filename}>
+                <p className="truncate text-sm text-slate-700 dark:text-stone-200" title={task.filename}>
                   {task.filename}
                 </p>
                 {task.status === "failed" && task.error_message && (
-                  <p className="truncate text-xs text-rose-500" title={task.error_message}>
+                  <p className="truncate text-xs text-rose-500 dark:text-rose-400" title={task.error_message}>
                     {task.error_message}
                   </p>
                 )}
@@ -330,13 +330,13 @@ export function ImportTaskList({
 
             {/* 等宽数字：左对齐时数字起点一致，列宽也不会随内容跳动。
                 不右对齐的原因见 GRID_COLS 上方的注释。 */}
-            <span className={cn(MD_ONLY, "text-sm tabular-nums text-slate-500")}>
+            <span className={cn(MD_ONLY, "text-sm tabular-nums text-slate-500 dark:text-stone-400")}>
               {formatFileSize(task.file_size)}
             </span>
 
             <StatusCell task={task} />
 
-            <span className={cn(MD_ONLY, "text-sm tabular-nums text-slate-500")}>
+            <span className={cn(MD_ONLY, "text-sm tabular-nums text-slate-500 dark:text-stone-400")}>
               {formatDateTime(task.created_at)}
             </span>
 
@@ -353,7 +353,7 @@ export function ImportTaskList({
                         type="button"
                         onClick={() => setDetailTask(task)}
                         aria-label={`查看 ${task.filename} 的结果详情`}
-                        className="rounded-md p-1.5 text-slate-300 transition-colors hover:bg-brand-50 hover:text-brand-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-300 group-hover/row:text-slate-400"
+                        className="rounded-md p-1.5 text-slate-300 dark:text-stone-600 transition-colors hover:bg-brand-50 dark:hover:bg-brand-500/15 hover:text-brand-600 dark:hover:text-brand-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-300 dark:focus-visible:ring-brand-400/40 group-hover/row:text-slate-400 dark:group-hover/row:text-stone-500"
                       >
                         <FileSearch className="h-4 w-4" />
                       </button>
@@ -367,7 +367,7 @@ export function ImportTaskList({
                       type="button"
                       onClick={() => setDeletingTask(task)}
                       aria-label={`删除 ${task.filename}`}
-                      className="rounded-md p-1.5 text-slate-300 transition-colors hover:bg-red-50 hover:text-red-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 group-hover/row:text-slate-400"
+                      className="rounded-md p-1.5 text-slate-300 dark:text-stone-600 transition-colors hover:bg-red-50 dark:hover:bg-red-500/10 hover:text-red-500 dark:hover:text-red-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 group-hover/row:text-slate-400 dark:group-hover/row:text-stone-500"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
@@ -381,8 +381,8 @@ export function ImportTaskList({
       </ul>
 
       {totalPages > 1 && (
-        <div className="mt-4 flex items-center justify-end gap-2 border-t border-brand-100/80 pt-4">
-          <span className="mr-1 text-xs text-slate-400">
+        <div className="mt-4 flex items-center justify-end gap-2 border-t border-brand-100/80 dark:border-brand-500/30 pt-4">
+          <span className="mr-1 text-xs text-slate-400 dark:text-stone-500">
             第 {page} / {totalPages} 页
           </span>
           <Button

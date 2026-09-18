@@ -65,9 +65,11 @@ function NodeShell({ id, selected, children, showSource = true, showTarget = tru
   const unconfigured = !isNodeConfigured(nodeType || "code", nodeData || {});
 
   return (
+    // 卡片本体：浅色下是实心白卡片，暗色下也应该是实心面而不是 10% 白——
+    // 半透明会让节点和画布糊在一起，节点边界读不出来。
     <div
-      className={`w-64 rounded-2xl border bg-white shadow-warm transition-all ${ring} ${
-        selected ? "border-brand-500 shadow-warm-lg" : unconfigured ? "border-amber-300" : "border-slate-200"
+      className={`w-64 rounded-2xl border bg-white dark:bg-[#29221e] shadow-warm transition-all ${ring} ${
+        selected ? "border-brand-500 shadow-warm-lg" : unconfigured ? "border-amber-300 dark:border-amber-500/30" : "border-slate-200 dark:border-white/10"
       } ${dimmed ? "opacity-50" : ""} ${className || ""}`}
     >
       {showTarget && (
@@ -84,7 +86,7 @@ function NodeShell({ id, selected, children, showSource = true, showTarget = tru
         <span className="flex-1 truncate text-xs font-semibold">{title}</span>
         {unconfigured && runState?.status === undefined && (
           <span
-            className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-700"
+            className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-500/15 dark:text-amber-300"
             title="该节点尚未完成必要配置"
           >
             <Settings2 className="h-2.5 w-2.5" />
@@ -93,7 +95,7 @@ function NodeShell({ id, selected, children, showSource = true, showTarget = tru
         )}
         <StatusBadge state={runState} />
       </div>
-      <div className="px-3 py-2 text-xs text-slate-600">{children}</div>
+      <div className="px-3 py-2 text-xs text-slate-600 dark:text-stone-300">{children}</div>
       {showSource && (
         <Handle
           type="source"
@@ -110,7 +112,7 @@ function Field({ label, value, mono }: { label: string; value: string; mono?: bo
   if (!value) return null;
   return (
     <div className="flex items-start gap-1 leading-5">
-      <span className="shrink-0 text-slate-400">{label}</span>
+      <span className="shrink-0 text-slate-400 dark:text-stone-500">{label}</span>
       <span className={`truncate ${mono ? "font-mono text-[11px]" : ""}`}>{value}</span>
     </div>
   );
@@ -120,9 +122,9 @@ function StreamingText({ nodeId }: { nodeId: string }) {
   const text = useWorkflowStore((s) => s.nodeStates[nodeId]?.stream_text);
   if (!text) return null;
   return (
-    <div className="mt-1 max-h-24 overflow-y-auto whitespace-pre-wrap rounded-lg bg-slate-50 px-2 py-1 font-mono text-[10px] text-slate-700">
+    <div className="mt-1 max-h-24 overflow-y-auto whitespace-pre-wrap rounded-lg bg-slate-50 dark:bg-white/5 px-2 py-1 font-mono text-[10px] text-slate-700 dark:text-stone-200">
       {text}
-      <span className="animate-pulse text-brand-500">▌</span>
+      <span className="animate-pulse text-brand-500 dark:text-brand-400">▌</span>
     </div>
   );
 }
@@ -141,7 +143,7 @@ const NodeWrapper = memo(function WfNodeCard({ id, data, selected }: NodeProps) 
             ))}
           </div>
         ) : (
-          <span className="text-slate-400">未定义输入参数</span>
+          <span className="text-slate-400 dark:text-stone-500">未定义输入参数</span>
         );
       }
       case "end": {
@@ -153,7 +155,7 @@ const NodeWrapper = memo(function WfNodeCard({ id, data, selected }: NodeProps) 
             ))}
           </div>
         ) : (
-          <span className="text-slate-400">未定义输出</span>
+          <span className="text-slate-400 dark:text-stone-500">未定义输出</span>
         );
       }
       case "llm": {
@@ -210,7 +212,7 @@ const NodeWrapper = memo(function WfNodeCard({ id, data, selected }: NodeProps) 
                 <span>{c.name}</span>
               </div>
             ))}
-            <div className="flex items-center gap-1 text-[11px] text-slate-400">
+            <div className="flex items-center gap-1 text-[11px] text-slate-400 dark:text-stone-500">
               <ChevronRight className="h-3 w-3" />
               <span>否则</span>
             </div>
@@ -224,7 +226,7 @@ const NodeWrapper = memo(function WfNodeCard({ id, data, selected }: NodeProps) 
             {fields.slice(0, 3).map((f) => (
               <Field key={f.name} label="·" value={`${f.name}（${f.type || "string"}）`} mono />
             ))}
-            {fields.length > 3 && <span className="text-slate-400">…共 {fields.length} 个字段</span>}
+            {fields.length > 3 && <span className="text-slate-400 dark:text-stone-500">…共 {fields.length} 个字段</span>}
           </div>
         );
       }
@@ -251,7 +253,7 @@ const NodeWrapper = memo(function WfNodeCard({ id, data, selected }: NodeProps) 
                 <span>{c.title || c.id}</span>
               </div>
             ))}
-            <div className="flex items-center gap-1 text-[11px] text-slate-400">
+            <div className="flex items-center gap-1 text-[11px] text-slate-400 dark:text-stone-500">
               <ChevronRight className="h-3 w-3" />
               <span>否则</span>
             </div>
@@ -265,10 +267,10 @@ const NodeWrapper = memo(function WfNodeCard({ id, data, selected }: NodeProps) 
             {refs.slice(0, 3).map((r, i) => (
               <Field key={`${r}-${i}`} label={`${i + 1}.`} value={r.replace(/[{}#]/g, "")} mono />
             ))}
-            {refs.length > 3 && <span className="text-slate-400">…共 {refs.length} 个</span>}
+            {refs.length > 3 && <span className="text-slate-400 dark:text-stone-500">…共 {refs.length} 个</span>}
           </div>
         ) : (
-          <span className="text-slate-400">未配置聚合变量</span>
+          <span className="text-slate-400 dark:text-stone-500">未配置聚合变量</span>
         );
       }
       case "template": {

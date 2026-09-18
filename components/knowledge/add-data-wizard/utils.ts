@@ -179,6 +179,53 @@ export function validateFile(file: File): FileValidationError | null {
   return null;
 }
 
+/**
+ * 问答对文档支持的扩展名。与后端 `qa_document.QA_EXTENSIONS` 一一对应：
+ * txt 是手写最常见的形式，xlsx 是运营维护表的标准形式，csv 是 Excel 另存为的交换格式。
+ * `.xls`（老版二进制）后端读不了，与整体白名单口径一致——引导用户另存为 .xlsx。
+ */
+export const QA_EXTENSIONS = [".txt", ".xlsx", ".csv"] as const;
+
+/** 文件选择框里给系统的过滤条件 */
+export const QA_ACCEPTED_TYPES = QA_EXTENSIONS.join(",");
+
+/** 问答对文档的校验：先按整站的格式规则拦（含 .xls 这类提示），再按问答对的接受列表拦 */
+export function validateQaFile(file: File): FileValidationError | null {
+  const reason = rejectionReason(file.name);
+  if (reason) {
+    return { fileName: file.name, reason };
+  }
+  const ext = extensionOf(file.name);
+  if (!(QA_EXTENSIONS as readonly string[]).includes(ext)) {
+    return {
+      fileName: file.name,
+      reason: `问答对文档只支持 ${QA_EXTENSIONS.join(" / ")}，当前是 ${ext}`,
+    };
+  }
+  const maxSize = MAX_FILE_SIZES[detectFileType(file.name)];
+  if (file.size > maxSize) {
+    return {
+      fileName: file.name,
+      reason: `文件超过大小限制（上限 ${formatFileSize(maxSize)}）`,
+    };
+  }
+  return null;
+}
+
+/**
+ * 下载用的示例模板。内容与界面上展示的例子一致——用户下载下来照着填就能用，
+ * 不用回头对着说明猜格式。
+ */
+export const QA_TEMPLATE_SAMPLE = [
+  "问题：整机保修期到底是多久，",
+  "主要部件也一样吗？",
+  "答案：整机 12 个月，主要部件 24 个月，",
+  "都从开票日期起算。",
+  "",
+  "问题：可以上门维修吗？",
+  "答案：城区 24 小时内上门，郊区 48 小时内响应。",
+].join("\n");
+
 export async function createVideoThumbnail(file: File): Promise<string> {
   return new Promise((resolve) => {
     const video = document.createElement("video");
@@ -247,7 +294,7 @@ export const STRATEGY_PRESETS: StrategyPreset[] = [
     label: "学术论文",
     description: "适用于期刊、学位论文、研究报告",
     tags: ["双栏识别", "剥离引文/页眉页脚"],
-    visiblePanels: ["vision", "ocr"],
+    visiblePanels: ["vision"],
     config: {
       imageParse: [],
     },
@@ -257,7 +304,7 @@ export const STRATEGY_PRESETS: StrategyPreset[] = [
     label: "行业分析",
     description: "适用于市场报告、行业白皮书",
     tags: ["高精表格还原", "趋势数据提取", "图表OCR"],
-    visiblePanels: ["vision", "ocr"],
+    visiblePanels: ["vision"],
     config: {
       imageParse: ["chart_data"],
     },
@@ -267,7 +314,7 @@ export const STRATEGY_PRESETS: StrategyPreset[] = [
     label: "产教融合",
     description: "适用于课程大纲、实训资料、技能标准",
     tags: ["标题层级识别", "技能点NER", "结构化解构"],
-    visiblePanels: ["vision", "ocr"],
+    visiblePanels: ["vision"],
     config: {
       imageParse: ["visual_semantic"],
     },
@@ -277,7 +324,7 @@ export const STRATEGY_PRESETS: StrategyPreset[] = [
     label: "政策法规",
     description: "适用于政府文件、标准规范、通知公告",
     tags: ["条款编号识别", "时效性检测", "发布机构提取"],
-    visiblePanels: ["vision", "ocr"],
+    visiblePanels: ["vision"],
     config: {
       imageParse: [],
     },
@@ -287,7 +334,7 @@ export const STRATEGY_PRESETS: StrategyPreset[] = [
     label: "多模态课件",
     description: "适用于音视频课程、讲座录音",
     tags: ["ASR语音转文字", "说话人识别", "画面理解"],
-    visiblePanels: ["media", "vision", "ocr"],
+    visiblePanels: ["media", "vision"],
     config: {
       asrModel: "advanced",
       speakerId: true,
@@ -301,7 +348,7 @@ export const STRATEGY_PRESETS: StrategyPreset[] = [
     label: "通用办公",
     description: "适用于日常文档、会议纪要、手册",
     tags: ["通用解析", "智能分块", "标准OCR"],
-    visiblePanels: ["vision", "ocr", "media"],
+    visiblePanels: ["vision", "media"],
     config: {
       imageParse: [],
     },
@@ -326,6 +373,7 @@ export function applyPreset(
   if (cfg.videoSampleRate !== undefined) set("advanced.videoSampleRate", cfg.videoSampleRate);
   if (cfg.videoMode) set("advanced.videoMode", cfg.videoMode);
   if (cfg.vlmVendor) set("advanced.vlmVendor", cfg.vlmVendor);
+  if (cfg.vlmModel) set("advanced.vlmModel", cfg.vlmModel);
 }
 
 /**
@@ -338,7 +386,9 @@ export function applyPreset(
  */
 export function buildImportConfig(
   values: WizardFormData,
-  capabilities?: CapabilityMap | null
+  capabilities?: CapabilityMap | null,
+  /** 向导当前的上传形态：问答对文档走的是另一条解析与分块链路 */
+  contentFormat: "document" | "qa" = "document"
 ): Record<string, unknown> {
   const hasUrl = values.url.trim().length > 0;
   const hasDocument = values.files.some((file) =>
@@ -353,6 +403,15 @@ export function buildImportConfig(
 
   const allows = (key: string, modalities: WizardModality[]) =>
     capabilityAllows(capabilities ?? null, key, modalities);
+
+  if (contentFormat === "qa") {
+    // 问答对文档：一组问答就是一块，分块策略与媒体处理都不参与——
+    // 传过去只会让后端收到一堆不起作用的键（后端会按「不支持」拒掉）
+    if (allows("contentFormat", ["document"])) {
+      config.contentFormat = "qa";
+    }
+    return config;
+  }
 
   if (hasUrl) {
     const urlKeys: (keyof WizardFormData)[] = [
@@ -376,14 +435,16 @@ export function buildImportConfig(
   }
 
   if (hasTextContent) {
-    const textKeys: (keyof WizardFormData)[] = [
-      "chunkStrategy",
-      "semanticSensitivity",
-      "maxChunkSize",
-      "segmentLength",
-      "overlapChars",
-      "qaMode",
-    ];
+    // 只发当前策略真正用得到的参数：语义切分看 maxChunkSize / semanticSensitivity，
+    // 固定长度切分看 segmentLength / overlapChars。以前五项一股脑全发，后端会照收
+    // 一个永远不起作用的键（选固定长度时带着 maxChunkSize，日志里也会打出来），
+    // 给排查的人添乱
+    const textKeys: (keyof WizardFormData)[] = ["chunkStrategy"];
+    if (values.chunkStrategy === "semantic") {
+      textKeys.push("semanticSensitivity", "maxChunkSize");
+    } else if (values.chunkStrategy === "fixed") {
+      textKeys.push("segmentLength", "overlapChars");
+    }
     for (const key of textKeys) {
       if (allows(key, ["document", "image"])) {
         config[key] = values[key];
@@ -395,6 +456,11 @@ export function buildImportConfig(
     }
     if (allows("advanced.vlmVendor", ["document", "image"])) {
       advanced.vlmVendor = values.advanced.vlmVendor;
+    }
+    // 留空表示「服务端默认」，没有信息量也就不发——后端拿不到这个键时会用
+    // 服务端为该厂商配置的模型，两种写法结果一致，少一个键少一处歧义
+    if (allows("advanced.vlmModel", ["document", "image"]) && values.advanced.vlmModel) {
+      advanced.vlmModel = values.advanced.vlmModel;
     }
     if (Object.keys(advanced).length > 0) {
       config.advanced = advanced;
@@ -418,6 +484,9 @@ export function buildImportConfig(
       }
       if (allows("advanced.vlmVendor", ["video"])) {
         advanced.vlmVendor = values.advanced.vlmVendor;
+      }
+      if (allows("advanced.vlmModel", ["video"]) && values.advanced.vlmModel) {
+        advanced.vlmModel = values.advanced.vlmModel;
       }
     }
     if (Object.keys(advanced).length > 0) {

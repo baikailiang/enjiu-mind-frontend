@@ -48,10 +48,10 @@ const SYNC_STATUS_LABELS: Record<string, string> = {
 };
 
 const SYNC_STATUS_STYLES: Record<string, string> = {
-  idle: "text-slate-400",
-  queued: "text-brand-600",
-  running: "text-brand-600",
-  failed: "text-rose-500",
+  idle: "text-slate-400 dark:text-stone-500",
+  queued: "text-brand-600 dark:text-brand-300",
+  running: "text-brand-600 dark:text-brand-300",
+  failed: "text-rose-500 dark:text-rose-400",
 };
 
 /** 页面抓取/导入状态，取值来自 url_crawler 对 UrlPage.status 的写入 */
@@ -136,22 +136,22 @@ export function UrlSourcePanel({ kbId }: { kbId: number }) {
   return (
     <div className="glass-panel mb-6 p-6">
       <div className="mb-3 flex items-center justify-between">
-        <h3 className="text-sm font-semibold text-brand-800">网页来源</h3>
+        <h3 className="text-sm font-semibold text-brand-800 dark:text-brand-200">网页来源</h3>
         <button
           type="button"
           onClick={() => setReloadKey((k) => k + 1)}
           aria-label="刷新网页来源"
           title="刷新"
-          className="rounded-md p-1.5 text-slate-300 transition-colors hover:bg-brand-50 hover:text-brand-600"
+          className="rounded-md p-1.5 text-slate-300 dark:text-stone-600 transition-colors hover:bg-brand-50 dark:hover:bg-brand-500/15 hover:text-brand-600 dark:hover:text-brand-300"
         >
           <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} />
         </button>
       </div>
 
       {error && (
-        <div className="mb-3 flex items-start gap-2 rounded-xl border border-red-200/80 bg-red-50/70 p-3">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-500" />
-          <p className="text-sm text-red-600">{error}</p>
+        <div className="mb-3 flex items-start gap-2 rounded-xl border border-red-200/80 dark:border-red-500/30 bg-red-50/70 dark:bg-red-500/15 p-3">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-500 dark:text-red-400" />
+          <p className="text-sm text-red-600 dark:text-red-300">{error}</p>
         </div>
       )}
 
@@ -162,11 +162,11 @@ export function UrlSourcePanel({ kbId }: { kbId: number }) {
           ))}
         </div>
       ) : sources.length === 0 ? (
-        <p className="py-6 text-center text-sm text-slate-400">
+        <p className="py-6 text-center text-sm text-slate-400 dark:text-stone-500">
           暂无网页来源。通过「导入知识 → 网页链接」添加后，可在这里查看同步状态并溯源快照。
         </p>
       ) : (
-        <ul className="divide-y divide-brand-100/70">
+        <ul className="divide-y divide-brand-100/70 dark:divide-white/10">
           {sources.map((source) => {
             const snapshotOn = Boolean(parseSourceConfig(source).archivedSnapshot);
             const expanded = expandedId === source.id;
@@ -178,16 +178,16 @@ export function UrlSourcePanel({ kbId }: { kbId: number }) {
                     onClick={() => setExpandedId(expanded ? null : source.id)}
                     aria-expanded={expanded}
                     aria-label={`${expanded ? "收起" : "展开"} ${source.root_url} 的页面列表`}
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600 transition-colors hover:bg-brand-100"
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-50 dark:bg-brand-500/15 text-brand-600 dark:text-brand-300 transition-colors hover:bg-brand-100 dark:hover:bg-brand-500/15"
                   >
                     <Globe className="h-5 w-5" />
                   </button>
 
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium text-slate-700" title={source.root_url}>
+                    <p className="truncate text-sm font-medium text-slate-700 dark:text-stone-200" title={source.root_url}>
                       {source.root_url}
                     </p>
-                    <p className="text-xs text-slate-400">
+                    <p className="text-xs text-slate-400 dark:text-stone-500">
                       {SYNC_FREQUENCY_LABELS[source.sync_frequency]}同步 · 上次{" "}
                       {formatDateTime(source.last_sync_at)} · 导入 {source.last_sync_imported} 页
                       {source.last_sync_failed > 0 ? ` · 失败 ${source.last_sync_failed}` : ""}
@@ -197,7 +197,7 @@ export function UrlSourcePanel({ kbId }: { kbId: number }) {
                   <span
                     className={cn(
                       "shrink-0 text-xs font-medium",
-                      SYNC_STATUS_STYLES[source.sync_status] ?? "text-slate-400"
+                      SYNC_STATUS_STYLES[source.sync_status] ?? "text-slate-400 dark:text-stone-500"
                     )}
                   >
                     {SYNC_STATUS_LABELS[source.sync_status] ?? source.sync_status}
@@ -205,7 +205,7 @@ export function UrlSourcePanel({ kbId }: { kbId: number }) {
 
                   {/* 溯源快照开关：开启后的同步才保存原始 HTML，已有页面不回溯补存 */}
                   <label className="hidden shrink-0 items-center gap-2 sm:flex">
-                    <span className="text-xs text-slate-500">溯源快照</span>
+                    <span className="text-xs text-slate-500 dark:text-stone-400">溯源快照</span>
                     <Switch
                       checked={snapshotOn}
                       disabled={togglingId === source.id}
@@ -234,7 +234,7 @@ export function UrlSourcePanel({ kbId }: { kbId: number }) {
                 </div>
 
                 {source.sync_status === "failed" && source.last_error && (
-                  <p className="ml-12 mt-1.5 truncate text-xs text-rose-500" title={source.last_error}>
+                  <p className="ml-12 mt-1.5 truncate text-xs text-rose-500 dark:text-rose-400" title={source.last_error}>
                     {source.last_error}
                   </p>
                 )}
@@ -324,8 +324,8 @@ function SourcePages({ kbId, source }: { kbId: number; source: UrlSource }) {
   }
 
   return (
-    <div className="mt-3 rounded-xl border border-brand-100/80 bg-white/50 p-3">
-      {error && <p className="mb-2 text-xs text-red-500">{error}</p>}
+    <div className="mt-3 rounded-xl border border-brand-100/80 dark:border-brand-500/30 bg-white/50 dark:bg-white/10 p-3">
+      {error && <p className="mb-2 text-xs text-red-500 dark:text-red-400">{error}</p>}
 
       {loading && items.length === 0 ? (
         <div className="space-y-2">
@@ -334,17 +334,17 @@ function SourcePages({ kbId, source }: { kbId: number; source: UrlSource }) {
           ))}
         </div>
       ) : total === 0 ? (
-        <p className="py-4 text-center text-xs text-slate-400">该来源还没有抓取到页面</p>
+        <p className="py-4 text-center text-xs text-slate-400 dark:text-stone-500">该来源还没有抓取到页面</p>
       ) : (
         <>
-          <ul className="divide-y divide-brand-100/60">
+          <ul className="divide-y divide-brand-100/60 dark:divide-white/10">
             {items.map((page) => (
               <li key={page.id} className="flex items-center gap-3 py-2">
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm text-slate-700" title={page.title ?? page.canonical_url}>
+                  <p className="truncate text-sm text-slate-700 dark:text-stone-200" title={page.title ?? page.canonical_url}>
                     {page.title || page.canonical_url}
                   </p>
-                  <p className="truncate text-xs text-slate-400" title={page.canonical_url}>
+                  <p className="truncate text-xs text-slate-400 dark:text-stone-500" title={page.canonical_url}>
                     深度 {page.depth} · {formatDateTime(page.updated_at)}
                     {page.status === "failed" && page.last_error ? ` · ${page.last_error}` : ""}
                   </p>
@@ -354,10 +354,10 @@ function SourcePages({ kbId, source }: { kbId: number; source: UrlSource }) {
                   className={cn(
                     "shrink-0 text-xs font-medium",
                     page.status === "success"
-                      ? "text-emerald-600"
+                      ? "text-emerald-600 dark:text-emerald-400"
                       : page.status === "failed"
-                        ? "text-rose-500"
-                        : "text-slate-400"
+                        ? "text-rose-500 dark:text-rose-400"
+                        : "text-slate-400 dark:text-stone-500"
                   )}
                 >
                   {PAGE_STATUS_LABELS[page.status] ?? page.status}
@@ -393,7 +393,7 @@ function SourcePages({ kbId, source }: { kbId: number; source: UrlSource }) {
                   </div>
                 ) : (
                   <span
-                    className="w-[104px] shrink-0 text-right text-xs text-slate-300"
+                    className="w-[104px] shrink-0 text-right text-xs text-slate-300 dark:text-stone-600"
                     title="开启「溯源快照」后，之后的同步才会保存该页快照"
                   >
                     —
@@ -404,8 +404,8 @@ function SourcePages({ kbId, source }: { kbId: number; source: UrlSource }) {
           </ul>
 
           {totalPages > 1 && (
-            <div className="mt-3 flex items-center justify-end gap-2 border-t border-brand-100/60 pt-3">
-              <span className="mr-1 text-xs text-slate-400">
+            <div className="mt-3 flex items-center justify-end gap-2 border-t border-brand-100/60 dark:border-brand-500/30 pt-3">
+              <span className="mr-1 text-xs text-slate-400 dark:text-stone-500">
                 第 {page} / {totalPages} 页 · 共 {total} 页
               </span>
               <Button
@@ -452,11 +452,11 @@ function SourcePages({ kbId, source }: { kbId: number; source: UrlSource }) {
               sandbox=""
               src={preview.url}
               title="快照预览"
-              className="h-[60vh] w-full rounded-lg border border-brand-100 bg-white"
+              className="h-[60vh] w-full rounded-lg border border-brand-100 dark:border-brand-500/30 bg-white dark:bg-white/10"
             />
           )}
 
-          <p className="text-xs text-slate-400">
+          <p className="text-xs text-slate-400 dark:text-stone-500">
             快照是抓取当时保存的原始 HTML，仅用于溯源比对：预览不会执行页面脚本，页内引用的图片等资源可能已失效。
           </p>
 

@@ -48,7 +48,7 @@ interface PaginationProps {
 }
 
 const arrowClass =
-  "flex h-8 w-8 items-center justify-center rounded-lg border border-brand-200/70 bg-white/70 text-slate-500 transition-colors hover:border-brand-300 hover:bg-white hover:text-brand-700 disabled:cursor-not-allowed disabled:border-brand-100 disabled:text-slate-300 disabled:hover:border-brand-100 disabled:hover:bg-white/70";
+  "flex h-8 w-8 items-center justify-center rounded-lg border border-brand-200/70 dark:border-brand-500/30 bg-white/70 dark:bg-white/5 text-slate-500 dark:text-stone-400 transition-colors hover:border-brand-300 dark:hover:border-brand-400/50 hover:bg-white dark:hover:bg-white/15 hover:text-brand-700 dark:hover:text-brand-300 disabled:cursor-not-allowed disabled:border-brand-100 dark:disabled:border-brand-500/30 disabled:text-slate-300 dark:disabled:text-stone-600 disabled:hover:border-brand-100 dark:disabled:hover:border-brand-500/30 disabled:hover:bg-white/70 dark:disabled:hover:bg-white/5";
 
 export function Pagination({
   page,
@@ -60,7 +60,7 @@ export function Pagination({
   if (totalPages <= 1) {
     return summary ? (
       <div className={cn("flex items-center justify-end", className)}>
-        <span className="text-xs text-slate-400">{summary}</span>
+        <span className="text-xs text-slate-400 dark:text-stone-500">{summary}</span>
       </div>
     ) : null;
   }
@@ -70,7 +70,7 @@ export function Pagination({
       aria-label="知识库分页"
       className={cn("flex flex-wrap items-center justify-between gap-3", className)}
     >
-      <span className="text-xs text-slate-400">{summary}</span>
+      <span className="text-xs text-slate-400 dark:text-stone-500">{summary}</span>
 
       <div className="flex items-center gap-1.5">
         <button
@@ -94,14 +94,14 @@ export function Pagination({
               className={cn(
                 "h-8 min-w-8 rounded-lg px-2 text-sm transition-colors",
                 slot === page
-                  ? "bg-brand-600 font-semibold text-white shadow-sm"
-                  : "border border-brand-200/70 bg-white/70 text-slate-600 hover:border-brand-300 hover:bg-white hover:text-brand-700"
+                  ? "bg-brand-600 font-semibold text-white shadow-sm dark:bg-brand-700"
+                  : "border border-brand-200/70 dark:border-brand-500/30 bg-white/70 dark:bg-white/5 text-slate-600 dark:text-stone-300 hover:border-brand-300 dark:hover:border-brand-400/50 hover:bg-white dark:hover:bg-white/15 hover:text-brand-700 dark:hover:text-brand-300"
               )}
             >
               {slot}
             </button>
           ) : (
-            <span key={slot.key} className="px-1 text-slate-300" aria-hidden>
+            <span key={slot.key} className="px-1 text-slate-300 dark:text-stone-600" aria-hidden>
               …
             </span>
           )

@@ -125,9 +125,9 @@ export default function ConfigDrawer() {
     return (
       <Dialog.Root open={open} onOpenChange={setOpen}>
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-40 bg-slate-900/20 backdrop-blur-sm" />
-          <Dialog.Content className="fixed right-0 top-0 z-50 h-full w-[400px] bg-white shadow-2xl outline-none">
-            <div className="flex h-full items-center justify-center text-sm text-slate-400">未选中节点</div>
+          <Dialog.Overlay className="fixed inset-0 z-40 bg-slate-900/20 backdrop-blur-sm dark:bg-black/60" />
+          <Dialog.Content className="fixed right-0 top-0 z-50 h-full w-[400px] bg-white shadow-2xl outline-none dark:bg-stone-800">
+            <div className="flex h-full items-center justify-center text-sm text-slate-400 dark:text-stone-500">未选中节点</div>
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
@@ -140,15 +140,15 @@ export default function ConfigDrawer() {
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-slate-900/20 backdrop-blur-sm" />
-        <Dialog.Content className="fixed right-0 top-0 z-50 flex h-full w-[400px] flex-col bg-white shadow-2xl outline-none">
-          <header className="flex items-center gap-2 border-b border-slate-100 px-4 py-3">
+        <Dialog.Overlay className="fixed inset-0 z-40 bg-slate-900/20 dark:bg-black/60 backdrop-blur-sm" />
+        <Dialog.Content className="fixed right-0 top-0 z-50 flex h-full w-[400px] flex-col bg-white shadow-2xl outline-none dark:bg-stone-800">
+          <header className="flex items-center gap-2 border-b border-slate-100 dark:border-white/10 px-4 py-3">
             <span className={`flex h-7 w-7 items-center justify-center rounded-lg ${meta.iconClass}`}>
               <Icon className="h-4 w-4" />
             </span>
-            <span className="text-xs text-slate-400">{meta.label}</span>
+            <span className="text-xs text-slate-400 dark:text-stone-500">{meta.label}</span>
             <div className="flex-1" />
-            <Dialog.Close className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100">
+            <Dialog.Close className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 dark:text-stone-500 hover:bg-slate-100 dark:hover:bg-white/10">
               <X className="h-4 w-4" />
             </Dialog.Close>
           </header>
@@ -161,30 +161,30 @@ export default function ConfigDrawer() {
             {Panel ? <Panel data={node.data.data} onChange={(patch) => updateNodeData(node.id, patch)} sources={sources} /> : null}
           </div>
 
-          <footer className="border-t border-slate-100 px-4 py-3">
+          <footer className="border-t border-slate-100 dark:border-white/10 px-4 py-3">
             <button
               type="button"
               onClick={runSingleNode}
               disabled={testing}
-              className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-brand-600 py-2 text-xs font-medium text-white transition hover:bg-brand-700 disabled:opacity-60"
+              className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-brand-600 dark:bg-brand-700 py-2 text-xs font-medium text-white transition hover:bg-brand-700 dark:hover:bg-brand-600 disabled:opacity-60"
             >
               {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FlaskConical className="h-3.5 w-3.5" />}
               单节点试跑
             </button>
-            {runError && <p className="mt-2 rounded-lg bg-red-50 px-2 py-1.5 text-[11px] text-red-600">{runError}</p>}
+            {runError && <p className="mt-2 rounded-lg bg-red-50 dark:bg-red-500/15 px-2 py-1.5 text-[11px] text-red-600 dark:text-red-300">{runError}</p>}
             {testResult && (
               <div className="mt-2 space-y-1">
-                <p className={`text-[11px] font-medium ${testResult.status === "succeeded" ? "text-emerald-600" : "text-red-600"}`}>
+                <p className={`text-[11px] font-medium ${testResult.status === "succeeded" ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-300"}`}>
                   {testResult.status === "succeeded" ? "试跑成功" : "试跑失败"}
                   {testResult.status === "succeeded" && ` · ${(testResult.elapsed_time * 1000).toFixed(0)}ms`}
                   {testResult.total_tokens > 0 && ` · ${testResult.total_tokens} tokens`}
                 </p>
                 {testResult.status === "succeeded" ? (
-                  <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-lg bg-slate-50 p-2 font-mono text-[10px] text-slate-700">
+                  <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-lg bg-slate-50 dark:bg-white/5 p-2 font-mono text-[10px] text-slate-700 dark:text-stone-200">
                     {JSON.stringify(testResult.outputs, null, 2)}
                   </pre>
                 ) : (
-                  <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-lg bg-red-50 p-2 font-mono text-[10px] text-red-600">
+                  <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-lg bg-red-50 dark:bg-red-500/15 p-2 font-mono text-[10px] text-red-600 dark:text-red-300">
                     {testResult.error}
                   </pre>
                 )}

@@ -39,7 +39,7 @@ export interface WizardFile {
  * - visual_semantic 视觉语义描述：让多模态模型描述图片画了什么
  * - chart_data 图表数据还原：把趋势图、柱状图读成 Markdown 表格
  * 取值需与后端 `app/services/picture_understanding.py` 的 MODE_* 一致。
- * 不勾选任何一项时，文档配图只做 OCR 取字（那一步恒开，不需要配置）。
+ * 不勾选任何一项时，文档配图只保留图上可直接提取的文字（那一步恒开，不需要配置）。
  */
 export type ImageParseStrategy = "visual_semantic" | "chart_data";
 export type AsrModel = "standard" | "advanced";
@@ -58,9 +58,8 @@ export type VideoImportMode = "fast" | "deep";
  * 后端加一家前端抄的那份就对不上——之前就是这么少了五家的。
  */
 export type VlmVendor = string;
-export type ChunkStrategy = "semantic" | "timeline" | "fixed" | "qa";
+export type ChunkStrategy = "semantic" | "timeline" | "fixed";
 export type SemanticSensitivity = "high" | "medium" | "low";
-export type QaMode = "auto" | "marker" | "dialogue";
 export type SyncFrequency = "manual" | "daily" | "weekly" | "monthly";
 export type AttachmentFormat = "pdf" | "ppt" | "word" | "excel" | "image";
 
@@ -77,10 +76,11 @@ export interface ImportCapability {
 }
 
 export interface AdvancedConfig {
-  // 视觉/OCR
+  // 视觉
   /**
-   * 文档配图的深度理解方式，可多选；空数组表示只做 OCR 取字。
-   * 勾选后会调多模态厂商 API（厂商取 vlmVendor），有调用成本。
+   * 文档配图的深度理解方式，可多选；空数组表示不做深度理解（只保留图上可直接
+   * 提取的文字）。勾选后会调多模态厂商 API（厂商取 vlmVendor、模型取 vlmModel），
+   * 有调用成本。
    */
   imageParse: ImageParseStrategy[];
   // 媒体处理
@@ -92,9 +92,17 @@ export interface AdvancedConfig {
   videoSampleRate: number;
   /** 画面理解调哪家厂商的在线 API，仅在深度模式下生效 */
   vlmVendor: VlmVendor;
+  /**
+   * 画面理解用该厂商下的哪个模型，值是调接口时传的模型名（模型中心的 model_name）。
+   *
+   * 不写成联合类型：候选取自模型中心里该厂商登记过的视觉模型，用户还能手填
+   * 接入点 ID 这类厂商自定义标识符，前端拿不到权威清单。
+   * 空串表示「服务端默认」：由后端为该厂商配置的模型决定。
+   */
+  vlmModel: string;
 }
 
-export type PanelId = "vision" | "ocr" | "media";
+export type PanelId = "vision" | "media";
 
 export interface StrategyPreset {
   id: IntentType;
@@ -128,6 +136,5 @@ export interface WizardFormData {
   overlapTime: number;
   segmentLength: number;
   overlapChars: number;
-  qaMode: QaMode;
 }
 

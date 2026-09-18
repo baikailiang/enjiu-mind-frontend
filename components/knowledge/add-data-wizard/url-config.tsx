@@ -38,7 +38,7 @@ function TooltipInfo({ text }: { text: string }) {
     <TooltipProvider delayDuration={100}>
       <Tooltip>
         <TooltipTrigger asChild>
-          <button type="button" className="ml-1 inline-flex text-slate-400 hover:text-brand-600">
+          <button type="button" className="ml-1 inline-flex text-slate-400 dark:text-stone-500 hover:text-brand-600 dark:hover:text-brand-300">
             <Info className="h-3.5 w-3.5" />
           </button>
         </TooltipTrigger>
@@ -117,15 +117,15 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
                 type="checkbox"
                 checked={includeAttachments}
                 onChange={(e) => setValue("includeAttachments", e.target.checked)}
-                className="h-4 w-4 rounded border-brand-300 accent-[#c4674a]"
+                className="h-4 w-4 rounded border-brand-300 dark:border-brand-500/30 accent-[#c4674a]"
               />
-              <span className="text-sm font-medium text-slate-700">抓取附件</span>
+              <span className="text-sm font-medium text-slate-700 dark:text-stone-200">抓取附件</span>
               <TooltipInfo text="自动发现并下载页面中的 PDF、PPTX、DOCX、XLSX 和图片附件" />
             </label>
           )}
           {isRenderable(capSyncFrequency) && (
             <div className="flex items-center gap-2">
-              <Label className="whitespace-nowrap text-sm font-medium text-slate-700">定期同步</Label>
+              <Label className="whitespace-nowrap text-sm font-medium text-slate-700 dark:text-stone-200">定期同步</Label>
               <Select
                 value={syncFrequency}
                 onValueChange={(v) => setValue("syncFrequency", v as typeof syncFrequency)}
@@ -151,7 +151,7 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
         <button
           type="button"
           onClick={() => setShowAdvanced((v) => !v)}
-          className="flex w-full items-center justify-center gap-1.5 text-sm font-medium text-brand-700 transition-colors hover:text-brand-800"
+          className="flex w-full items-center justify-center gap-1.5 text-sm font-medium text-brand-700 dark:text-brand-300 transition-colors hover:text-brand-800 dark:hover:text-brand-200"
         >
           {showAdvanced ? "收起" : "显示"}高级抓取设置
           <span aria-hidden className={`text-xs transition-transform ${showAdvanced ? "rotate-180" : ""}`}>⌄</span>
@@ -164,7 +164,7 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
           {/* 第二层：抓取范围与数量 */}
           {scopeVisible && (
           <AccordionItem value="scope" className="glass-panel px-5">
-            <AccordionTrigger className="text-base font-semibold text-slate-700">
+            <AccordionTrigger className="text-base font-semibold text-slate-700 dark:text-stone-200">
               抓取范围与数量
             </AccordionTrigger>
             <AccordionContent className="space-y-4 pb-2">
@@ -172,7 +172,7 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
               <div className="grid grid-cols-2 gap-3">
                 {isRenderable(capCrawlDepth) && (
                 <div className="space-y-1.5">
-                  <Label className="text-sm text-slate-600">
+                  <Label className="text-sm text-slate-600 dark:text-stone-300">
                     抓取深度
                     <TooltipInfo text="递归跟踪链接的层数，1-5 层，默认 2 层适合大多数场景" />
                   </Label>
@@ -195,7 +195,7 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
                 )}
                 {isRenderable(capMaxPages) && (
                 <div className="space-y-1.5">
-                  <Label className="text-sm text-slate-600">
+                  <Label className="text-sm text-slate-600 dark:text-stone-300">
                     最大页面数
                     <TooltipInfo text="设置抓取上限，防止爬虫运行过多页面" />
                   </Label>
@@ -215,7 +215,7 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
               <div className="grid grid-cols-2 gap-3">
                 {isRenderable(capIncludePaths) && (
                 <div className="space-y-1.5">
-                  <Label className="text-sm text-slate-600">
+                  <Label className="text-sm text-slate-600 dark:text-stone-300">
                     包含路径
                     <TooltipInfo text="只抓取匹配此路径模式的页面，例如 */news/*" />
                   </Label>
@@ -229,7 +229,7 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
                 )}
                 {isRenderable(capExcludePaths) && (
                 <div className="space-y-1.5">
-                  <Label className="text-sm text-slate-600">
+                  <Label className="text-sm text-slate-600 dark:text-stone-300">
                     排除路径
                     <TooltipInfo text="跳过匹配此路径模式的页面，例如 */login/*" />
                   </Label>
@@ -250,10 +250,10 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
                   isRenderable(capFileSizeMin) ||
                   isRenderable(capFileSizeMax)) && (
                 <div className="glass-inset space-y-3 p-4">
-                  <p className="text-sm font-semibold text-slate-600">附件发现策略</p>
+                  <p className="text-sm font-semibold text-slate-600 dark:text-stone-300">附件发现策略</p>
                   {isRenderable(capAttachmentFormats) && (
                     <div>
-                      <Label className="mb-2 block text-sm text-slate-500">
+                      <Label className="mb-2 block text-sm text-slate-500 dark:text-stone-400">
                         附件格式（不选择则抓取全部支持格式）
                         {capAttachmentFormats.visibility === "partial" &&
                           capAttachmentFormats.limitations && (
@@ -267,9 +267,9 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
                               type="checkbox"
                               checked={attachmentFormats.includes(opt.value)}
                               onChange={() => toggleFormat(opt.value)}
-                              className="h-4 w-4 rounded border-brand-300 accent-[#c4674a]"
+                              className="h-4 w-4 rounded border-brand-300 dark:border-brand-500/30 accent-[#c4674a]"
                             />
-                            <span className="text-sm text-slate-600">{opt.label}</span>
+                            <span className="text-sm text-slate-600 dark:text-stone-300">{opt.label}</span>
                           </label>
                         ))}
                       </div>
@@ -279,7 +279,7 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
                     <div className="grid grid-cols-2 gap-3">
                       {isRenderable(capFileSizeMin) && (
                         <div className="space-y-1.5">
-                          <Label className="text-sm text-slate-500">最小文件 (MB)</Label>
+                          <Label className="text-sm text-slate-500 dark:text-stone-400">最小文件 (MB)</Label>
                           <Input
                             type="number"
                             min={0}
@@ -292,7 +292,7 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
                       )}
                       {isRenderable(capFileSizeMax) && (
                         <div className="space-y-1.5">
-                          <Label className="text-sm text-slate-500">最大文件 (MB)</Label>
+                          <Label className="text-sm text-slate-500 dark:text-stone-400">最大文件 (MB)</Label>
                           <Input
                             type="number"
                             min={fileSizeMin}
@@ -314,7 +314,7 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
           {/* 第三层：更新检测与请求节奏 */}
           {deepVisible && (
           <AccordionItem value="deep" className="glass-panel px-5">
-            <AccordionTrigger className="text-base font-semibold text-slate-700">
+            <AccordionTrigger className="text-base font-semibold text-slate-700 dark:text-stone-200">
               更新检测与请求节奏
             </AccordionTrigger>
             <AccordionContent className="space-y-4 pb-2">
@@ -322,11 +322,11 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
               {isRenderable(capEtagCheck) && (
                 <div className="glass-inset flex items-center justify-between p-4">
                   <div>
-                    <p className="text-sm font-medium text-slate-700">
+                    <p className="text-sm font-medium text-slate-700 dark:text-stone-200">
                       差量更新 (ETag)
                       <TooltipInfo text="仅当网页内容发生字节级变动时才更新，节省向量消耗" />
                     </p>
-                    <p className="mt-0.5 text-sm text-slate-400">
+                    <p className="mt-0.5 text-sm text-slate-400 dark:text-stone-500">
                       仅内容变动时更新，节省向量消耗
                     </p>
                   </div>
@@ -341,11 +341,11 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
               {isRenderable(capRequestInterval) && (
                 <div className="flex items-center justify-between gap-4">
                   <div>
-                    <Label className="text-sm font-medium text-slate-700">
+                    <Label className="text-sm font-medium text-slate-700 dark:text-stone-200">
                       请求间隔 (ms)
                       <TooltipInfo text="两次请求之间的最小间隔毫秒数，防止被目标网站封禁 IP。抓取是纯静态 HTTP 请求，不会执行 JavaScript，动态渲染的内容可能无法获取" />
                     </Label>
-                    <p className="mt-0.5 text-sm text-slate-400">防止被目标网站封禁 IP</p>
+                    <p className="mt-0.5 text-sm text-slate-400 dark:text-stone-500">防止被目标网站封禁 IP</p>
                   </div>
                   <Input
                     type="number"

@@ -41,7 +41,7 @@ export function KbIconDisplay({ icon, name, size = "md", className }: KbIconDisp
         ? "h-14 w-14 rounded-2xl text-2xl"
         : "h-11 w-11 rounded-lg text-base";
   const iconCfg = ICONS.find((i) => i.name === icon);
-  const colorCls = className || "bg-brand-100 text-brand-700";
+  const colorCls = className || "bg-brand-100 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300";
   if (iconCfg) {
     const Icon = iconCfg.Icon;
     return (

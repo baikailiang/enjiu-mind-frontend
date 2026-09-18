@@ -73,20 +73,20 @@ function taskTypeLabel(task: ImportTask): string {
  */
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <section className="border-t border-slate-100 pt-4">
-      <h4 className="mb-2 text-sm font-medium text-slate-500">{title}</h4>
+    <section className="border-t border-slate-100 dark:border-white/10 pt-4">
+      <h4 className="mb-2 text-sm font-medium text-slate-500 dark:text-stone-400">{title}</h4>
       {children}
     </section>
   );
 }
 
 function EmptyHint({ text = "无" }: { text?: string }) {
-  return <p className="text-sm text-slate-300">{text}</p>;
+  return <p className="text-sm text-slate-300 dark:text-stone-600">{text}</p>;
 }
 
 function LoadingHint({ text = "加载中…" }: { text?: string }) {
   return (
-    <p className="flex items-center gap-1.5 text-sm text-slate-400">
+    <p className="flex items-center gap-1.5 text-sm text-slate-400 dark:text-stone-500">
       <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
       {text}
     </p>
@@ -104,13 +104,13 @@ function StatCard({
   hint?: string | null;
 }) {
   return (
-    <div className="rounded-xl border border-brand-100/80 bg-brand-50/50 px-3 py-2.5 text-center">
-      <p className="text-xs text-slate-500">{label}</p>
-      <p className="mt-0.5 text-lg font-semibold leading-6 text-brand-800">{value}</p>
+    <div className="rounded-xl border border-brand-100/80 dark:border-brand-500/30 bg-brand-50/50 dark:bg-brand-500/15 px-3 py-2.5 text-center">
+      <p className="text-xs text-slate-500 dark:text-stone-400">{label}</p>
+      <p className="mt-0.5 text-lg font-semibold leading-6 text-brand-800 dark:text-brand-200">{value}</p>
       <p
         className={cn(
           "text-xs",
-          hint ? "text-slate-400" : "text-transparent"
+          hint ? "text-slate-400 dark:text-stone-500" : "text-transparent"
         )}
       >
         {hint ?? "·"}
@@ -255,27 +255,27 @@ export function ImportTaskDetailDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[85vh] max-w-2xl flex-col overflow-hidden p-0">
-        <DialogHeader className="shrink-0 border-b border-slate-100 px-6 pb-4 pr-12 pt-5">
+        <DialogHeader className="shrink-0 border-b border-slate-100 dark:border-white/10 px-6 pb-4 pr-12 pt-5">
           <DialogTitle>结果详情</DialogTitle>
           <DialogDescription asChild>
             <div className="mt-1 flex flex-wrap items-center gap-2">
               <span
-                className="max-w-[320px] truncate text-sm font-medium text-slate-700"
+                className="max-w-[320px] truncate text-sm font-medium text-slate-700 dark:text-stone-200"
                 title={task?.filename ?? undefined}
               >
                 {task?.filename ?? ""}
               </span>
               {task && (
                 <>
-                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-500">
+                  <span className="rounded-full bg-slate-100 dark:bg-white/5 px-2 py-0.5 text-xs text-slate-500 dark:text-stone-400">
                     {taskTypeLabel(task)} · {formatFileSize(task.file_size)}
                   </span>
                   <span
                     className={cn(
                       "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium",
                       failed
-                        ? "bg-red-50 text-red-600"
-                        : "bg-emerald-50 text-emerald-600"
+                        ? "bg-red-50 dark:bg-red-500/15 text-red-600 dark:text-red-300"
+                        : "bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
                     )}
                   >
                     {failed ? (
@@ -294,16 +294,16 @@ export function ImportTaskDetailDialog({
         {/* 可滚动正文：失败原因再长也只在这一段里滚，不会顶到下方固定的关闭按钮 */}
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
         {loading && !detail && (
-          <p className="flex items-center justify-center gap-2 py-10 text-sm text-slate-500">
+          <p className="flex items-center justify-center gap-2 py-10 text-sm text-slate-500 dark:text-stone-400">
             <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
             正在加载结果详情…
           </p>
         )}
 
         {error && (
-          <div className="flex items-start gap-2 rounded-xl border border-red-200/80 bg-red-50/70 p-3">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-500" />
-            <p className="text-sm text-red-600">{error}</p>
+          <div className="flex items-start gap-2 rounded-xl border border-red-200/80 dark:border-red-500/30 bg-red-50/70 dark:bg-red-500/15 p-3">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-500 dark:text-red-400" />
+            <p className="text-sm text-red-600 dark:text-red-300">{error}</p>
           </div>
         )}
 
@@ -326,18 +326,18 @@ export function ImportTaskDetailDialog({
 
             {/* 原文件 */}
             <Section title="原文件">
-              <div className="flex items-center gap-3 rounded-xl bg-slate-50/80 px-3 py-2.5">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white text-brand-600 shadow-sm">
+              <div className="flex items-center gap-3 rounded-xl bg-slate-50/80 dark:bg-white/5 px-3 py-2.5">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white dark:bg-white/10 text-brand-600 dark:text-brand-300 shadow-sm">
                   <FileText className="h-4 w-4" aria-hidden />
                 </div>
                 <div className="min-w-0 flex-1">
                   <p
-                    className="truncate text-sm font-medium text-slate-700"
+                    className="truncate text-sm font-medium text-slate-700 dark:text-stone-200"
                     title={task.filename}
                   >
                     {task.filename}
                   </p>
-                  <p className="text-xs text-slate-400">
+                  <p className="text-xs text-slate-400 dark:text-stone-500">
                     {taskTypeLabel(task)} · {formatFileSize(task.file_size)}
                   </p>
                 </div>
@@ -362,7 +362,7 @@ export function ImportTaskDetailDialog({
                     href={task.source_url}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-brand-200/70 bg-white px-2.5 py-1.5 text-sm text-brand-600 transition-colors hover:text-brand-800"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-brand-200/70 dark:border-brand-500/30 bg-white dark:bg-white/10 px-2.5 py-1.5 text-sm text-brand-600 dark:text-brand-300 transition-colors hover:text-brand-800 dark:hover:text-brand-200"
                   >
                     原始页面
                     <ExternalLink className="h-3 w-3" aria-hidden />
@@ -375,7 +375,7 @@ export function ImportTaskDetailDialog({
             <Section title={isTranscript ? "转写文本" : "解析后的 Markdown"}>
               {detail.has_markdown ? (
                 markdown !== null ? (
-                  <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-slate-100 bg-slate-50/80 p-3 font-mono text-xs leading-relaxed text-slate-700">
+                  <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-slate-100 dark:border-white/10 bg-slate-50/80 dark:bg-white/5 p-3 font-mono text-xs leading-relaxed text-slate-700 dark:text-stone-200">
                     {markdown}
                   </pre>
                 ) : (
@@ -400,11 +400,11 @@ export function ImportTaskDetailDialog({
                       alt={detail.images[thumb.index]}
                       title={detail.images[thumb.index]}
                       onClick={() => openLightbox(thumb)}
-                      className="h-24 w-24 cursor-zoom-in rounded-lg border border-slate-100 bg-white object-cover transition-opacity hover:opacity-90"
+                      className="h-24 w-24 cursor-zoom-in rounded-lg border border-slate-100 dark:border-white/10 bg-white dark:bg-white/10 object-cover transition-opacity hover:opacity-90"
                     />
                   ))}
                   {detail.images.length > thumbs.length && (
-                    <span className="text-xs text-slate-400">
+                    <span className="text-xs text-slate-400 dark:text-stone-500">
                       仅展示前 {thumbs.length} 张，共 {detail.images.length} 张
                     </span>
                   )}
@@ -423,19 +423,19 @@ export function ImportTaskDetailDialog({
                   {detail.ocr_items.map((item, index) => (
                     <li
                       key={`${item.image}-${index}`}
-                      className="rounded-xl bg-slate-50/80 px-3 py-2"
+                      className="rounded-xl bg-slate-50/80 dark:bg-white/5 px-3 py-2"
                     >
                       <div className="mb-1 flex items-center gap-2">
-                        <span className="rounded bg-brand-100/80 px-1.5 py-0.5 text-xs font-medium text-brand-700">
+                        <span className="rounded bg-brand-100/80 dark:bg-brand-500/15 px-1.5 py-0.5 text-xs font-medium text-brand-700 dark:text-brand-300">
                           {item.label}
                         </span>
                         {item.image && (
-                          <span className="truncate text-xs text-slate-400">
+                          <span className="truncate text-xs text-slate-400 dark:text-stone-500">
                             {item.image}
                           </span>
                         )}
                       </div>
-                      <p className="text-sm leading-relaxed text-slate-600">{item.text}</p>
+                      <p className="text-sm leading-relaxed text-slate-600 dark:text-stone-300">{item.text}</p>
                     </li>
                   ))}
                 </ul>
@@ -447,14 +447,14 @@ export function ImportTaskDetailDialog({
               {detail.models.length === 0 ? (
                 <EmptyHint text="无记录" />
               ) : (
-                <ul className="divide-y divide-slate-100 rounded-xl border border-slate-100">
+                <ul className="divide-y divide-slate-100 dark:divide-white/10 rounded-xl border border-slate-100 dark:border-white/10">
                   {detail.models.map((model, index) => (
                     <li
                       key={`${model.purpose}-${index}`}
                       className="flex items-center justify-between gap-2 px-3 py-2 text-sm"
                     >
-                      <span className="text-slate-500">{model.purpose}</span>
-                      <span className="font-mono font-medium text-slate-700">
+                      <span className="text-slate-500 dark:text-stone-400">{model.purpose}</span>
+                      <span className="font-mono font-medium text-slate-700 dark:text-stone-200">
                         {model.model}
                       </span>
                     </li>
@@ -466,9 +466,9 @@ export function ImportTaskDetailDialog({
             {/* 失败原因 */}
             {failed && (
               <Section title="失败原因">
-                <div className="flex items-start gap-2 rounded-xl border border-red-200/80 bg-red-50/70 p-3">
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-500" aria-hidden />
-                  <p className="text-sm leading-relaxed text-red-600 [overflow-wrap:anywhere]">
+                <div className="flex items-start gap-2 rounded-xl border border-red-200/80 dark:border-red-500/30 bg-red-50/70 dark:bg-red-500/15 p-3">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-500 dark:text-red-400" aria-hidden />
+                  <p className="text-sm leading-relaxed text-red-600 dark:text-red-300 [overflow-wrap:anywhere]">
                     {task.error_message ?? "未记录失败原因"}
                   </p>
                 </div>
@@ -479,7 +479,7 @@ export function ImportTaskDetailDialog({
 
         </div>
 
-        <div className="flex shrink-0 justify-end border-t border-slate-100 bg-white/40 px-6 py-3">
+        <div className="flex shrink-0 justify-end border-t border-slate-100 dark:border-white/10 bg-white/40 dark:bg-white/5 px-6 py-3">
           <Button
             type="button"
             variant="outline"
@@ -496,7 +496,7 @@ export function ImportTaskDetailDialog({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             transition={{ duration: 0.15 }}
-            className="fixed inset-0 z-[60] flex flex-col bg-black/90"
+            className="fixed inset-0 z-[60] flex flex-col bg-black/90 dark:bg-black/70"
             onClick={() => setLightbox(null)}
           >
             <div
@@ -505,7 +505,7 @@ export function ImportTaskDetailDialog({
             >
               <div className="flex min-w-0 items-center gap-3">
                 <span
-                  className="max-w-[280px] truncate rounded-full bg-white/10 px-3 py-1 text-sm text-white/90"
+                  className="max-w-[280px] truncate rounded-full bg-white/10 dark:bg-white/5 px-3 py-1 text-sm text-white/90"
                   title={detail.images[lightbox.index]}
                 >
                   {detail.images[lightbox.index]}
@@ -521,7 +521,7 @@ export function ImportTaskDetailDialog({
                 <button
                   type="button"
                   onClick={() => setLightboxZoomed((z) => !z)}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white/10 px-3 text-sm text-white transition-colors hover:bg-white/20"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white/10 dark:bg-white/5 px-3 text-sm text-white transition-colors hover:bg-white/20 dark:hover:bg-white/5"
                 >
                   {lightboxZoomed ? (
                     <Minimize2 className="h-4 w-4" aria-hidden />
@@ -534,7 +534,7 @@ export function ImportTaskDetailDialog({
                   type="button"
                   aria-label="关闭灯箱"
                   onClick={() => setLightbox(null)}
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-white/10 dark:bg-white/5 text-white transition-colors hover:bg-white/20 dark:hover:bg-white/5"
                 >
                   <X className="h-4 w-4" aria-hidden />
                 </button>
@@ -576,7 +576,7 @@ export function ImportTaskDetailDialog({
                       e.stopPropagation();
                       stepLightbox(-1);
                     }}
-                    className="absolute left-3 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20"
+                    className="absolute left-3 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 dark:bg-white/5 text-white transition-colors hover:bg-white/20 dark:hover:bg-white/5"
                   >
                     <ChevronLeft className="h-5 w-5" aria-hidden />
                   </button>
@@ -587,7 +587,7 @@ export function ImportTaskDetailDialog({
                       e.stopPropagation();
                       stepLightbox(1);
                     }}
-                    className="absolute right-3 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20"
+                    className="absolute right-3 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 dark:bg-white/5 text-white transition-colors hover:bg-white/20 dark:hover:bg-white/5"
                   >
                     <ChevronRight className="h-5 w-5" aria-hidden />
                   </button>

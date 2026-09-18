@@ -63,10 +63,10 @@ function Sparkline({ points }: { points: DocTrendPoint[] }) {
                 className={cn(
                   "w-full rounded-t transition-colors",
                   isToday
-                    ? "bg-brand-600"
+                    ? "bg-brand-600 dark:bg-brand-500"
                     : hovered === i
-                      ? "bg-brand-300"
-                      : "bg-brand-200/70"
+                      ? "bg-brand-300 dark:bg-brand-500/25"
+                      : "bg-brand-200/70 dark:bg-brand-500/25"
                 )}
                 style={{ height: `${Math.max(p.count === 0 ? 3 : 10, (p.count / max) * 100)}%` }}
               />
@@ -76,7 +76,7 @@ function Sparkline({ points }: { points: DocTrendPoint[] }) {
       </div>
 
       {/* 高度固定，悬停时只换文字，避免卡片跳动 */}
-      <p className="mt-2 h-4 text-xs text-slate-400" aria-hidden>
+      <p className="mt-2 h-4 text-xs text-slate-400 dark:text-stone-500" aria-hidden>
         {active ? `${active.date.slice(5)} · 新增 ${active.count} 个文档` : `近 ${points.length} 天导入趋势`}
       </p>
     </div>
@@ -101,8 +101,8 @@ function Tile({ icon, label, wideOnSmall = false, children }: TileProps) {
         wideOnSmall && "sm:col-span-2 lg:col-span-1"
       )}
     >
-      <div className="flex items-center gap-1.5 text-xs text-slate-500">
-        <span className="text-slate-400">{icon}</span>
+      <div className="flex items-center gap-1.5 text-sm text-slate-500 dark:text-stone-400">
+        <span className="text-slate-400 dark:text-stone-500">{icon}</span>
         {label}
       </div>
       <div>{children}</div>
@@ -129,12 +129,12 @@ export function KbStats({ stats, refreshing = false }: KbStatsProps) {
       )}
     >
       {/* 主指标：比其它瓦片多一层品牌色渐变，把视线先带到这个数字上 */}
-      <div className="glass-panel bg-gradient-to-br from-brand-100/70 via-white/80 to-white/70 p-5 sm:col-span-2">
-        <div className="flex items-center gap-1.5 text-xs font-medium text-slate-500">
-          <FileText className="h-3.5 w-3.5 text-brand-600" />
+      <div className="glass-panel bg-gradient-to-br from-brand-100/70 via-white/80 to-white/70 dark:from-brand-500/15 dark:via-white/5 dark:to-white/5 p-5 sm:col-span-2">
+        <div className="flex items-center gap-1.5 text-sm font-medium text-slate-500 dark:text-stone-400">
+          <FileText className="h-3.5 w-3.5 text-brand-600 dark:text-brand-300" />
           文档总数
         </div>
-        <p className="mt-1 text-[2.25rem] font-semibold leading-tight tracking-tight text-brand-800">
+        <p className="mt-1 text-[2.25rem] font-semibold leading-tight tracking-tight text-brand-800 dark:text-brand-200">
           {formatCompact(stats.doc_total)}
         </p>
         <div className="mt-3">
@@ -143,22 +143,22 @@ export function KbStats({ stats, refreshing = false }: KbStatsProps) {
       </div>
 
       <Tile icon={<FolderOpen className="h-3.5 w-3.5" />} label="知识库">
-        <p className="text-2xl font-semibold text-brand-800">{formatCompact(stats.kb_total)}</p>
+        <p className="text-2xl font-semibold text-brand-800 dark:text-brand-200">{formatCompact(stats.kb_total)}</p>
       </Tile>
 
       <Tile icon={<CalendarDays className="h-3.5 w-3.5" />} label="今日新增文档数">
         {stats.doc_today > 0 ? (
-          <p className="flex items-center gap-0.5 text-2xl font-semibold text-emerald-700">
+          <p className="flex items-center gap-0.5 text-2xl font-semibold text-emerald-700 dark:text-emerald-400">
             <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden />
             {formatCompact(stats.doc_today)}
           </p>
         ) : (
-          <p className="text-2xl font-semibold text-slate-400">0</p>
+          <p className="text-2xl font-semibold text-slate-400 dark:text-stone-500">0</p>
         )}
       </Tile>
 
       <Tile icon={<Clock className="h-3.5 w-3.5" />} label="最近更新" wideOnSmall>
-        <p className="truncate text-lg font-semibold text-brand-800">
+        <p className="truncate text-lg font-semibold text-brand-800 dark:text-brand-200">
           {formatRelative(stats.last_updated_at)}
         </p>
       </Tile>

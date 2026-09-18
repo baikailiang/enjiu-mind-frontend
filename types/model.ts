@@ -4,15 +4,6 @@ export type ModelType = "embedding" | "llm" | "vlm";
 /** 部署方式。只有向量模型允许 local，大语言模型与视觉模型必须 cloud */
 export type DeployType = "local" | "cloud";
 
-/**
- * 向量模型吃什么内容：text 只吃文本，multimodal 还能直接把图片转成向量。
- * 空串表示未知——手填的模型名在厂商目录里查不到，界面上就不标。
- *
- * 两者建出来的集合互不通用，所以「默认」也按它分组：把一个文本向量设为默认
- * 不会把多模态那个顶掉（后端 `_clear_other_defaults`）。
- */
-export type Modality = "" | "text" | "multimodal";
-
 /** 一条模型配置。注意没有 api_key——后端只回脱敏值 */
 export interface AiModel {
   id: number;
@@ -29,8 +20,6 @@ export interface AiModel {
   has_api_key: boolean;
   /** 向量维度，仅向量模型有值 */
   dimension: number | null;
-  /** 仅向量模型有值；空串表示未知 */
-  modality: Modality;
   is_default: boolean;
   enabled: boolean;
   remark: string;
@@ -51,9 +40,6 @@ export interface AiModelCreate {
   model_name: string;
   api_base: string;
   api_key?: string;
-  dimension?: number | null;
-  /** 仅向量模型：来自目录里选中的那个模型；手填时给空串 */
-  modality?: Modality;
   enabled?: boolean;
   is_default?: boolean;
   remark?: string;
@@ -65,8 +51,6 @@ export interface AiModelUpdate {
   model_name?: string;
   api_base?: string;
   api_key?: string;
-  dimension?: number | null;
-  modality?: Modality;
   enabled?: boolean;
   is_default?: boolean;
   remark?: string;
@@ -78,8 +62,6 @@ export interface ModelChoice {
   label: string;
   /** 向量模型才有：该模型的输出维度 */
   dimension?: number;
-  /** 向量模型才有；其它用途的候选不下发这个字段 */
-  modality?: Modality;
 }
 
 /**

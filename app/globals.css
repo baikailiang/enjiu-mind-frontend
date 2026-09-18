@@ -2,6 +2,43 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ---- 界面字体 Inter（自托管，文件在 public/fonts 下，不走第三方 CDN）----
+   可变字重 100–900，一个文件覆盖所有字重，所以字重切换不会多发请求。
+   拆成 latin / latin-ext 两份、由 unicode-range 决定浏览器取哪份：只用到常见拉丁字符
+   就只下 48KB 那份，带变音符号的字符才会补第二份。range 抄的是官方（@fontsource）
+   那份 CSS，换字体文件时要连着一起换。
+   中文没有字形，由 tailwind.config 里 font-sans 栈后面的中文字体接手（见那里的说明）。 */
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/fonts/inter-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215,
+    U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/fonts/inter-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304,
+    U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0,
+    U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+/* 字面修饰：Inter 的这几项打开后更接近 Tailwind 官方 dashboard 的观感——
+   cv05 让 l 带个小尾巴（避免和 1/I 混淆）、cv08 让数字 0 无斜杠、ss03 圆润的 r。
+   都是可选的替换字形，不支持这些特性的字体（中文那几款）会忽略，不会出问题。 */
+@layer base {
+  html {
+    font-feature-settings: "cv05" 1, "cv08" 1, "ss03" 1;
+  }
+}
+
 @layer base {
   :root {
     --background: 0 0% 100%;
@@ -27,6 +64,40 @@
     --input: 24 25% 89%;
     --ring: 14 46% 53%;
     --radius: 0.75rem;
+  }
+}
+
+/* 深色模式：跟随系统偏好由根布局的内联脚本给 <html> 挂 .dark。
+   色板延续浅色的暖陶土基调——背景换成带暖意的近黑，文字与主色整体提亮一档，
+   primary 保持品牌色相只微调明度，让 Button/Switch/Progress/Tabs 在暗底下依然醒目。
+
+   primary 的明度是 47% 而不是更亮的 58%：这个变量会被 Tooltip 当作填充面
+   配 primary-foreground（近白）使用，58% 时白字对比度只有 3.34:1，
+   低于 WCAG AA 的 4.5:1；47%（≈ #b25a3f）对白字是 4.74:1，
+   同时与近黑背景仍有约 3.87:1 的边界对比，控件轮廓依然清晰。
+   Switch 轨道、Progress 填充条只把它当色块用，不受影响。 */
+@layer base {
+  .dark {
+    --background: 24 12% 8%;
+    --foreground: 30 15% 92%;
+    --card: 24 10% 11%;
+    --card-foreground: 30 15% 92%;
+    --popover: 24 10% 10%;
+    --popover-foreground: 30 15% 92%;
+    --primary: 14 48% 47%;
+    --primary-foreground: 30 60% 98%;
+    --secondary: 24 8% 16%;
+    --secondary-foreground: 28 12% 85%;
+    --muted: 24 8% 15%;
+    --muted-foreground: 25 8% 62%;
+    --accent: 20 16% 18%;
+    --accent-foreground: 20 45% 88%;
+    --destructive: 0 62% 46%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 24 8% 20%;
+    --input: 24 8% 22%;
+    --ring: 14 48% 58%;
+    color-scheme: dark;
   }
 }
 
@@ -70,6 +141,34 @@
   .skeleton-block {
     @apply animate-pulse rounded-2xl border border-white/50 bg-white/45;
   }
+
+  /* ---- 深色模式下的 glass 系列：换成半透明暖黑玻璃，浮在暗色 mesh 渐变上 ---- */
+  .dark .glass-panel {
+    background-color: rgba(30, 24, 21, 0.72);
+    border-color: rgba(255, 255, 255, 0.08);
+    box-shadow: 0 8px 30px -12px rgba(0, 0, 0, 0.5);
+  }
+
+  .dark .glass-panel-hover:hover {
+    background-color: rgba(41, 33, 28, 0.85);
+    border-color: rgba(222, 143, 113, 0.35);
+    box-shadow: 0 20px 60px -15px rgba(0, 0, 0, 0.6);
+  }
+
+  .dark .glass-panel-dashed {
+    background-color: rgba(30, 24, 21, 0.5);
+    border-color: rgba(222, 143, 113, 0.3);
+  }
+
+  .dark .glass-inset {
+    background-color: rgba(255, 255, 255, 0.04);
+    border-color: rgba(255, 255, 255, 0.08);
+  }
+
+  .dark .skeleton-block {
+    background-color: rgba(255, 255, 255, 0.06);
+    border-color: rgba(255, 255, 255, 0.06);
+  }
 }
 
 /* 自动填充后浏览器会刷一层浅蓝底（Chrome/Edge 是 rgb(232,240,254)），
@@ -95,4 +194,101 @@ textarea:autofill,
 select:autofill {
   transition: background-color 9999s ease-in-out 0s;
   -webkit-text-fill-color: inherit;
+}
+
+/* ==========================================================================
+   深色模式：第三方库内部样式的统一兜底
+   --------------------------------------------------------------------------
+   下面这些 DOM 由库自己渲染，样式写在库自己的样式表里，项目侧拿不到
+   className，所以只能用「CSS 变量覆盖 + 少量提高权重的选择器」处理。
+   好处是不必改动 JSX 上的任何属性值，配色也只有这一处出口。
+   ========================================================================== */
+
+@layer components {
+  /* ---- React Flow（工作流画布）------------------------------------------
+     库内置了一套 .react-flow.dark 变量组，但它是挂在画布容器自身上的类，
+     而我们的主题开关挂在 <html>，所以用 .dark .react-flow（权重 0-2-0）
+     盖过库里的 .react-flow（0-1-0）。色值沿用全局的暖陶土暗色，不用库里
+     那套偏冷的 #141414，避免工作流页和别处是两个色调。 */
+  .dark .react-flow {
+    /* 画布底保持透明，让外面的暗色玻璃面板透出来 */
+    --xy-background-color: transparent;
+    --xy-background-pattern-dots-color: rgba(255, 255, 255, 0.14);
+    --xy-background-pattern-lines-color: rgba(255, 255, 255, 0.08);
+    --xy-edge-stroke: rgba(255, 255, 255, 0.3);
+    --xy-edge-stroke-selected: #cf8f6f;
+    --xy-connectionline-stroke: rgba(255, 255, 255, 0.35);
+    --xy-selection-background-color: rgba(207, 143, 111, 0.12);
+    --xy-selection-border: 1px dotted rgba(207, 143, 111, 0.75);
+    --xy-controls-button-background-color: rgba(32, 25, 22, 0.92);
+    --xy-controls-button-background-color-hover: rgba(56, 44, 37, 0.96);
+    --xy-controls-button-color: #d8d0cb;
+    --xy-controls-button-color-hover: #ffffff;
+    --xy-controls-button-border-color: rgba(255, 255, 255, 0.12);
+    --xy-controls-box-shadow: 0 0 2px 1px rgba(0, 0, 0, 0.45);
+    --xy-minimap-background-color: rgba(26, 20, 18, 0.88);
+    --xy-minimap-mask-background-color: rgba(96, 82, 73, 0.4);
+    --xy-edge-label-background-color: #1e1815;
+    --xy-edge-label-color: #e8e1dc;
+    --xy-attribution-background-color: rgba(30, 24, 21, 0.7);
+  }
+
+  /* 栅格点。<Background color="#cbd5e1" /> 的颜色是作为内联 CSS 变量
+     --xy-background-pattern-color-props 注入到元素上的，变量本身没法用
+     样式表覆盖，所以直接盖 fill。权重 0-3-0 高过库里的
+     .react-flow__background-pattern.dots（0-2-0）。 */
+  .dark .react-flow__background-pattern.dots {
+    fill: rgba(255, 255, 255, 0.14);
+  }
+
+  /* MiniMap 的 className 里带了 !border-slate-200，这是 !important 工具类，
+     普通声明盖不住，所以这里也必须 !important；权重 0-2-0 高于工具类的
+     0-1-0，同层 important 比权重，我们赢。 */
+  .dark .react-flow__minimap {
+    border-color: rgba(255, 255, 255, 0.1) !important;
+  }
+
+  /* ---- sonner（全局 toast）----------------------------------------------
+     <Toaster richColors /> 没有传 theme，元素上带的是 data-sonner-theme="light"，
+     库用 [data-sonner-toaster][data-sonner-theme=light]（0-2-0）写入浅色变量。
+     这里用 [data-sonner-theme]（0-3-0）把它整体换掉。
+     注：库注入的 <style> 在文档里排在 globals.css 之后，所以必须靠权重取胜。 */
+  .dark [data-sonner-toaster][data-sonner-theme] {
+    --normal-bg: #241d19;
+    --normal-bg-hover: #2e2521;
+    --normal-border: rgba(255, 255, 255, 0.1);
+    --normal-border-hover: rgba(255, 255, 255, 0.16);
+    --normal-text: hsl(30 15% 92%);
+    --success-bg: #14251d;
+    --success-border: rgba(16, 185, 129, 0.3);
+    --success-text: #6ee7b7;
+    --info-bg: #141d2b;
+    --info-border: rgba(96, 165, 250, 0.3);
+    --info-text: #93c5fd;
+    --warning-bg: #2a2210;
+    --warning-border: rgba(251, 191, 36, 0.3);
+    --warning-text: #fcd34d;
+    --error-bg: #2b1616;
+    --error-border: rgba(248, 113, 113, 0.32);
+    --error-text: #fca5a5;
+  }
+
+  /* ---- 主题切换瞬间的过渡抑制 -------------------------------------------
+     切换时 <html> 上会短暂挂这个类。整站有几十处 transition-colors，
+     不抑制的话会一起补间，观感是「颜色慢慢扫过整屏」，同时触发大量重绘。
+     必须在 utilities 之后生效，所以用 !important。只在运行时短暂存在。 */
+  .theme-switching,
+  .theme-switching *,
+  .theme-switching *::before,
+  .theme-switching *::after {
+    transition: none !important;
+  }
+}
+
+@layer base {
+  /* 选中文本：暗底上默认的蓝紫高亮和暖色主题打架，换成品牌色系 */
+  .dark ::selection {
+    background-color: rgba(207, 143, 111, 0.32);
+    color: #ffffff;
+  }
 }

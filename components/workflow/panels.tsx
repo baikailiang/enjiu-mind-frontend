@@ -12,6 +12,7 @@ import {
   KeyValueRow,
   Label,
   NamedValueRow,
+  SecretInput,
   Select,
   Switch,
   TextArea,
@@ -54,7 +55,7 @@ function AddButton({ onClick, label }: { onClick: () => void; label: string }) {
     <button
       type="button"
       onClick={onClick}
-      className="mt-1 flex w-full items-center justify-center gap-1 rounded-xl border border-dashed border-slate-300 py-1.5 text-xs text-slate-500 transition hover:border-brand-400 hover:bg-brand-50 hover:text-brand-600"
+      className="mt-1 flex w-full items-center justify-center gap-1 rounded-xl border border-dashed border-slate-300 py-1.5 text-xs text-slate-500 transition hover:border-brand-400 hover:bg-brand-50 hover:text-brand-600 dark:border-white/15 dark:text-stone-400 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15 dark:hover:text-brand-300"
     >
       <Plus className="h-3 w-3" />
       {label}
@@ -64,7 +65,7 @@ function AddButton({ onClick, label }: { onClick: () => void; label: string }) {
 
 function ContinueOnError({ data, onChange }: { data: Record<string, unknown>; onChange: (patch: Record<string, unknown>) => void }) {
   return (
-    <div className="mt-4 border-t border-slate-100 pt-3">
+    <div className="mt-4 border-t border-slate-100 pt-3 dark:border-white/10">
       <Switch
         checked={data.continue_on_error === true}
         onChange={(v) => onChange({ continue_on_error: v })}
@@ -92,7 +93,7 @@ function LlmConfigFields({ data, onChange, withTemperature }: {
       </div>
       <div>
         <Label hint="留空用服务端环境变量">API Key</Label>
-        <TextInput type="password" value={String(data.api_key || "")} onChange={(api_key) => onChange({ api_key })} />
+        <SecretInput value={String(data.api_key || "")} onChange={(api_key) => onChange({ api_key })} />
       </div>
       <div>
         <Label hint="留空用厂商默认">API Base</Label>
@@ -105,7 +106,7 @@ function LlmConfigFields({ data, onChange, withTemperature }: {
             type="range" min={0} max={2} step={0.1}
             value={Number(data.temperature ?? 0)}
             onChange={(e) => onChange({ temperature: Number(e.target.value) })}
-            className="w-full accent-brand-600"
+            className="w-full accent-brand-600 dark:accent-brand-500"
           />
         </div>
       )}
@@ -122,7 +123,7 @@ export function StartPanel({ data, onChange }: PanelProps) {
       <Label hint="运行工作流时由调用方传入">输入参数 Schema</Label>
       <div className="space-y-2">
         {vars.map((v, i) => (
-          <div key={i} className="space-y-1.5 rounded-xl border border-slate-200 p-2">
+          <div key={i} className="space-y-1.5 rounded-xl border border-slate-200 p-2 dark:border-white/10">
             <div className="flex items-center gap-1.5">
               <div className="flex-1">
                 <TextInput
@@ -159,7 +160,7 @@ export function EndPanel({ data, onChange, sources }: PanelProps) {
       <Label hint="作为工作流的最终输出">输出变量映射</Label>
       <div className="space-y-2">
         {outs.map((o, i) => (
-          <div key={i} className="rounded-xl border border-slate-200 p-2">
+          <div key={i} className="rounded-xl border border-slate-200 p-2 dark:border-white/10">
             <div className="mb-1.5">
               <TextInput value={o.name} placeholder="输出名" onChange={(name) => h.update(i, { ...o, name })} />
             </div>
@@ -201,7 +202,7 @@ export function LlmPanel({ data, onChange, sources }: PanelProps) {
             step={0.1}
             value={Number(d.temperature ?? 0.7)}
             onChange={(e) => onChange({ temperature: Number(e.target.value) })}
-            className="w-full accent-brand-600"
+            className="w-full accent-brand-600 dark:accent-brand-500"
           />
         </div>
         <div>
@@ -400,9 +401,9 @@ function CaseEditor({
   const conds = caseItem.conditions || [];
   const conh = useListHelper<ConditionItem>(conds, (next) => onCaseChange({ ...caseItem, conditions: next }));
   return (
-    <div className="rounded-xl border border-rose-100 bg-rose-50/40 p-2">
+    <div className="rounded-xl border border-rose-100 bg-rose-50/40 p-2 dark:border-rose-500/30 dark:bg-rose-500/15">
       <div className="mb-1.5 flex items-center gap-1.5">
-        <span className="rounded-md bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-600">IF</span>
+        <span className="rounded-md bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-600 dark:bg-rose-500/15 dark:text-rose-300">IF</span>
         <div className="flex-1">
           <TextInput value={caseItem.title || ""} placeholder="分支名" onChange={(title) => onCaseChange({ ...caseItem, title })} />
         </div>
@@ -419,7 +420,7 @@ function CaseEditor({
       </div>
       <div className="space-y-1.5">
         {conds.map((cond, ki) => (
-          <div key={ki} className="space-y-1 rounded-lg bg-white p-1.5">
+          <div key={ki} className="space-y-1 rounded-lg bg-white p-1.5 dark:bg-white/5">
             <div className="flex items-center gap-1.5">
               <div className="flex-1">
                 <VarRefInput value={cond.left} onChange={(left) => conh.update(ki, { ...cond, left })} sources={sources} placeholder="左值" />
@@ -442,7 +443,7 @@ function CaseEditor({
         ))}
       </div>
       <AddButton label="添加条件" onClick={() => conh.add({ left: "", operator: "contains", right: "" })} />
-      <p className="mt-1 text-[10px] text-slate-400">分支标识：case-{caseItem.id}</p>
+      <p className="mt-1 text-[10px] text-slate-400 dark:text-stone-500">分支标识：case-{caseItem.id}</p>
     </div>
   );
 }
@@ -453,7 +454,7 @@ export function IfElsePanel({ data, onChange, sources }: PanelProps) {
   const ch = useListHelper<CaseItem>(cases, (next) => onChange({ cases: next }));
   return (
     <div className="space-y-3">
-      <p className="rounded-xl bg-brand-50 px-3 py-2 text-[11px] leading-4 text-brand-700">
+      <p className="rounded-xl bg-brand-50 px-3 py-2 text-[11px] leading-4 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">
         条件按顺序求值，命中即进入对应分支；都不命中走「否则」。画布上每个分支是独立的输出连线。
       </p>
       {cases.map((c, ci) => (
@@ -490,7 +491,7 @@ export function AggregatorPanel({ data, onChange, sources }: PanelProps) {
       <div className="space-y-1.5">
         {refs.map((r, i) => (
           <div key={i} className="flex items-center gap-1.5">
-            <span className="w-5 text-center text-[10px] text-slate-400">{i + 1}</span>
+            <span className="w-5 text-center text-[10px] text-slate-400 dark:text-stone-500">{i + 1}</span>
             <div className="flex-1">
               <VarRefInput value={r} onChange={(v) => h.update(i, v)} sources={sources} placeholder="{{#code_1.result#}}" />
             </div>
@@ -564,7 +565,7 @@ export function KnowledgePanel({ data, onChange, sources }: PanelProps) {
       <div>
         <Label>知识库</Label>
         <Select value={data.kb_id ? String(data.kb_id) : ""} onChange={(v) => onChange({ kb_id: v ? Number(v) : null })} options={kbOptions} />
-        {loadError && <p className="mt-1 text-[10px] text-red-500">{loadError}</p>}
+        {loadError && <p className="mt-1 text-[10px] text-red-500 dark:text-red-400">{loadError}</p>}
       </div>
       <div>
         <Label hint="点 {x} 引用上游变量，如 {{#start_1.query#}}">检索语句 / 查询变量</Label>
@@ -584,7 +585,7 @@ export function KnowledgePanel({ data, onChange, sources }: PanelProps) {
           <TextInput type="number" value={String(data.max_chars ?? 10000)} onChange={(v) => onChange({ max_chars: Number(v) || 10000 })} />
         </div>
       </div>
-      <p className="rounded-xl bg-orange-50 px-3 py-2 text-[11px] leading-4 text-orange-700">
+      <p className="rounded-xl bg-orange-50 px-3 py-2 text-[11px] leading-4 text-orange-700 dark:text-orange-300 dark:bg-orange-500/15">
         输出变量：results（命中列表）、count（条数）、context（拼接引用文本，可直接填入 LLM 提示词）。
       </p>
       <ContinueOnError data={data} onChange={onChange} />
@@ -640,7 +641,7 @@ export function IterationPanel({ data, onChange, sources }: PanelProps) {
             }
           }}
         />
-        <p className="mt-1 rounded-xl bg-cyan-50 px-3 py-2 text-[11px] leading-4 text-cyan-700">
+        <p className="mt-1 rounded-xl bg-cyan-50 px-3 py-2 text-[11px] leading-4 text-cyan-700 dark:bg-cyan-500/15 dark:text-cyan-400">
           子图 start 节点声明输入变量 item（元素）与 index（序号）；end 节点的输出会按项聚合为 results 数组。
         </p>
       </div>
@@ -653,7 +654,7 @@ export function IterationPanel({ data, onChange, sources }: PanelProps) {
 export function AssignerPanel({ data, onChange, sources }: PanelProps) {
   return (
     <div className="space-y-3">
-      <p className="rounded-xl bg-lime-50 px-3 py-2 text-[11px] leading-4 text-lime-700">
+      <p className="rounded-xl bg-lime-50 px-3 py-2 text-[11px] leading-4 text-lime-700 dark:bg-lime-500/15 dark:text-lime-400">
         目标变量需先在工作流 DSL 的 features.global_variables 中声明（DSL 菜单导出后编辑 features 段）。
       </p>
       <div>
@@ -689,7 +690,7 @@ function ClassifierCaseEditor({ caseItem, onCaseChange, onCaseRemove }: {
   onCaseRemove: () => void;
 }) {
   return (
-    <div className="rounded-xl border border-fuchsia-100 bg-fuchsia-50/40 p-2">
+    <div className="rounded-xl border border-fuchsia-100 bg-fuchsia-50/40 p-2 dark:border-fuchsia-500/30 dark:bg-fuchsia-500/15">
       <div className="flex items-center gap-1.5">
         <div className="flex-1">
           <TextInput value={caseItem.name || ""} placeholder="分类名称" onChange={(name) => onCaseChange({ ...caseItem, name })} />
@@ -701,7 +702,7 @@ function ClassifierCaseEditor({ caseItem, onCaseChange, onCaseRemove }: {
       <div className="mt-1.5">
         <TextInput value={caseItem.description || ""} placeholder="分类描述（帮助模型判断，可选）" onChange={(description) => onCaseChange({ ...caseItem, description })} />
       </div>
-      <p className="mt-1 text-[10px] text-slate-400">分支标识：case-{caseItem.id}</p>
+      <p className="mt-1 text-[10px] text-slate-400 dark:text-stone-500">分支标识：case-{caseItem.id}</p>
     </div>
   );
 }
@@ -755,7 +756,7 @@ export function ExtractorPanel({ data, onChange, sources }: PanelProps) {
         <Label hint="字段将平铺为该节点的输出变量">提取字段 Schema</Label>
         <div className="space-y-1.5">
           {fields.map((f, i) => (
-            <div key={i} className="space-y-1 rounded-xl border border-purple-100 p-2">
+            <div key={i} className="space-y-1 rounded-xl border border-purple-100 p-2 dark:border-purple-500/30">
               <div className="flex items-center gap-1.5">
                 <div className="flex-1">
                   <TextInput value={f.name} placeholder="字段名" mono onChange={(name) => fh.update(i, { ...f, name })} />
@@ -825,8 +826,8 @@ export function ListPanel({ data, onChange, sources }: PanelProps) {
         <Label hint="引用上游数组变量">输入列表</Label>
         <VarRefInput value={String(data.input || "")} onChange={(input) => onChange({ input })} sources={sources} mono />
       </div>
-      <div className="rounded-xl border border-teal-100 p-2">
-        <p className="mb-1.5 text-[11px] font-medium text-teal-700">过滤（可选）</p>
+      <div className="rounded-xl border border-teal-100 p-2 dark:border-teal-500/30">
+        <p className="mb-1.5 text-[11px] font-medium text-teal-700 dark:text-teal-400">过滤（可选）</p>
         <div className="flex items-center gap-1.5">
           <div className="flex-1">
             <TextInput value={flt.field || ""} placeholder="字段（留空用元素本身）" mono onChange={(field) => onChange({ filter: { ...flt, field } })} />
@@ -893,8 +894,8 @@ export function ToolPanel({ data, onChange, sources }: PanelProps) {
         <Label>工具 URL</Label>
         <VarRefInput value={String(data.url || "")} onChange={(url) => onChange({ url })} sources={sources} mono />
       </div>
-      <div className="rounded-xl border border-red-100 p-2">
-        <p className="mb-1.5 text-[11px] font-medium text-red-600">鉴权</p>
+      <div className="rounded-xl border border-red-100 p-2 dark:border-red-500/30">
+        <p className="mb-1.5 text-[11px] font-medium text-red-600 dark:text-red-300">鉴权</p>
         <Select
           value={auth.type || "none"}
           onChange={(type) => onChange({ auth: { ...auth, type } })}
@@ -969,7 +970,7 @@ export function AnswerPanel({ data, onChange, sources }: PanelProps) {
         <VarRefInput multiline rows={5} value={String(data.answer || "")} onChange={(answer) => onChange({ answer })} sources={sources} placeholder="根据检索结果回答：{{#llm_1.text#}}" />
       </div>
       <Switch checked={data.stream !== false} onChange={(stream) => onChange({ stream })} label="流式推送（打字机效果）" />
-      <p className="rounded-xl bg-brand-50 px-3 py-2 text-[11px] leading-4 text-brand-700">
+      <p className="rounded-xl bg-brand-50 px-3 py-2 text-[11px] leading-4 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">
         回复节点常用于 Chatflow：放在 LLM/知识检索之后，执行到该节点时即时把内容推给用户，无需等整图结束。
       </p>
     </div>

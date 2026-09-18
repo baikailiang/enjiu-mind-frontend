@@ -21,7 +21,7 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
   if (checking) {
     return (
       <div className="flex h-screen items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-brand-600" />
+        <Loader2 className="h-6 w-6 animate-spin text-brand-600 dark:text-brand-300" />
       </div>
     );
   }

@@ -57,8 +57,6 @@ export function StepReview({ control, onComplete, kbId, getValues }: StepReviewP
         return "按时间轴切分";
       case "fixed":
         return "固定长度切分";
-      case "qa":
-        return "问答对切分";
     }
   }, [chunkStrategy]);
 
@@ -98,7 +96,7 @@ export function StepReview({ control, onComplete, kbId, getValues }: StepReviewP
   if (uploadState === "uploading") {
     return (
       <div className="space-y-4">
-        <div className="flex items-center gap-2 text-sm text-slate-600">
+        <div className="flex items-center gap-2 text-sm text-slate-600 dark:text-stone-300">
           <Loader2 className="h-4 w-4 animate-spin" />
           正在提交 {files.length} 个文件...
         </div>
@@ -107,7 +105,7 @@ export function StepReview({ control, onComplete, kbId, getValues }: StepReviewP
             <Card key={f.id} className="p-3">
               <div className="flex items-center gap-2">
                 <FileIconSmall type={f.type} />
-                <span className="max-w-[220px] truncate text-sm font-medium text-slate-700">
+                <span className="max-w-[220px] truncate text-sm font-medium text-slate-700 dark:text-stone-200">
                   {f.name}
                 </span>
               </div>
@@ -121,11 +119,11 @@ export function StepReview({ control, onComplete, kbId, getValues }: StepReviewP
   if (uploadState === "error") {
     return (
       <div className="space-y-4">
-        <div className="flex items-start gap-2 rounded-xl border border-red-200/80 bg-red-50/70 p-4 backdrop-blur-sm">
-          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-red-500" />
+        <div className="flex items-start gap-2 rounded-xl border border-red-200/80 dark:border-red-500/30 bg-red-50/70 dark:bg-red-500/15 p-4 backdrop-blur-sm">
+          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-red-500 dark:text-red-400" />
           <div className="min-w-0">
-            <p className="text-sm font-medium text-red-700">上传失败</p>
-            <p className="mt-1 text-xs text-red-600">{errorMessage}</p>
+            <p className="text-sm font-medium text-red-700 dark:text-red-300">上传失败</p>
+            <p className="mt-1 text-xs text-red-600 dark:text-red-300">{errorMessage}</p>
           </div>
         </div>
         <Button type="button" onClick={startProcessing} className="w-full">
@@ -139,22 +137,22 @@ export function StepReview({ control, onComplete, kbId, getValues }: StepReviewP
     <div className="space-y-5">
       {/* 汇总清单 */}
       <Card className="p-4">
-        <h3 className="mb-3 text-sm font-semibold text-brand-800">执行摘要</h3>
+        <h3 className="mb-3 text-sm font-semibold text-brand-800 dark:text-brand-200">执行摘要</h3>
         <dl className="space-y-2 text-sm">
           <div className="flex justify-between">
-            <dt className="text-slate-500">源文件</dt>
-            <dd className="font-medium text-slate-800">
+            <dt className="text-slate-500 dark:text-stone-400">源文件</dt>
+            <dd className="font-medium text-slate-800 dark:text-stone-200">
               {files.length} 个文件
               {url ? " + 1 个链接" : ""}
             </dd>
           </div>
           <div className="flex justify-between">
-            <dt className="text-slate-500">解析模式</dt>
-            <dd className="font-medium text-brand-700">{preset?.label}</dd>
+            <dt className="text-slate-500 dark:text-stone-400">解析模式</dt>
+            <dd className="font-medium text-brand-700 dark:text-brand-300">{preset?.label}</dd>
           </div>
           <div className="flex justify-between">
-            <dt className="text-slate-500">分块策略</dt>
-            <dd className="font-medium text-slate-800">{chunkLabel}</dd>
+            <dt className="text-slate-500 dark:text-stone-400">分块策略</dt>
+            <dd className="font-medium text-slate-800 dark:text-stone-200">{chunkLabel}</dd>
           </div>
         </dl>
       </Card>
@@ -162,7 +160,7 @@ export function StepReview({ control, onComplete, kbId, getValues }: StepReviewP
       {/* 文件清单 */}
       {files.length > 0 && (
         <div className="space-y-2">
-          <h4 className="text-xs font-medium text-slate-500">待处理文件</h4>
+          <h4 className="text-xs font-medium text-slate-500 dark:text-stone-400">待处理文件</h4>
           <div className="max-h-40 space-y-2 overflow-y-auto pr-1">
             {files.map((f) => (
               <div
@@ -170,8 +168,8 @@ export function StepReview({ control, onComplete, kbId, getValues }: StepReviewP
                 className="glass-inset flex items-center gap-2 p-2 text-sm"
               >
                 <FileIconSmall type={f.type} />
-                <span className="min-w-0 flex-1 truncate text-slate-700">{f.name}</span>
-                <span className="text-xs text-slate-400">{formatFileSize(f.size)}</span>
+                <span className="min-w-0 flex-1 truncate text-slate-700 dark:text-stone-200">{f.name}</span>
+                <span className="text-xs text-slate-400 dark:text-stone-500">{formatFileSize(f.size)}</span>
               </div>
             ))}
           </div>
@@ -180,9 +178,9 @@ export function StepReview({ control, onComplete, kbId, getValues }: StepReviewP
 
       {url && (
         <div className="glass-inset flex items-center gap-2 p-2 text-sm">
-          <FileText className="h-4 w-4 text-slate-400" />
-          <span className="min-w-0 flex-1 truncate text-slate-700">{url}</span>
-          <span className="text-xs text-brand-700">网页抓取</span>
+          <FileText className="h-4 w-4 text-slate-400 dark:text-stone-500" />
+          <span className="min-w-0 flex-1 truncate text-slate-700 dark:text-stone-200">{url}</span>
+          <span className="text-xs text-brand-700 dark:text-brand-300">网页抓取</span>
         </div>
       )}
 

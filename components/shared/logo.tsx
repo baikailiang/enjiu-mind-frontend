@@ -20,7 +20,7 @@ export function Logo({ className, size = "md" }: LogoProps) {
       alt="恩久智脑 Logo"
       width={px}
       height={px}
-      className={cn("object-contain [mix-blend-mode:multiply]", className)}
+      className={cn("object-contain [mix-blend-mode:multiply] dark:[mix-blend-mode:normal]", className)}
       priority
     />
   );

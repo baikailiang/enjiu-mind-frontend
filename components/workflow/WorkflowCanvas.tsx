@@ -45,7 +45,7 @@ function PaletteItem({ type, label, Icon, iconClass, onDone }: {
         e.dataTransfer.effectAllowed = "move";
       }}
       onClick={onDone}
-      className="flex cursor-grab items-center gap-2 rounded-xl border border-slate-100 bg-white px-2.5 py-2 text-xs text-slate-600 shadow-sm transition hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 active:cursor-grabbing"
+      className="flex cursor-grab items-center gap-2 rounded-xl border border-slate-100 bg-white px-2.5 py-2 text-xs text-slate-600 shadow-sm transition hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 active:cursor-grabbing dark:border-white/10 dark:bg-white/10 dark:text-stone-300 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15 dark:hover:text-brand-300"
       title={`拖到画布添加 ${label}`}
     >
       <span className={`flex h-6 w-6 items-center justify-center rounded-lg ${iconClass}`}>
@@ -151,8 +151,8 @@ function CanvasInner({ onSave, onRun }: { onSave: () => void; onRun: () => void 
   return (
     <div className="flex h-full" ref={wrapperRef}>
       {/* 左侧节点面板 */}
-      <aside className="z-10 flex w-44 shrink-0 flex-col gap-1 overflow-y-auto border-r border-slate-100 bg-white/80 p-2 backdrop-blur">
-        <p className="px-1 pb-1 pt-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">节点面板</p>
+      <aside className="z-10 flex w-44 shrink-0 flex-col gap-1 overflow-y-auto border-r border-slate-100 bg-white/80 p-2 backdrop-blur dark:border-white/10 dark:bg-white/10">
+        <p className="px-1 pb-1 pt-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400 dark:text-stone-500">节点面板</p>
         {NODE_TYPE_LIST.filter((m) => m.type !== "start" || !hasStart).map((m) => (
           <PaletteItem
             key={m.type}
@@ -163,7 +163,7 @@ function CanvasInner({ onSave, onRun }: { onSave: () => void; onRun: () => void 
             onDone={() => addNodeAtCenter(m.type)}
           />
         ))}
-        <div className="mt-2 rounded-xl bg-slate-50 p-2 text-[10px] leading-4 text-slate-400">
+        <div className="mt-2 rounded-xl bg-slate-50 p-2 text-[10px] leading-4 text-slate-400 dark:bg-white/5 dark:text-stone-500">
           拖拽或点击节点添加到画布；Ctrl+Z 撤销 / Ctrl+Shift+Z 重做；Ctrl+C/V 复制粘贴；Ctrl+S 保存；Ctrl+Enter 试运行
         </div>
       </aside>

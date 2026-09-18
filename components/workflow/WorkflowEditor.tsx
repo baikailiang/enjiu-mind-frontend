@@ -357,40 +357,40 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
 
   // 节点级调试结果由调试面板展示，无需单独拉取历史 run
   const saveIndicator = {
-    saved: <span className="text-emerald-600">已保存</span>,
+    saved: <span className="text-emerald-600 dark:text-emerald-400">已保存</span>,
     saving: (
-      <span className="inline-flex items-center gap-1 text-slate-400">
+      <span className="inline-flex items-center gap-1 text-slate-400 dark:text-stone-500">
         <Loader2 className="h-3 w-3 animate-spin" /> 保存中…
       </span>
     ),
-    dirty: <span className="text-slate-400">未保存</span>,
-    error: <span className="text-red-500">保存失败</span>,
+    dirty: <span className="text-slate-400 dark:text-stone-500">未保存</span>,
+    error: <span className="text-red-500 dark:text-red-400">保存失败</span>,
   }[saveState];
 
   return (
-    <div className="fixed inset-0 z-40 flex flex-col bg-[#f6f3ef]">
+    <div className="fixed inset-0 z-40 flex flex-col bg-[#f6f3ef] dark:bg-[#16110e]">
       {/* 顶栏 */}
-      <header className="z-20 flex h-12 items-center gap-2 border-b border-slate-200 bg-white px-3">
+      <header className="z-20 flex h-12 items-center gap-2 border-b border-slate-200 bg-white px-3 dark:border-white/10 dark:bg-white/10">
         <Link
           href="/workflows"
-          className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100"
+          className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 dark:text-stone-400 dark:hover:bg-white/10"
           title="返回列表"
         >
           <ArrowLeft className="h-4 w-4" />
         </Link>
         <span className="text-base">{wfIcon}</span>
         <input
-          className="w-56 rounded-lg border border-transparent bg-transparent px-2 py-1 text-sm font-semibold text-slate-800 outline-none transition hover:border-slate-200 focus:border-brand-400 focus:ring-2 focus:ring-brand-100"
+          className="w-56 rounded-lg border border-transparent bg-transparent px-2 py-1 text-sm font-semibold text-slate-800 outline-none transition hover:border-slate-200 focus:border-brand-400 focus:ring-2 focus:ring-brand-100 dark:text-stone-200 dark:hover:border-white/10 dark:focus:border-brand-400 dark:focus:ring-brand-400/40"
           value={wfName}
           onChange={(e) => setMeta({ name: e.target.value })}
           placeholder="工作流名称"
         />
-        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-500">
+        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-500 dark:bg-white/5 dark:text-stone-400">
           {isPublished ? `v${version} 已发布` : "草稿"}
         </span>
         <span className="text-[11px]">{saveIndicator}</span>
         {saveState === "error" && (
-          <span className="rounded-lg bg-red-50 px-2 py-0.5 text-[10px] text-red-600">
+          <span className="rounded-lg bg-red-50 px-2 py-0.5 text-[10px] text-red-600 dark:bg-red-950/50 dark:text-red-300">
             {useWorkflowStore.getState().saveError}
           </span>
         )}
@@ -400,21 +400,21 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
           <button
             type="button"
             onClick={() => setMenuOpen((v) => !v)}
-            className="flex items-center gap-1 rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 transition hover:border-brand-300 hover:bg-brand-50"
+            className="flex items-center gap-1 rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 transition hover:border-brand-300 hover:bg-brand-50 dark:border-white/10 dark:text-stone-300 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15"
           >
             <Download className="h-3.5 w-3.5" />
             DSL
             <ChevronDown className="h-3 w-3" />
           </button>
           {menuOpen && (
-            <div className="absolute right-0 top-9 z-50 w-56 rounded-xl border border-slate-200 bg-white p-1.5 shadow-warm-lg" onMouseLeave={() => setMenuOpen(false)}>
-              <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-slate-600 hover:bg-brand-50" onClick={() => void onExport("yaml")}>
+            <div className="absolute right-0 top-9 z-50 w-56 rounded-xl border border-slate-200 bg-white p-1.5 shadow-warm-lg dark:border-white/10 dark:bg-stone-800" onMouseLeave={() => setMenuOpen(false)}>
+              <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-slate-600 hover:bg-brand-50 dark:text-stone-300 dark:hover:bg-brand-500/15" onClick={() => void onExport("yaml")}>
                 <Download className="h-3.5 w-3.5" /> 导出 YAML
               </button>
-              <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-slate-600 hover:bg-brand-50" onClick={() => void onExport("json")}>
+              <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-slate-600 hover:bg-brand-50 dark:text-stone-300 dark:hover:bg-brand-500/15" onClick={() => void onExport("json")}>
                 <Download className="h-3.5 w-3.5" /> 导出 JSON
               </button>
-              <label className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-slate-600 hover:bg-brand-50">
+              <label className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-slate-600 hover:bg-brand-50 dark:text-stone-300 dark:hover:bg-brand-500/15">
                 <Upload className="h-3.5 w-3.5" /> 导入文件（YAML/JSON）
                 <input
                   type="file"
@@ -429,7 +429,7 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
               </label>
               <button
                 type="button"
-                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-slate-600 hover:bg-brand-50"
+                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-slate-600 hover:bg-brand-50 dark:text-stone-300 dark:hover:bg-brand-500/15"
                 onClick={() => {
                   setMenuOpen(false);
                   setPasteOpen(true);
@@ -444,7 +444,7 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
         <button
           type="button"
           onClick={() => void openVersions()}
-          className="flex items-center gap-1 rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 transition hover:border-brand-300 hover:bg-brand-50"
+          className="flex items-center gap-1 rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 transition hover:border-brand-300 hover:bg-brand-50 dark:border-white/10 dark:text-stone-300 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15"
         >
           <History className="h-3.5 w-3.5" /> 版本
         </button>
@@ -452,7 +452,7 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
         <button
           type="button"
           onClick={() => void save()}
-          className="flex items-center gap-1 rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 transition hover:border-brand-300 hover:bg-brand-50"
+          className="flex items-center gap-1 rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 transition hover:border-brand-300 hover:bg-brand-50 dark:border-white/10 dark:text-stone-300 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15"
           title="Ctrl+S"
         >
           <Save className="h-3.5 w-3.5" /> 保存
@@ -480,7 +480,7 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
         <button
           type="button"
           onClick={() => void onPublish()}
-          className="flex items-center gap-1 rounded-xl bg-brand-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-brand-700"
+          className="flex items-center gap-1 rounded-xl bg-brand-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-brand-700 dark:bg-brand-700 dark:hover:bg-brand-600"
         >
           发布
         </button>
@@ -509,9 +509,9 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
       {/* 运行输入对话框 */}
       <Dialog.Root open={runDialogOpen} onOpenChange={setRunDialogOpen}>
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-900/30 backdrop-blur-sm" />
-          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[380px] -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-white p-5 shadow-2xl outline-none">
-            <Dialog.Title className="text-sm font-semibold text-slate-800">运行输入</Dialog.Title>
+          <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-900/30 backdrop-blur-sm dark:bg-black/60" />
+          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[380px] -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-white p-5 shadow-2xl outline-none dark:bg-stone-800">
+            <Dialog.Title className="text-sm font-semibold text-slate-800 dark:text-stone-200">运行输入</Dialog.Title>
             <div className="mt-3 space-y-3">
               {(startVars || []).map((v) => (
                 <div key={v.name}>
@@ -529,10 +529,10 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
               ))}
             </div>
             <div className="mt-4 flex justify-end gap-2">
-              <button type="button" className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs text-slate-600" onClick={() => setRunDialogOpen(false)}>
+              <button type="button" className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs text-slate-600 dark:border-white/10 dark:text-stone-300" onClick={() => setRunDialogOpen(false)}>
                 取消
               </button>
-              <button type="button" className="rounded-xl bg-brand-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-700" onClick={submitRun}>
+              <button type="button" className="rounded-xl bg-brand-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-700 dark:bg-brand-700 dark:hover:bg-brand-600" onClick={submitRun}>
                 <span className="inline-flex items-center gap-1">
                   <Play className="h-3 w-3" /> 运行
                 </span>
@@ -545,17 +545,17 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
       {/* 粘贴导入对话框 */}
       <Dialog.Root open={pasteOpen} onOpenChange={setPasteOpen}>
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-900/30 backdrop-blur-sm" />
-          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[520px] -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-white p-5 shadow-2xl outline-none">
-            <Dialog.Title className="text-sm font-semibold text-slate-800">粘贴 DSL 导入（YAML / JSON）</Dialog.Title>
+          <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-900/30 backdrop-blur-sm dark:bg-black/60" />
+          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[520px] -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-white p-5 shadow-2xl outline-none dark:bg-stone-800">
+            <Dialog.Title className="text-sm font-semibold text-slate-800 dark:text-stone-200">粘贴 DSL 导入（YAML / JSON）</Dialog.Title>
             <div className="mt-3">
               <TextArea rows={12} mono value={importText} onChange={setImportText} placeholder="kind: enjiu-workflow …" />
             </div>
             <div className="mt-4 flex justify-end gap-2">
-              <button type="button" className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs text-slate-600" onClick={() => setPasteOpen(false)}>
+              <button type="button" className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs text-slate-600 dark:border-white/10 dark:text-stone-300" onClick={() => setPasteOpen(false)}>
                 取消
               </button>
-              <button type="button" className="rounded-xl bg-brand-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-700" onClick={onImportText}>
+              <button type="button" className="rounded-xl bg-brand-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-700 dark:bg-brand-700 dark:hover:bg-brand-600" onClick={onImportText}>
                 导入并替换画布
               </button>
             </div>
@@ -566,23 +566,23 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
       {/* 版本历史对话框 */}
       <Dialog.Root open={historyOpen} onOpenChange={setHistoryOpen}>
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-900/30 backdrop-blur-sm" />
-          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[70vh] w-[460px] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl outline-none">
-            <Dialog.Title className="text-sm font-semibold text-slate-800">版本历史</Dialog.Title>
+          <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-900/30 backdrop-blur-sm dark:bg-black/60" />
+          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[70vh] w-[460px] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl outline-none dark:bg-stone-800">
+            <Dialog.Title className="text-sm font-semibold text-slate-800 dark:text-stone-200">版本历史</Dialog.Title>
             <div className="mt-3 space-y-2">
-              {versions === null && <p className="py-4 text-center text-xs text-slate-400">加载中…</p>}
-              {versions?.length === 0 && <p className="py-4 text-center text-xs text-slate-400">还没有发布过版本</p>}
+              {versions === null && <p className="py-4 text-center text-xs text-slate-400 dark:text-stone-500">加载中…</p>}
+              {versions?.length === 0 && <p className="py-4 text-center text-xs text-slate-400 dark:text-stone-500">还没有发布过版本</p>}
               {versions?.map((v) => (
-                <div key={v.id} className="flex items-center gap-3 rounded-xl border border-slate-100 px-3 py-2">
-                  <span className="rounded-lg bg-brand-50 px-2 py-0.5 text-xs font-semibold text-brand-700">v{v.version}</span>
+                <div key={v.id} className="flex items-center gap-3 rounded-xl border border-slate-100 px-3 py-2 dark:border-white/10">
+                  <span className="rounded-lg bg-brand-50 px-2 py-0.5 text-xs font-semibold text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">v{v.version}</span>
                   <div className="flex-1">
-                    <p className="text-xs text-slate-700">{v.note || "—"}</p>
-                    <p className="text-[10px] text-slate-400">{new Date(v.created_at).toLocaleString("zh-CN")}</p>
+                    <p className="text-xs text-slate-700 dark:text-stone-200">{v.note || "—"}</p>
+                    <p className="text-[10px] text-slate-400 dark:text-stone-500">{new Date(v.created_at).toLocaleString("zh-CN")}</p>
                   </div>
                   <button
                     type="button"
                     onClick={() => void onRollback(v.version)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-[11px] text-slate-600 hover:border-brand-300 hover:bg-brand-50"
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-[11px] text-slate-600 hover:border-brand-300 hover:bg-brand-50 dark:border-white/10 dark:text-stone-300 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15"
                   >
                     <RotateCcw className="h-3 w-3" /> 回滚
                   </button>
@@ -590,7 +590,7 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
               ))}
             </div>
             <div className="mt-4 flex justify-end">
-              <button type="button" className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs text-slate-600" onClick={() => setHistoryOpen(false)}>
+              <button type="button" className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs text-slate-600 dark:border-white/10 dark:text-stone-300" onClick={() => setHistoryOpen(false)}>
                 <X className="h-3 w-3" /> 关闭
               </button>
             </div>

@@ -76,17 +76,17 @@ function formatDate(iso: string): string {
     色相取自整屏渐变背景里出现的那几种（桃橙 / 粉 / 紫 / 蓝），并统一压到 50/100 一档，
     这样一排卡片摆在一起既能区分，又不会有哪一个跳出去。 */
 const ICON_THEME: Record<string, string> = {
-  Book: "bg-brand-100 text-brand-700",
-  GraduationCap: "bg-emerald-50 text-emerald-600",
-  Factory: "bg-amber-50 text-amber-600",
-  TrendingUp: "bg-rose-50 text-rose-500",
-  Link: "bg-teal-50 text-teal-600",
-  FileText: "bg-violet-50 text-violet-500",
-  Globe: "bg-sky-50 text-sky-600",
+  Book: "bg-brand-100 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300",
+  GraduationCap: "bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400",
+  Factory: "bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400",
+  TrendingUp: "bg-rose-50 text-rose-500 dark:bg-rose-500/15 dark:text-rose-400",
+  Link: "bg-teal-50 text-teal-600 dark:bg-teal-500/15 dark:text-teal-400",
+  FileText: "bg-violet-50 text-violet-500 dark:bg-violet-500/15 dark:text-violet-400",
+  Globe: "bg-sky-50 text-sky-600 dark:bg-sky-500/15 dark:text-sky-400",
 };
 
 function iconTheme(icon?: string): string {
-  return (icon && ICON_THEME[icon]) || "bg-brand-100 text-brand-700";
+  return (icon && ICON_THEME[icon]) || "bg-brand-100 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300";
 }
 
 // ── 新建 / 编辑弹窗 ───────────────────────────────────────────────────────────
@@ -113,34 +113,46 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
   const nameRef = useRef<HTMLInputElement>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
 
-  // 每次打开都按当前模式重置：编辑时回填，新建时清空
+  // 每次打开都按当前模式重置：编辑时回填，新建时清空。
+  // 向量模型的选中值不在这儿设——候选列表是异步拉的，预选得等列表到了再定
   useEffect(() => {
     if (!open) return;
     setName(kb?.name ?? "");
     setDescription(kb?.description ?? "");
     setIcon(kb?.icon ?? null);
-    setEmbeddingModelId(kb?.embedding_model_id ?? null);
+    setEmbeddingModelId(null);
+    setEmbeddingModels([]);
     setError(null);
     setPickerOpen(false);
     setTimeout(() => nameRef.current?.focus(), 50);
   }, [open, kb]);
 
-  // 向量模型候选来自模型中心登记的「文本向量」模型；拉不到就只留默认项
+  // 向量模型候选来自模型中心登记、启用中的向量模型，直接平铺在下拉里
+  // （没有「默认（跟随模型中心）」那一项）。预选值等列表到了统一决定：
+  // 编辑的配置还可用就用它；否则选当前默认的向量模型，没有默认选第一个。
+  // 存量「跟随模型中心」的知识库（embedding_model_id 为空）经这一步就固化成
+  // 具体模型——保存后模型中心换默认不再影响它，这正是去掉「跟随」选项的语义。
+  // 列表拉不到或为空时保持 null：提交不带 embedding_model_id，由后端兜底
   useEffect(() => {
     if (!open) return;
     let alive = true;
     listModels("embedding")
       .then((res) => {
         if (!alive) return;
-        setEmbeddingModels(
-          res.items.filter((m) => m.modality === "text"),
-        );
+        const items = res.items.filter((m) => m.enabled);
+        setEmbeddingModels(items);
+        const configured = kb?.embedding_model_id
+          ? items.find((m) => m.id === kb.embedding_model_id)
+          : undefined;
+        const preferred =
+          configured ?? items.find((m) => m.is_default) ?? items[0];
+        setEmbeddingModelId(preferred ? preferred.id : null);
       })
       .catch(() => undefined);
     return () => {
       alive = false;
     };
-  }, [open]);
+  }, [open, kb]);
 
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
@@ -164,6 +176,16 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
     }
     if (!trimmedDesc) {
       setError("请输入知识库描述");
+      return;
+    }
+    // 向量模型必选（后端同样强制）。没选只可能是候选列表还没到、或模型中心
+    // 一个可用的向量模型都没有——后者把话说明白，别让人对着空下拉发呆
+    if (embeddingModelId === null) {
+      setError(
+        embeddingModels.length === 0
+          ? "请先在模型中心配置可用的向量模型"
+          : "请选择向量模型",
+      );
       return;
     }
     setError(null);
@@ -214,7 +236,7 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-1.5">
             <Label htmlFor="kb-name">
-              名称 <span className="text-red-500">*</span>
+              名称 <span className="text-red-500 dark:text-red-400">*</span>
             </Label>
             <div className="flex items-center gap-3">
               <div className="relative" ref={pickerRef}>
@@ -227,7 +249,7 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
                   <KbIconDisplay icon={icon ?? undefined} name={name} />
                 </button>
                 {pickerOpen && (
-                  <div className="absolute left-0 top-full z-50 mt-2 w-48 rounded-xl border border-white/70 bg-[#fdfaf7]/97 p-2 shadow-warm backdrop-blur-xl">
+                  <div className="absolute left-0 top-full z-50 mt-2 w-48 rounded-xl border border-white/70 dark:border-white/10 bg-[#fdfaf7]/97 dark:bg-[#1e1815]/97 p-2 shadow-warm backdrop-blur-xl">
                     <div className="grid grid-cols-4 gap-1">
                       {ICONS.map(({ name: iconName, Icon }) => (
                         <button
@@ -240,8 +262,8 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
                           className={cn(
                             "flex h-9 w-9 items-center justify-center rounded-md transition-colors",
                             icon === iconName
-                              ? "bg-brand-100 text-brand-700"
-                              : "text-slate-500 hover:bg-white/80 hover:text-brand-700"
+                              ? "bg-brand-100 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300"
+                              : "text-slate-500 hover:bg-white/80 hover:text-brand-700 dark:text-stone-400 dark:hover:bg-white/15 dark:hover:text-brand-300"
                           )}
                           title={iconName}
                         >
@@ -256,7 +278,7 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
                           setIcon(null);
                           setPickerOpen(false);
                         }}
-                        className="mt-2 w-full rounded-md border-t border-brand-100 pt-2 text-xs text-slate-500 transition-colors hover:text-brand-700"
+                        className="mt-2 w-full rounded-md border-t border-brand-100 dark:border-brand-500/30 pt-2 text-xs text-slate-500 dark:text-stone-400 transition-colors hover:text-brand-700 dark:hover:text-brand-300"
                       >
                         不用图标，用名称首字
                       </button>
@@ -280,7 +302,7 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
 
           <div className="space-y-1.5">
             <Label htmlFor="kb-desc">
-              描述 <span className="text-red-500">*</span>
+              描述 <span className="text-red-500 dark:text-red-400">*</span>
             </Label>
             <textarea
               id="kb-desc"
@@ -291,29 +313,27 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
                 setDescription(e.target.value);
                 setError(null);
               }}
-              className="w-full resize-none rounded-xl border border-brand-200/70 bg-white/70 px-3 py-2 text-sm text-slate-800 transition-colors placeholder:text-slate-400 focus:border-brand-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/25"
+              className="w-full resize-none rounded-xl border border-brand-200/70 dark:border-brand-500/30 bg-white/70 dark:bg-white/5 px-3 py-2 text-sm text-slate-800 dark:text-stone-200 transition-colors placeholder:text-slate-400 dark:placeholder:text-stone-500 focus:border-brand-500 focus:bg-white dark:focus:bg-white/10 focus:outline-none focus:ring-2 focus:ring-brand-500/25"
             />
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="kb-embedding">向量模型</Label>
+            <Label htmlFor="kb-embedding">
+              向量模型 <span className="text-red-500 dark:text-red-400">*</span>
+            </Label>
             <Select
-              value={embeddingModelId === null ? "default" : String(embeddingModelId)}
-              onValueChange={(v) =>
-                setEmbeddingModelId(v === "default" ? null : Number(v))
-              }
+              value={embeddingModelId === null ? undefined : String(embeddingModelId)}
+              onValueChange={(v) => setEmbeddingModelId(Number(v))}
             >
               <SelectTrigger id="kb-embedding" className="h-10 w-full text-sm">
-                <SelectValue />
+                <SelectValue placeholder="请选择向量模型" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="default">默认（跟随模型中心）</SelectItem>
-                {embeddingModelId !== null &&
-                  !embeddingModels.some((m) => m.id === embeddingModelId) && (
-                    <SelectItem value={String(embeddingModelId)}>
-                      当前模型（已不可用）
-                    </SelectItem>
-                  )}
+                {embeddingModels.length === 0 && (
+                  <p className="px-2 py-1.5 text-xs text-slate-400 dark:text-stone-500">
+                    暂无可用的向量模型，请先在模型中心配置
+                  </p>
+                )}
                 {embeddingModels.map((model) => (
                   <SelectItem key={model.id} value={String(model.id)}>
                     {model.name}（{model.model_name}）
@@ -321,12 +341,12 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
                 ))}
               </SelectContent>
             </Select>
-            <p className="pt-1.5 text-xs leading-relaxed text-slate-400">
-              选「默认」则使用模型中心标记为默认的文本向量模型。
+            <p className="pt-1.5 text-xs leading-relaxed text-slate-400 dark:text-stone-500">
+              候选为模型中心登记的向量模型，其中标了默认的那个是预选项。
             </p>
           </div>
 
-          {error && <p className="text-xs text-red-500">{error}</p>}
+          {error && <p className="text-xs text-red-500 dark:text-red-400">{error}</p>}
 
           <div className="flex justify-end gap-2 pt-1">
             <Button
@@ -391,7 +411,7 @@ function DeleteDialog({ kb, open, onOpenChange, onDeleted }: DeleteDialogProps) 
         </DialogHeader>
 
         <div className="space-y-4">
-          {error && <p className="text-xs text-red-500">{error}</p>}
+          {error && <p className="text-xs text-red-500 dark:text-red-400">{error}</p>}
 
           <div className="flex justify-end gap-2 pt-1">
             <Button
@@ -453,7 +473,7 @@ function KbCard({
           onClick={actionHandler(onEdit)}
           aria-label={`编辑 ${kb.name}`}
           title="编辑"
-          className="rounded-md p-1.5 text-slate-400 transition-colors hover:bg-brand-100 hover:text-brand-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400"
+          className="rounded-md p-1.5 text-slate-400 dark:text-stone-500 transition-colors hover:bg-brand-100 dark:hover:bg-brand-500/15 hover:text-brand-700 dark:hover:text-brand-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400"
         >
           <Pencil className="h-4 w-4" />
         </button>
@@ -462,7 +482,7 @@ function KbCard({
           onClick={actionHandler(onDelete)}
           aria-label={`删除 ${kb.name}`}
           title="删除"
-          className="rounded-md p-1.5 text-slate-400 transition-colors hover:bg-red-50 hover:text-red-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
+          className="rounded-md p-1.5 text-slate-400 dark:text-stone-500 transition-colors hover:bg-red-50 dark:hover:bg-red-500/10 hover:text-red-500 dark:hover:text-red-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
         >
           <Trash2 className="h-4 w-4" />
         </button>
@@ -475,21 +495,21 @@ function KbCard({
           className={cn("shrink-0 rounded-xl", iconTheme(kb.icon))}
         />
         <div className="min-w-0 flex-1">
-          <p className="truncate font-semibold text-slate-800 transition-colors group-hover:text-brand-700">
+          <p className="truncate font-semibold text-slate-800 dark:text-stone-100 transition-colors group-hover:text-brand-700 dark:group-hover:text-brand-300">
             {kb.name}
           </p>
-          <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-500">
+          <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-500 dark:text-stone-400">
             {kb.description || "暂无描述"}
           </p>
         </div>
       </div>
 
-      <div className="mt-auto flex items-center justify-between border-t border-brand-100/80 pt-3 text-xs text-slate-500">
+      <div className="mt-auto flex items-center justify-between border-t border-brand-100/80 dark:border-brand-500/30 pt-3 text-xs text-slate-500 dark:text-stone-400">
         <span className="flex items-center gap-1.5">
-          <FileText className="h-3.5 w-3.5 text-slate-400" />
+          <FileText className="h-3.5 w-3.5 text-slate-400 dark:text-stone-500" />
           {formatCompact(kb.doc_count)} 个文档
         </span>
-        <span className="text-slate-400">{formatDate(kb.updated_at)}</span>
+        <span className="text-slate-400 dark:text-stone-500">{formatDate(kb.updated_at)}</span>
       </div>
     </Link>
   );
@@ -500,11 +520,11 @@ function KbCard({
 function EmptyState({ onCreateClick }: { onCreateClick: () => void }) {
   return (
     <div className="glass-panel-dashed flex flex-col items-center justify-center py-20 text-center">
-      <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-100">
-        <BookOpen className="h-7 w-7 text-brand-600" />
+      <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-100 dark:bg-brand-500/15">
+        <BookOpen className="h-7 w-7 text-brand-600 dark:text-brand-300" />
       </div>
-      <p className="text-sm font-medium text-slate-700">还没有知识库</p>
-      <p className="mt-1 text-xs text-slate-400">创建第一个知识库，开始构建专属 AI 知识体系</p>
+      <p className="text-sm font-medium text-slate-700 dark:text-stone-200">还没有知识库</p>
+      <p className="mt-1 text-xs text-slate-400 dark:text-stone-500">创建第一个知识库，开始构建专属 AI 知识体系</p>
       <Button size="sm" onClick={onCreateClick} className="mt-5">
         <Plus className="mr-1.5 h-3.5 w-3.5" />
         创建知识库
@@ -516,11 +536,11 @@ function EmptyState({ onCreateClick }: { onCreateClick: () => void }) {
 function NoResults({ keyword, onClear }: { keyword: string; onClear: () => void }) {
   return (
     <div className="glass-panel-dashed flex flex-col items-center justify-center py-20 text-center">
-      <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-50">
-        <Search className="h-6 w-6 text-brand-400" />
+      <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-50 dark:bg-brand-500/15">
+        <Search className="h-6 w-6 text-brand-400 dark:text-brand-300" />
       </div>
-      <p className="text-sm text-slate-600">
-        未找到与「<span className="font-medium text-slate-800">{keyword}</span>」相关的知识库
+      <p className="text-sm text-slate-600 dark:text-stone-300">
+        未找到与「<span className="font-medium text-slate-800 dark:text-stone-100">{keyword}</span>」相关的知识库
       </p>
       <Button variant="outline" size="sm" onClick={onClear} className="mt-5">
         清除搜索
@@ -646,11 +666,14 @@ export default function KnowledgePage() {
           标题在左、作用于下方列表的筛选控件在右，不直接浮在渐变背景上 */}
       <div className="glass-panel flex flex-col gap-4 p-4 lg:flex-row lg:items-center lg:justify-between lg:p-5">
         <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-100 text-brand-600">
+          {/* 图标块换成和工作流页头同一款：饱和 brand 渐变底 + 白色图标 + 内侧高光
+              （原来是浅底 brand-100 + 品牌色图标，视觉分量比工作流那块轻一档，
+              用户要求三页统一成「深底 + 白图标」） */}
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 text-white shadow-warm ring-1 ring-inset ring-white/20">
             <BookOpen className="h-6 w-6" />
           </div>
           <div className="min-w-0">
-            <h1 className="whitespace-nowrap text-2xl font-bold tracking-tight text-brand-800">
+            <h1 className="whitespace-nowrap text-2xl font-bold tracking-tight text-brand-800 dark:text-brand-200">
               智库空间
             </h1>
           </div>
@@ -658,21 +681,21 @@ export default function KnowledgePage() {
 
         <div className="flex shrink-0 items-center gap-3">
           <div className="relative w-full sm:w-64">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-stone-500" />
             {/* 用 text 而不是 search：否则浏览器会再画一个自带的清除按钮 */}
             <input
               type="text"
               placeholder="搜索知识库…"
               value={keywordInput}
               onChange={(e) => setKeywordInput(e.target.value)}
-              className="h-10 w-full rounded-xl border border-brand-200/70 bg-white/70 pl-9 pr-9 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-brand-500 focus:bg-white focus:ring-2 focus:ring-brand-500/25"
+              className="h-10 w-full rounded-xl border border-brand-200/70 dark:border-brand-500/30 bg-white/70 dark:bg-white/5 pl-9 pr-9 text-sm text-slate-800 dark:text-stone-200 outline-none transition placeholder:text-slate-400 dark:placeholder:text-stone-500 focus:border-brand-500 focus:bg-white dark:focus:bg-white/10 focus:ring-2 focus:ring-brand-500/25"
             />
             {keywordInput && (
               <button
                 type="button"
                 aria-label="清除搜索"
                 onClick={() => setKeywordInput("")}
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 transition-colors hover:bg-brand-100 hover:text-brand-700"
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 dark:text-stone-500 transition-colors hover:bg-brand-100 dark:hover:bg-brand-500/15 hover:text-brand-700 dark:hover:text-brand-300"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -697,8 +720,8 @@ export default function KnowledgePage() {
         {!listLoaded ? (
           <GridSkeleton />
         ) : error ? (
-          <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-rose-200/80 bg-rose-50/50 py-20 text-center backdrop-blur-sm">
-            <p className="text-sm text-slate-700">{error}</p>
+          <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-rose-200/80 dark:border-rose-500/30 bg-rose-50/50 dark:bg-rose-500/15 py-20 text-center backdrop-blur-sm">
+            <p className="text-sm text-slate-700 dark:text-stone-200">{error}</p>
             <Button
               variant="outline"
               size="sm"

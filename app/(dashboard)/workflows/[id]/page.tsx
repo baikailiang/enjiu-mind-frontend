@@ -33,8 +33,8 @@ export default function WorkflowEditorPage({ params }: { params: { id: string } 
   if (error) {
     return (
       <div className="flex h-screen flex-col items-center justify-center gap-2">
-        <p className="text-sm text-red-500">{error}</p>
-        <a href="/workflows" className="text-xs text-brand-600 hover:underline">
+        <p className="text-sm text-red-500 dark:text-red-400">{error}</p>
+        <a href="/workflows" className="text-xs text-brand-600 dark:text-brand-300 hover:underline">
           返回工作流列表
         </a>
       </div>
@@ -43,9 +43,9 @@ export default function WorkflowEditorPage({ params }: { params: { id: string } 
 
   if (!workflow) {
     return (
-      <div className="flex h-screen items-center justify-center text-slate-400">
-        <Loader2 className="mr-2 h-5 w-5 animate-spin" /> 加载工作流…
-      </div>
+    <div className="flex h-screen items-center justify-center text-slate-400 dark:text-stone-500">
+      <Loader2 className="mr-2 h-5 w-5 animate-spin" /> 加载工作流…
+    </div>
     );
   }
 

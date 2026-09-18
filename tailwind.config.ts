@@ -16,6 +16,30 @@ const config: Config = {
   		}
   	},
   	extend: {
+  		// 界面字体栈。Inter（自托管，见 globals.css 里的 @font-face）管拉丁字母与数字，
+  		// 中文接在它后面：优先 Noto Sans SC / PingFang SC / HarmonyOS Sans / MiSans
+  		// 这类笔画圆润的现代无衬线，系统里装了哪个就用哪个。
+  		//
+  		// 顺序有个要点：这些中文字体必须排在 ui-sans-serif / system-ui **前面**。
+  		// 否则中文会先落到各平台默认（Windows 上是微软雅黑），那正是「生硬」的来源；
+  		// 排在后面，装了现代中文字体的机器就直接用上，没装的再按原样退回默认。
+  		fontFamily: {
+  			sans: [
+  				'"Inter Variable"',
+  				'"Noto Sans SC"',
+  				'"PingFang SC"',
+  				'"HarmonyOS Sans SC"',
+  				'"MiSans"',
+  				'"Source Han Sans SC"',
+  				'ui-sans-serif',
+  				'system-ui',
+  				'-apple-system',
+  				'"Segoe UI"',
+  				'Roboto',
+  				'"Microsoft YaHei"',
+  				'sans-serif'
+  			]
+  		},
   		colors: {
   			// 品牌色阶：从登录页那套暖陶土色推出来的。
   			// 600 是主按钮，700 是它的 hover，800 用在标题，50/100 用作浅底。

@@ -38,15 +38,10 @@ interface VendorModelOverride {
  * 产品文档里的 `Doubao-embedding-vision`、`Embedding-V1` 是模型市场的展示名，
  * 拿去调接口不一定认。
  */
-function choice(
-  value: string,
-  modality: "text" | "multimodal",
-  dimension?: number,
-): ModelChoice {
+function choice(value: string, dimension?: number): ModelChoice {
   return {
     value,
     label: value,
-    modality,
     ...(dimension ? { dimension } : {}),
   };
 }
@@ -204,8 +199,7 @@ const MODEL_OVERRIDES: VendorModelOverride[] = [
  * `dimensions` 时就按默认档返回。填默认档＝和不传参数调用时实际拿到的向量长度对得上。
  *
  * 各档见文档：通义 qwen3.7-text-embedding 256~2560、v4 64~2048、v3 64~1024
- * （默认都是 1024），v1/v2/async-v2 固定 1536，qwen3-vl-embedding 256~2560
- * 默认 2560，qwen2.5-vl-embedding 512~2048 默认 1024；智谱 embedding-3
+ * （默认都是 1024），v1/v2/async-v2 固定 1536；智谱 embedding-3
  * 256~2048 默认 2048，embedding-2 固定 1024；火山 doubao-embedding-vision
  * 1024/2048 默认 2048；百度 embedding-v1 固定 384。
  *
@@ -216,24 +210,23 @@ const CATALOG_SUPPLEMENTS: VendorSupplement[] = [
   {
     modelType: "embedding",
     vendor: "qwen",
+    // 与后端目录同一口径：只提供文本向量模型（多模态向量那套已整体移除）
     models: [
-      choice("qwen3.7-text-embedding", "text", 1024),
-      choice("qwen3.7-text-embedding-flash", "text", 1024),
-      choice("text-embedding-v4", "text", 1024),
-      choice("text-embedding-v3", "text", 1024),
-      choice("text-embedding-v2", "text", 1536),
-      choice("text-embedding-v1", "text", 1536),
-      choice("text-embedding-async-v2", "text", 1536),
-      choice("qwen3-vl-embedding", "multimodal", 2560),
-      choice("qwen2.5-vl-embedding", "multimodal", 1024),
+      choice("qwen3.7-text-embedding", 1024),
+      choice("qwen3.7-text-embedding-flash", 1024),
+      choice("text-embedding-v4", 1024),
+      choice("text-embedding-v3", 1024),
+      choice("text-embedding-v2", 1536),
+      choice("text-embedding-v1", 1536),
+      choice("text-embedding-async-v2", 1536),
     ],
   },
   {
     modelType: "embedding",
     vendor: "zhipu",
     models: [
-      choice("embedding-3", "text", 2048),
-      choice("embedding-2", "text", 1024),
+      choice("embedding-3", 2048),
+      choice("embedding-2", 1024),
     ],
   },
   {
@@ -242,8 +235,9 @@ const CATALOG_SUPPLEMENTS: VendorSupplement[] = [
     // 见 VENDOR_LABEL_OVERRIDES
     vendor: "doubao",
     models: [
-      // 视觉向量模型，文本 / 图片 / 视频都能转成同一个向量空间的向量
-      choice("doubao-embedding-vision", "multimodal", 2048),
+      // 模型本身支持文本 / 图片 / 视频向量化，但项目里只走文本向量链路
+      // （与后端目录同一口径）
+      choice("doubao-embedding-vision", 2048),
     ],
   },
 ];
@@ -291,7 +285,7 @@ const VENDOR_ADDITIONS: Partial<Record<ModelType, VendorOption[]>> = {
       api_base: "https://qianfan.baidubce.com/v2",
       api_base_vars: [],
       model_hint: "",
-      models: [choice("embedding-v1", "text", 384)],
+      models: [choice("embedding-v1", 384)],
     },
   ],
   // 深度思考这一类也接百度千帆，走同一个 v2 兼容端点（对话端点是
