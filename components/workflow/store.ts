@@ -19,6 +19,7 @@ import {
   type NodeChange,
 } from "@xyflow/react";
 import type {
+  GlobalVariableDecl,
   GraphDSL,
   RunNodeState,
   WorkflowDetail,
@@ -40,6 +41,15 @@ interface Snapshot {
   nodes: EditorNode[];
   edges: EditorEdge[];
 }
+
+/**
+ * 连线结果。失败时带一句面向用户的原因 —— 画布会把它直接弹出来。
+ *
+ * 之前只返回 boolean，被拒的连线表现为「拖过去松手，什么也没发生」：用户不知道
+ * 是没对准端点、还是这条线不允许连，只能反复试。画布上的每条拒绝规则都对应一条
+ * 后端 DSL 校验（成环、分支端点、重复连线），把原因说清楚才算闭环。
+ */
+export type ConnectResult = { ok: true } | { ok: false; reason: string };
 
 export type SaveState = "saved" | "saving" | "dirty" | "error";
 export type RunStatus = "idle" | "running" | "done" | "error";
@@ -67,6 +77,15 @@ export interface WorkflowEditorState {
   // 画布
   nodes: EditorNode[];
   edges: EditorEdge[];
+  /**
+   * 图级配置（DSL 的 features 段）。当前承载 `features.global_variables` ——
+   * 变量赋值节点的目标全局变量在这里声明，引擎启动时会把它灌进 `_global` 命名空间。
+   *
+   * 必须随编辑器状态一起保存。早先 `toGraph()` 里写死 `features: {}`，于是只要在
+   * 编辑器里点过一次保存，导入或存量 DSL 中声明的全局变量就被清空，变量赋值节点
+   * 从此永远报「目标变量未在图的全局变量中声明」—— 这是静默数据丢失，不是显示问题。
+   */
+  features: Record<string, unknown>;
   past: Snapshot[];
   future: Snapshot[];
 
@@ -75,6 +94,8 @@ export interface WorkflowEditorState {
   drawerOpen: boolean;
   debugOpen: boolean;
   historyOpen: boolean;
+  /** 全局变量编辑对话框 */
+  globalVarsOpen: boolean;
   saveState: SaveState;
   saveError: string | null;
 
@@ -95,14 +116,18 @@ export interface WorkflowEditorState {
 
   onNodesChange: (changes: NodeChange<EditorNode>[]) => void;
   onEdgesChange: (changes: EdgeChange<EditorEdge>[]) => void;
-  connect: (conn: Connection) => boolean;
+  connect: (conn: Connection) => ConnectResult;
   addNode: (type: WorkflowNodeType, position: { x: number; y: number }) => string;
   updateNodeData: (id: string, data: Record<string, unknown>) => void;
   renameNode: (id: string, title: string) => void;
-  duplicateNode: (id: string) => void;
+  /** 返回 null 表示成功；返回字符串表示被拒绝的原因 */
+  duplicateNode: (id: string) => string | null;
   deleteNodes: (ids: string[]) => void;
+  /** 删除当前选中的节点与连线（Backspace / Delete 共用同一条路径） */
+  deleteSelection: () => void;
   copySelection: () => void;
-  pasteClipboard: (offset?: { x: number; y: number }) => void;
+  /** 返回 null 表示粘贴成功；返回字符串表示被拒绝的原因（界面据此提示用户） */
+  pasteClipboard: (offset?: { x: number; y: number }) => string | null;
   replaceGraph: (graph: GraphDSL) => void;
 
   commit: () => void;
@@ -113,6 +138,9 @@ export interface WorkflowEditorState {
   setDrawerOpen: (open: boolean) => void;
   setDebugOpen: (open: boolean) => void;
   setHistoryOpen: (open: boolean) => void;
+  setGlobalVarsOpen: (open: boolean) => void;
+  /** 覆写 features.global_variables（变量赋值节点的目标必须在这里声明） */
+  setGlobalVariables: (vars: GlobalVariableDecl[]) => void;
 
   startRun: () => void;
   setNodeState: (nodeId: string, patch: Partial<RunNodeState>) => void;
@@ -127,6 +155,22 @@ export interface WorkflowEditorState {
 
 const MAX_HISTORY = 100;
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+
+/** 开始节点（工作流必须恰好有 1 个） */
+const isStart = (n: EditorNode) => n.data.nodeType === "start";
+
+/**
+ * 这个节点现在能不能删。
+ *
+ * 开始节点受保护的前提是「工作流必须恰好有 1 个开始节点」—— 所以**只有它是唯一一个**
+ * 时才不能删。一旦出现第 2 个（例如误粘贴了一个），多出来的那个不但可以删，而且**必须删**：
+ * 否则保存会被后端一直拒绝（「工作流必须恰好有 1 个开始节点，当前 2 个」），
+ * 而用户又发现「开始节点删不掉」，直接卡死在这个非法状态里。
+ */
+function canDelete(node: EditorNode, nodes: EditorNode[]): boolean {
+  if (!isStart(node)) return true;
+  return nodes.filter(isStart).length > 1;
+}
 
 function nodesFromGraph(wf: WorkflowDetail): { nodes: EditorNode[]; edges: EditorEdge[] } {
   const graph = wf.graph_dsl || { version: "1.0", nodes: [], edges: [], features: {} };
@@ -156,12 +200,14 @@ export const useWorkflowStore = create<WorkflowEditorState>((set, get) => ({
   isPublished: false,
   nodes: [],
   edges: [],
+  features: {},
   past: [],
   future: [],
   selectedNodeId: null,
   drawerOpen: false,
   debugOpen: false,
   historyOpen: false,
+  globalVarsOpen: false,
   saveState: "saved",
   saveError: null,
   runStatus: "idle",
@@ -180,12 +226,15 @@ export const useWorkflowStore = create<WorkflowEditorState>((set, get) => ({
       version: wf.version,
       isPublished: wf.is_published,
       ...nodesFromGraph(wf),
+      // features 不参与画布渲染，但必须留着：保存时原样写回（见 toGraph）
+      features: (wf.graph_dsl?.features ?? {}) as Record<string, unknown>,
       past: [],
       future: [],
       selectedNodeId: null,
       drawerOpen: false,
       debugOpen: false,
       historyOpen: false,
+      globalVarsOpen: false,
       saveState: "saved",
       saveError: null,
       runStatus: "idle",
@@ -217,27 +266,43 @@ export const useWorkflowStore = create<WorkflowEditorState>((set, get) => ({
     const { nodes, edges } = get();
     const source = nodes.find((n) => n.id === conn.source);
     const target = nodes.find((n) => n.id === conn.target);
-    if (!source || !target) return false;
-    if (source.data.nodeType === "end") return false; // 结束节点不能作为源
-    if (target.data.nodeType === "start") return false; // 开始节点不能作为目标
-    if (conn.source === conn.target) return false; // 自环
-    const key = edgeToKey({ source: conn.source, target: conn.target, sourceHandle: conn.sourceHandle ?? null });
-    if (edges.some((e) => edgeToKey(e) === key)) return false; // 重复连线
+    if (!source || !target) return { ok: false, reason: "连线两端必须都是画布上的节点" };
+    if (source.data.nodeType === "end") return { ok: false, reason: "结束节点不能作为连线起点" };
+    if (target.data.nodeType === "start") return { ok: false, reason: "开始节点不能作为连线终点" };
+    if (conn.source === conn.target) return { ok: false, reason: "不能把节点连到它自己" };
+    // 分支连线口径必须与后端 validate_graph 一致：
+    // - if_else / question_classifier 的出边必须带 case-xxx / else，否则后端报
+    //   「连线分支 None 不存在」；
+    // - 其余节点的出边必须不带 handle。
+    // 这里挡在前面，用户拖不出来不合法的边，而不是等保存时才收到 DSL 报错。
+    const isBranch = source.data.nodeType === "if_else" || source.data.nodeType === "question_classifier";
+    const handle = conn.sourceHandle ?? null;
+    if (isBranch && !handle) {
+      return { ok: false, reason: "条件分支 / 问题分类节点请从具体的分支端点（case-xxx 或 else）拉线" };
+    }
+    if (!isBranch && handle) {
+      return { ok: false, reason: "该节点只有右侧主端点可以拉线" };
+    }
+    const key = edgeToKey({ source: conn.source, target: conn.target, sourceHandle: handle });
+    if (edges.some((e) => edgeToKey(e) === key)) {
+      return { ok: false, reason: "这两个端点之间已经有一条连线了" };
+    }
     if (
       detectCycle(
         toGraphPure(nodes, edges, {
-          id: "tmp", source: conn.source, target: conn.target, sourceHandle: conn.sourceHandle ?? null,
+          id: "tmp", source: conn.source, target: conn.target, sourceHandle: handle,
         }),
       )
-    )
-      return false;
+    ) {
+      return { ok: false, reason: "这条连线会形成循环依赖，工作流不允许成环" };
+    }
 
-    const id = genEdgeId(conn.source, conn.target, conn.sourceHandle ?? null, new Set(edges.map((e) => e.id)));
+    const id = genEdgeId(conn.source, conn.target, handle, new Set(edges.map((e) => e.id)));
     const edge: EditorEdge = {
       id,
       source: conn.source,
       target: conn.target,
-      sourceHandle: conn.sourceHandle ?? undefined,
+      sourceHandle: handle ?? undefined,
       type: "wf",
     };
     set((s) => ({
@@ -246,7 +311,7 @@ export const useWorkflowStore = create<WorkflowEditorState>((set, get) => ({
       future: [],
       saveState: "dirty",
     }));
-    return true;
+    return { ok: true };
   },
 
   addNode: (type, position) => {
@@ -286,13 +351,23 @@ export const useWorkflowStore = create<WorkflowEditorState>((set, get) => ({
   duplicateNode: (id) => {
     const { nodes, edges } = get();
     const src = nodes.find((n) => n.id === id);
-    if (!src) return;
+    if (!src) return null;
+    // 同 pasteClipboard：开始节点只能有一个，复制出第二个会让图直接不合法
+    if (isStart(src) && nodes.some(isStart)) {
+      return "开始节点只能有一个，无法再复制一个";
+    }
     const newId = genNodeId(src.data.nodeType, new Set(nodes.map((n) => n.id)));
     const copy: EditorNode = {
-      ...clone(src),
+      // 与 pasteClipboard 同口径：只挑配置字段重建，不要 `...clone(src)` 整个展开 ——
+      // src 上带着 ReactFlow 的运行时字段（measured / width / height / dragging），
+      // 展开进来会把上一轮的测量值一起带进副本，交给 ReactFlow 重新测更稳。
       id: newId,
+      type: src.type,
+      dragHandle: src.dragHandle,
       position: { x: src.position.x + 60, y: src.position.y + 60 },
       data: { ...clone(src.data), title: `${src.data.title} 副本` },
+      // 不预先选中，原因同 pasteClipboard：已选中的节点按下鼠标时 ReactFlow
+      // 不会重置选中集，拖拽会连带旧选中集一起动。
       selected: false,
     };
     const dupEdges = edges
@@ -303,20 +378,30 @@ export const useWorkflowStore = create<WorkflowEditorState>((set, get) => ({
         source: newId,
       }));
     set((s) => ({
-      nodes: [...s.nodes, copy],
+      nodes: [
+        // 与 pasteClipboard 同口径：清掉原有选中态。
+        // 否则原节点还高亮着、副本却没选中，用户会误以为高亮的那个是副本；
+        // 而且残留的选中集会被 ReactFlow 的拖拽规则（所有 selected 为真的节点）带走。
+        ...s.nodes.map((n) => (n.selected ? { ...n, selected: false } : n)),
+        copy,
+      ],
       edges: [...s.edges, ...dupEdges],
       past: [...s.past.slice(-MAX_HISTORY + 1), { nodes: clone(s.nodes), edges: clone(s.edges) }],
       future: [],
       selectedNodeId: newId,
       saveState: "dirty",
     }));
+    return null;
   },
 
   deleteNodes: (ids) => {
     const { nodes, edges } = get();
     if (!ids.length) return;
-    // 不允许删除开始节点（工作流必须恰有一个）
-    const deletable = ids.filter((id) => nodes.find((n) => n.id === id)?.data.nodeType !== "start");
+    // 开始节点只在「它是唯一一个」时受保护，见 canDelete 的说明
+    const deletable = ids.filter((id) => {
+      const node = nodes.find((n) => n.id === id);
+      return node ? canDelete(node, nodes) : false;
+    });
     if (!deletable.length) return;
     const delSet = new Set(deletable);
     const kept = nodes.filter((n) => !delSet.has(n.id));
@@ -332,6 +417,50 @@ export const useWorkflowStore = create<WorkflowEditorState>((set, get) => ({
     }));
   },
 
+  /**
+   * 删除当前选中的节点与连线。
+   *
+   * 与 deleteNodes 的区别是**把选中的连线也一起删掉**。此前 Backspace 由 ReactFlow
+   * 的 deleteKeyCode 处理、Delete 由画布上的自定义分支处理，而那个分支只看
+   * `nodes.filter(selected)` —— 选中一条连线按 Delete 完全没有反应，用户会以为
+   * 「连线删不掉」，只能改用 Backspace。
+   *
+   * 两条键现在都走这里，顺带解决另一个问题：ReactFlow 自带的删除走
+   * onNodesChange/onEdgesChange，不压历史栈，删完撤销不回来；这里一次删除只压
+   * 一条快照，撤销一次就回到删除前。
+   */
+  deleteSelection: () => {
+    const { nodes, edges, selectedNodeId } = get();
+    // 开始节点只在「它是唯一一个」时受保护，见 canDelete 的说明
+    const delNodes = new Set(nodes.filter((n) => n.selected && canDelete(n, nodes)).map((n) => n.id));
+    const delEdges = new Set(edges.filter((e) => e.selected).map((e) => e.id));
+    // 兜底：没有任何节点/连线带选中标记时，删「当前节点」。
+    // 粘贴后我们刻意不预选副本（见 pasteClipboard 的说明），此时 selected 全是 false，
+    // 但用户按 Delete 显然是想删掉刚粘出来的那个 —— 否则只会觉得「Delete 键坏了」。
+    if (!delNodes.size && !delEdges.size && selectedNodeId) {
+      const current = nodes.find((n) => n.id === selectedNodeId);
+      if (current && canDelete(current, nodes)) delNodes.add(current.id);
+    }
+    if (!delNodes.size && !delEdges.size) return;
+
+    const keptNodes = nodes.filter((n) => !delNodes.has(n.id));
+    // 连线的删除有两个来源：用户直接选中了它，或它挂在了被删掉的节点上。
+    // 后者必须一并清掉，否则留下悬空边，保存/发布时后端 DSL 校验会直接报错。
+    const keptEdges = edges.filter(
+      (e) => !delEdges.has(e.id) && !delNodes.has(e.source) && !delNodes.has(e.target),
+    );
+
+    set((s) => ({
+      nodes: keptNodes,
+      edges: keptEdges,
+      past: [...s.past.slice(-MAX_HISTORY + 1), { nodes: clone(nodes), edges: clone(edges) }],
+      future: [],
+      selectedNodeId: s.selectedNodeId && delNodes.has(s.selectedNodeId) ? null : s.selectedNodeId,
+      drawerOpen: s.selectedNodeId && delNodes.has(s.selectedNodeId) ? false : s.drawerOpen,
+      saveState: "dirty",
+    }));
+  },
+
   copySelection: () => {
     const { nodes, selectedNodeId } = get();
     const node = nodes.find((n) => n.id === selectedNodeId);
@@ -342,28 +471,68 @@ export const useWorkflowStore = create<WorkflowEditorState>((set, get) => ({
 
   pasteClipboard: (offset = { x: 40, y: 40 }) => {
     const clipboard = (window as unknown as { __wfClipboard?: EditorNode }).__wfClipboard;
-    if (!clipboard) return;
+    if (!clipboard) return null;
     const nodes = get().nodes;
+    // 开始节点只能有一个：再粘一个会让整张图直接不合法（保存被后端拒绝），
+    // 而这个非法状态用户很难自己收拾，所以在源头拦住并给出原因。
+    if (isStart(clipboard) && nodes.some(isStart)) {
+      return "开始节点只能有一个，无法再粘贴一个";
+    }
     const newId = genNodeId(clipboard.data.nodeType, new Set(nodes.map((n) => n.id)));
+    // 只挑「配置」字段重建节点，不要 `...clone(clipboard)` 整个展开。
+    // clipboard 是原节点的深拷贝，里面带着 selected / dragging / measured / width /
+    // height 这些运行时字段：
+    // - selected: true 是原节点被选中时留下的，跟着复制进来会让原节点和副本**同时**
+    //   处于选中态，ReactFlow 按多选拖拽处理 —— 拖副本会把原节点一起拖走；
+    // - measured / width / height 是上一轮布局的测量值，交给 ReactFlow 重新测量更稳。
     const node: EditorNode = {
-      ...clone(clipboard),
       id: newId,
+      type: clipboard.type,
+      dragHandle: clipboard.dragHandle,
       position: { x: clipboard.position.x + offset.x, y: clipboard.position.y + offset.y },
       data: { ...clone(clipboard.data), title: `${clipboard.data.title} 副本` },
+      /**
+       * 副本**不预先选中**，这是有意为之，不是漏写。
+       *
+       * ReactFlow 的 mousedown 处理（handleNodeClick）是这样的：
+       *   if (!node.selected) addSelectedNodes([id]);      // 未选中 → 把选中集重置为它自己
+       *   else if (multiSelectionActive) unselect...       // 已选中 → 什么都不做
+       *
+       * 也就是说：**节点已经是选中态时，按下鼠标不会重置选中集**，拖拽会按
+       * getDragItems 里「所有 node.selected 为真」的规则把旧选中集一起拖走 ——
+       * 这正是「拖副本却把原节点一起拖动」的成因，也是为什么用户发现
+       * 「先点一下别的节点再拖就正常了」（那一次点击走了 addSelectedNodes 重置路径）。
+       *
+       * 让副本保持未选中，用户一按下鼠标就会走 addSelectedNodes([副本])，
+       * 选中集被干净地重置为副本一个 —— 不依赖我们把 selected 改到 nodes 数组后
+       * ReactFlow 内部 lookup 是否同步（那一步有引用相等的复用优化，不可靠）。
+       */
+      selected: false,
     };
     set((s) => ({
-      nodes: [...s.nodes, node],
+      nodes: [
+        // 先清掉原有节点的选中态：新节点要是唯一被选中的那个
+        ...s.nodes.map((n) => (n.selected ? { ...n, selected: false } : n)),
+        node,
+      ],
       past: [...s.past.slice(-MAX_HISTORY + 1), { nodes: clone(s.nodes), edges: clone(s.edges) }],
       future: [],
+      // 粘贴只选中新节点，不打开配置抽屉。
+      // 粘贴往往是「连着摆好几个节点」的动作，每粘一个就弹一层带全屏遮罩的配置面板
+      // 会打断连续操作 —— 与单击只选中同一口径（双击才开配置）。
+      // 这里不写 drawerOpen，保持抽屉原有状态：本来是关的就还是关着，
+      // 万一用户正开着配置面板按了 Ctrl+V，也不会被突然关掉。
       selectedNodeId: newId,
-      drawerOpen: true,
       saveState: "dirty",
     }));
+    return null;
   },
 
   replaceGraph: (graph) =>
     set((s) => ({
       ...nodesFromGraph({ ...(s as unknown as WorkflowDetail), graph_dsl: graph }),
+      // 导入 / 回滚 / 历史回放换的是整张图，features 一并跟着换
+      features: (graph.features ?? {}) as Record<string, unknown>,
       past: [...s.past.slice(-MAX_HISTORY + 1), { nodes: clone(s.nodes), edges: clone(s.edges) }],
       future: [],
       selectedNodeId: null,
@@ -410,6 +579,15 @@ export const useWorkflowStore = create<WorkflowEditorState>((set, get) => ({
   setDrawerOpen: (open) => set({ drawerOpen: open }),
   setDebugOpen: (open) => set({ debugOpen: open }),
   setHistoryOpen: (open) => set({ historyOpen: open }),
+  setGlobalVarsOpen: (open) => set({ globalVarsOpen: open }),
+
+  setGlobalVariables: (vars) =>
+    set((s) => ({
+      features: { ...s.features, global_variables: vars },
+      past: [...s.past.slice(-MAX_HISTORY + 1), { nodes: clone(s.nodes), edges: clone(s.edges) }],
+      future: [],
+      saveState: "dirty",
+    })),
 
   startRun: () =>
     set({
@@ -438,16 +616,17 @@ export const useWorkflowStore = create<WorkflowEditorState>((set, get) => ({
   appendAnswer: (chunk) => set((s) => ({ answerText: s.answerText + chunk })),
 
   toGraph: () => {
-    const { nodes, edges } = get();
-    return toGraphPure(nodes, edges);
+    const { nodes, edges, features } = get();
+    return toGraphPure(nodes, edges, undefined, features);
   },
 }));
 
-/** nodes/edges -> DSL（可选注入一条待预检的边） */
+/** nodes/edges -> DSL（可选注入一条待预检的边；features 原样带上，不丢图级配置） */
 function toGraphPure(
   nodes: EditorNode[],
   edges: EditorEdge[],
   extraEdge?: { id: string; source: string; target: string; sourceHandle: string | null },
+  features: Record<string, unknown> = {},
 ): GraphDSL {
   const allEdges = extraEdge ? [...edges, extraEdge as EditorEdge] : edges;
   const graph: GraphDSL = {
@@ -465,7 +644,38 @@ function toGraphPure(
       target: e.target,
       sourceHandle: e.sourceHandle ?? null,
     })),
-    features: {},
+    features,
   };
   return graph;
+}
+
+/** 全局变量声明支持的类型（与后端 ai_model/assigner 的宽松转换口径一致） */
+const GLOBAL_VAR_TYPES: GlobalVariableDecl["type"][] = ["string", "number", "boolean", "object", "array"];
+
+/**
+ * 从 features 里取出全局变量声明。
+ *
+ * 存量 / 手工编辑过的 DSL 里这一段的形状不一定规整，读路径只做「认不出来的当没有」，
+ * 不抛异常——否则一个手滑的 YAML 会让整个编辑器打不开。
+ */
+export function globalVariablesOf(
+  features: Record<string, unknown> | undefined,
+): GlobalVariableDecl[] {
+  const raw = features?.global_variables;
+  if (!Array.isArray(raw)) return [];
+  const out: GlobalVariableDecl[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const name = typeof rec.name === "string" ? rec.name.trim() : "";
+    if (!name) continue;
+    const rawType = typeof rec.type === "string" ? (rec.type as GlobalVariableDecl["type"]) : "string";
+    out.push({
+      name,
+      type: GLOBAL_VAR_TYPES.includes(rawType) ? rawType : "string",
+      value: rec.value,
+      description: typeof rec.description === "string" ? rec.description : undefined,
+    });
+  }
+  return out;
 }

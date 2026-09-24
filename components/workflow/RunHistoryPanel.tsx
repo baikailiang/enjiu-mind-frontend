@@ -1,0 +1,208 @@
+"use client";
+
+/**
+ * 运行历史面板（DebugPanel 的第三个 Tab）。
+ *
+ * 后端一直提供 `GET /workflows/{id}/runs` 与 `GET /workflows/{id}/runs/{run_id}`
+ * （含节点执行明细），lib/api.ts 里也早有 listWorkflowRuns / getWorkflowRun，
+ * 但此前没有任何界面消费它们 —— 用户只能在调试面板里看「当前这一次」的实时状态，
+ * 关掉面板或刷新页面后这次运行就再也找不回来了，也没法用同样的输入重跑一次。
+ *
+ * 这里把这条生命周期补齐：列表 -> 展开某次的节点明细 -> 用同样的输入重跑。
+ */
+import { useCallback, useEffect, useState } from "react";
+import { AlertTriangle, CheckCircle2, Clock, Loader2, RefreshCw, RotateCcw, SkipForward, XCircle } from "lucide-react";
+import { ApiError, getWorkflowRun, listWorkflowRuns } from "@/lib/api";
+import type { WorkflowRun } from "@/types/workflow";
+
+const STATUS_META: Record<string, { label: string; className: string; icon: React.ReactNode }> = {
+  succeeded: {
+    label: "成功",
+    className: "text-emerald-700 bg-emerald-50 dark:bg-emerald-500/15 dark:text-emerald-300",
+    icon: <CheckCircle2 className="h-3 w-3" />,
+  },
+  failed: {
+    label: "失败",
+    className: "text-red-700 bg-red-50 dark:bg-red-500/15 dark:text-red-300",
+    icon: <XCircle className="h-3 w-3" />,
+  },
+  stopped: {
+    label: "已停止",
+    className: "text-slate-600 bg-slate-100 dark:bg-white/10 dark:text-stone-300",
+    icon: <SkipForward className="h-3 w-3" />,
+  },
+  running: {
+    label: "运行中",
+    className: "text-amber-700 bg-amber-50 dark:bg-amber-500/15 dark:text-amber-300",
+    icon: <Loader2 className="h-3 w-3 animate-spin" />,
+  },
+};
+
+function StatusBadge({ status }: { status: string }) {
+  const meta = STATUS_META[status] ?? {
+    label: status || "未知",
+    className: "text-slate-600 bg-slate-100 dark:bg-white/10 dark:text-stone-300",
+    icon: <AlertTriangle className="h-3 w-3" />,
+  };
+  return (
+    <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium ${meta.className}`}>
+      {meta.icon}
+      {meta.label}
+    </span>
+  );
+}
+
+function fmtTime(value: string | null | undefined): string {
+  if (!value) return "—";
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString("zh-CN");
+}
+
+export default function RunHistoryPanel({
+  workflowId,
+  onRerun,
+}: {
+  workflowId: number | null;
+  /** 用某次运行的输入重跑（由编辑器注入，走的是同一条 SSE 调试链路） */
+  onRerun?: (inputs: Record<string, unknown>) => void;
+}) {
+  const [runs, setRuns] = useState<WorkflowRun[] | null>(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [expandedId, setExpandedId] = useState<number | null>(null);
+  const [detail, setDetail] = useState<WorkflowRun | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+
+  const load = useCallback(async () => {
+    if (!workflowId) return;
+    setLoading(true);
+    try {
+      const res = await listWorkflowRuns(workflowId, 1, 20);
+      setRuns(res.items);
+      setError("");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "加载运行历史失败");
+    } finally {
+      setLoading(false);
+    }
+  }, [workflowId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const toggle = async (runId: number) => {
+    if (expandedId === runId) {
+      setExpandedId(null);
+      setDetail(null);
+      return;
+    }
+    setExpandedId(runId);
+    setDetail(null);
+    if (!workflowId) return;
+    setDetailLoading(true);
+    try {
+      setDetail(await getWorkflowRun(workflowId, runId));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "加载运行明细失败");
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  if (!workflowId) {
+    return <p className="py-4 text-center text-xs text-slate-400 dark:text-stone-500">请先保存工作流，再查看运行历史</p>;
+  }
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center gap-2">
+        <span className="text-[10px] text-slate-400 dark:text-stone-500">最近 20 次运行</span>
+        <div className="flex-1" />
+        <button
+          type="button"
+          onClick={() => void load()}
+          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-0.5 text-[10px] text-slate-600 hover:bg-slate-50 dark:border-white/10 dark:text-stone-300 dark:hover:bg-white/5"
+        >
+          <RefreshCw className={`h-3 w-3 ${loading ? "animate-spin" : ""}`} /> 刷新
+        </button>
+      </div>
+
+      {error && <p className="text-[11px] text-red-500 dark:text-red-400">{error}</p>}
+      {runs === null && !error && (
+        <p className="py-4 text-center text-xs text-slate-400 dark:text-stone-500">加载中…</p>
+      )}
+      {runs?.length === 0 && (
+        <p className="py-4 text-center text-xs text-slate-400 dark:text-stone-500">还没有运行记录</p>
+      )}
+
+      {runs?.map((run) => (
+        <div key={run.id} className="rounded-xl border border-slate-100 dark:border-white/10">
+          <div className="flex flex-wrap items-center gap-2 px-2.5 py-2">
+            <button
+              type="button"
+              onClick={() => void toggle(run.id)}
+              className="flex min-w-0 flex-1 items-center gap-2 text-left"
+            >
+              <span className="shrink-0 font-mono text-[11px] text-slate-500 dark:text-stone-400">#{run.id}</span>
+              <StatusBadge status={run.status} />
+              <span className="shrink-0 text-[10px] text-slate-400 dark:text-stone-500">{run.trigger}</span>
+              <span className="inline-flex shrink-0 items-center gap-0.5 text-[10px] text-slate-400 dark:text-stone-500">
+                <Clock className="h-3 w-3" />
+                {(run.elapsed_time * 1000).toFixed(0)}ms
+              </span>
+              {run.total_tokens > 0 && (
+                <span className="shrink-0 text-[10px] text-slate-400 dark:text-stone-500">{run.total_tokens} tokens</span>
+              )}
+              <span className="truncate text-[10px] text-slate-400 dark:text-stone-500">{fmtTime(run.created_at)}</span>
+            </button>
+            {onRerun && (
+              <button
+                type="button"
+                title="用同样的输入重跑"
+                onClick={() => onRerun((run.inputs ?? {}) as Record<string, unknown>)}
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 px-2 py-0.5 text-[10px] text-slate-600 hover:border-brand-300 hover:bg-brand-50 dark:border-white/10 dark:text-stone-300 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15"
+              >
+                <RotateCcw className="h-3 w-3" /> 重跑
+              </button>
+            )}
+          </div>
+
+          {(run.error_message || run.error_code) && (
+            <p className="border-t border-slate-100 px-2.5 py-1.5 text-[11px] text-red-500 dark:border-white/10 dark:text-red-400">
+              {run.error_code && <span className="mr-1 font-mono text-[10px]">[{run.error_code}]</span>}
+              {run.error_message}
+            </p>
+          )}
+
+          {expandedId === run.id && (
+            <div className="border-t border-slate-100 px-2.5 py-2 dark:border-white/10">
+              {detailLoading && <p className="py-2 text-center text-[11px] text-slate-400 dark:text-stone-500">加载明细…</p>}
+              {detail && detail.node_executions && detail.node_executions.length > 0 ? (
+                <div className="space-y-1">
+                  {detail.node_executions.map((ne) => (
+                    <div key={ne.id} className="flex flex-wrap items-center gap-2 rounded-lg bg-slate-50/70 px-2 py-1 dark:bg-white/5">
+                      <span className="font-mono text-[10px] text-slate-400 dark:text-stone-500">{ne.sequence}</span>
+                      <span className="text-[11px] text-slate-700 dark:text-stone-200">{ne.title || ne.node_id}</span>
+                      <span className="text-[10px] text-slate-400 dark:text-stone-500">{ne.node_type}</span>
+                      <StatusBadge status={ne.status} />
+                      <span className="text-[10px] text-slate-400 dark:text-stone-500">{(ne.elapsed_time * 1000).toFixed(0)}ms</span>
+                      {ne.total_tokens > 0 && (
+                        <span className="text-[10px] text-slate-400 dark:text-stone-500">{ne.total_tokens} tokens</span>
+                      )}
+                      {ne.error_message && (
+                        <span className="w-full truncate text-[10px] text-red-500 dark:text-red-400">{ne.error_message}</span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                !detailLoading && <p className="py-2 text-center text-[11px] text-slate-400 dark:text-stone-500">没有节点执行记录</p>
+              )}
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}

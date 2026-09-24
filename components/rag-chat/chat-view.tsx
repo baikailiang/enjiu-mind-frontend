@@ -1,0 +1,337 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  BookOpen,
+  Copy,
+  Check,
+  Eraser,
+  Loader2,
+  RefreshCw,
+  Send,
+  Square,
+  X,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { listKnowledgeBases, type RagSource } from "@/lib/api";
+import type { KnowledgeBase } from "@/types/knowledge";
+import { cn } from "@/lib/utils";
+import { CitationMarkdown } from "./citation";
+import { MediaPlayerDialog } from "./media-player-dialog";
+import { SourcesPanel } from "./sources-panel";
+import { useRagChat } from "./use-rag-chat";
+
+/**
+ * 多模态 RAG 问答主界面：消息流 + 打字机输出 + 引用角标联动 +
+ * 音视频播放器弹窗 + 文本溯源侧栏。
+ */
+export function RagChatView() {
+  const [kbs, setKbs] = useState<KnowledgeBase[]>([]);
+  const [kbId, setKbId] = useState<number | null>(null);
+  const [input, setInput] = useState("");
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [mediaSource, setMediaSource] = useState<RagSource | null>(null);
+  const [textSource, setTextSource] = useState<{ index: number; source: RagSource } | null>(null);
+
+  const { messages, streaming, send, stop, regenerate, clear } = useRagChat(kbId);
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  // 知识库列表：选定后检索范围收窄到该库
+  useEffect(() => {
+    listKnowledgeBases({ page_size: 100 })
+      .then((res) => {
+        setKbs(res.items);
+      })
+      .catch(() => {
+        // 拉不到列表不阻塞提问（后端按全库检索），选择器显示兜底项
+        setKbs([]);
+      });
+  }, []);
+
+  // 新消息 / 流式增量时滚到底部（用户没有向上翻页时才自动跟随）
+  const followRef = useRef(true);
+  useEffect(() => {
+    if (followRef.current) {
+      bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    }
+  }, [messages]);
+
+  const citationActions = useMemo(
+    () => ({
+      onOpenSource: (index: number, source: RagSource) => {
+        if (source.doc_type === "audio" || source.doc_type === "video") {
+          setMediaSource(source);
+        } else {
+          setTextSource({ index, source });
+        }
+      },
+    }),
+    []
+  );
+
+  async function handleCopy(content: string, id: string) {
+    try {
+      await navigator.clipboard.writeText(content);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(null), 1500);
+    } catch {
+      // 剪贴板权限被拒：静默失败（浏览器老/嵌入式 webview）
+    }
+  }
+
+  function handleSend() {
+    const text = input.trim();
+    if (!text || streaming) return;
+    setInput("");
+    followRef.current = true;
+    send(text);
+    textareaRef.current?.focus();
+  }
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      {/* 顶栏：知识库选择 + 会话操作 */}
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-brand-100/80 dark:border-brand-500/30 bg-white/50 dark:bg-white/5 px-4 py-2.5">
+        <Select
+          value={kbId === null ? "all" : String(kbId)}
+          onValueChange={(value) => setKbId(value === "all" ? null : Number(value))}
+        >
+          <SelectTrigger className="h-8 w-52 text-sm" aria-label="检索范围">
+            <SelectValue placeholder="选择知识库" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">全部知识库</SelectItem>
+            {kbs.map((kb) => (
+              <SelectItem key={kb.id} value={String(kb.id)}>
+                {kb.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <span className="text-xs text-slate-400 dark:text-stone-500">
+          回答基于知识库检索生成，引用角标可点击溯源
+        </span>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="ml-auto"
+          onClick={clear}
+          disabled={streaming && messages.length === 0}
+        >
+          <Eraser className="mr-1 h-3.5 w-3.5" aria-hidden />
+          清空会话
+        </Button>
+      </div>
+
+      {/* 消息流 */}
+      <div
+        className="min-h-0 flex-1 overflow-y-auto px-4 py-5"
+        onScroll={(event) => {
+          const el = event.currentTarget;
+          followRef.current =
+            el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+        }}
+      >
+        <div className="mx-auto max-w-3xl space-y-5">
+          {messages.length === 0 && <EmptyHint />}
+
+          {messages.map((message) =>
+            message.role === "user" ? (
+              <div key={message.id} className="flex justify-end">
+                <div className="max-w-[80%] rounded-2xl rounded-br-md bg-brand-600 dark:bg-brand-600 px-4 py-2.5 text-sm leading-relaxed text-white shadow-sm whitespace-pre-wrap break-words">
+                  {message.content}
+                </div>
+              </div>
+            ) : (
+              <div key={message.id} className="flex gap-2.5">
+                <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brand-100 dark:bg-brand-500/15 text-brand-700 dark:text-brand-300">
+                  <BookOpen className="h-4 w-4" aria-hidden />
+                </div>
+                <div className="min-w-0 flex-1">
+                  {message.content ? (
+                    <CitationMarkdown
+                      content={message.content}
+                      sources={message.sources ?? []}
+                      actions={citationActions}
+                      className="rounded-2xl rounded-tl-md border border-brand-100/80 dark:border-brand-500/25 bg-white/70 dark:bg-white/5 px-4 py-3 text-sm leading-relaxed text-slate-700 dark:text-stone-200"
+                    />
+                  ) : message.streaming ? (
+                    <p className="flex items-center gap-1.5 px-1 py-2 text-sm text-brand-600 dark:text-brand-300">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                      正在检索与生成…
+                    </p>
+                  ) : null}
+
+                  {/* 光标：流式接收中在正文后闪动 */}
+                  {message.streaming && message.content && (
+                    <span className="ml-1 inline-block h-3.5 w-[2px] animate-pulse bg-brand-500 align-[-2px]" />
+                  )}
+
+                  {message.error && (
+                    <p className="mt-1.5 rounded-lg border border-amber-200/80 dark:border-amber-500/30 bg-amber-50/70 dark:bg-amber-500/15 px-2.5 py-1.5 text-xs text-amber-700 dark:text-amber-300">
+                      {message.error}
+                    </p>
+                  )}
+
+                  <SourcesPanel
+                    sources={message.sources ?? []}
+                    onPlay={(source) => setMediaSource(source)}
+                  />
+
+                  {/* 消息操作条：结束后展示 */}
+                  {!message.streaming && message.content && (
+                    <div className="mt-1.5 flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => void handleCopy(message.content, message.id)}
+                        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-slate-400 transition-colors hover:bg-white/60 dark:text-stone-500 dark:hover:bg-white/10 hover:text-brand-600 dark:hover:text-brand-300"
+                      >
+                        {copiedId === message.id ? (
+                          <>
+                            <Check className="h-3 w-3" aria-hidden /> 已复制
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3 w-3" aria-hidden /> 复制
+                          </>
+                        )}
+                      </button>
+                      {!streaming && (
+                        <button
+                          type="button"
+                          onClick={regenerate}
+                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-slate-400 transition-colors hover:bg-white/60 dark:text-stone-500 dark:hover:bg-white/10 hover:text-brand-600 dark:hover:text-brand-300"
+                        >
+                          <RefreshCw className="h-3 w-3" aria-hidden /> 重新生成
+                        </button>
+                      )}
+                      {typeof message.elapsedMs === "number" && (
+                        <span className="ml-1 text-[11px] tabular-nums text-slate-300 dark:text-stone-600">
+                          {(message.elapsedMs / 1000).toFixed(1)}s
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )
+          )}
+          <div ref={bottomRef} />
+        </div>
+      </div>
+
+      {/* 输入区 */}
+      <div className="shrink-0 border-t border-brand-100/80 dark:border-brand-500/30 bg-white/60 dark:bg-white/5 px-4 py-3">
+        <div className="mx-auto flex max-w-3xl items-end gap-2">
+          <textarea
+            ref={textareaRef}
+            value={input}
+            onChange={(event) => setInput(event.target.value)}
+            onKeyDown={(event) => {
+              // Enter 发送 / Shift+Enter 换行
+              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                handleSend();
+              }
+            }}
+            rows={Math.min(4, Math.max(1, input.split("\n").length))}
+            placeholder="问点什么，例如：这门课的实训项目对应哪些岗位技能？"
+            className="min-h-[40px] flex-1 resize-none rounded-xl border border-brand-200/70 dark:border-brand-500/30 bg-white/80 dark:bg-white/10 px-3 py-2 text-sm text-slate-700 dark:text-stone-200 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-300 dark:focus:ring-brand-400/40"
+          />
+          {streaming ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-10 shrink-0"
+              onClick={stop}
+            >
+              <Square className="mr-1 h-3.5 w-3.5" aria-hidden />
+              停止
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              size="sm"
+              className="h-10 shrink-0"
+              onClick={handleSend}
+              disabled={!input.trim()}
+            >
+              <Send className="mr-1 h-3.5 w-3.5" aria-hidden />
+              发送
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* 文本引用侧栏：切片原文 / 页码段落 / 相似度 */}
+      {textSource && (
+        <aside className="fixed inset-y-0 right-0 z-50 flex w-[380px] max-w-[90vw] flex-col border-l border-brand-100 dark:border-brand-500/30 bg-white/95 dark:bg-stone-900/95 shadow-2xl backdrop-blur">
+          <div className="flex shrink-0 items-start justify-between gap-2 border-b border-brand-100/80 dark:border-brand-500/30 px-4 py-3">
+            <div className="min-w-0">
+              <p className="truncate text-sm font-semibold text-brand-800 dark:text-brand-200" title={textSource.source.doc_name}>
+                {textSource.source.doc_name}
+              </p>
+              <p className="mt-0.5 text-xs text-slate-400 dark:text-stone-500">
+                引用 [{textSource.index}] · 相似度 {(textSource.source.score * 100).toFixed(0)}%
+                {textSource.source.page_number
+                  ? ` · 第 ${textSource.source.page_number} 页`
+                  : typeof textSource.source.paragraph_index === "number"
+                    ? ` · 第 ${textSource.source.paragraph_index + 1} 段`
+                    : ""}
+                {textSource.source.section ? ` · ${textSource.source.section}` : ""}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setTextSource(null)}
+              aria-label="关闭溯源侧栏"
+              className="rounded-md p-1 text-slate-400 transition-colors hover:bg-white/60 dark:hover:bg-white/10 hover:text-slate-600 dark:hover:text-stone-300"
+            >
+              <X className="h-4 w-4" aria-hidden />
+            </button>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+            <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-600 dark:text-stone-300">
+              {textSource.source.snippet}
+            </p>
+          </div>
+        </aside>
+      )}
+
+      {/* 音视频播放器弹窗 */}
+      <MediaPlayerDialog
+        source={mediaSource}
+        onOpenChange={(open) => {
+          if (!open) setMediaSource(null);
+        }}
+      />
+    </div>
+  );
+}
+
+function EmptyHint() {
+  return (
+    <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
+      <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-100 dark:bg-brand-500/15 text-brand-600 dark:text-brand-300">
+        <BookOpen className="h-6 w-6" aria-hidden />
+      </div>
+      <p className="mt-1 text-sm font-medium text-slate-600 dark:text-stone-300">
+        向知识库提问
+      </p>
+      <p className="max-w-sm text-xs leading-relaxed text-slate-400 dark:text-stone-500">
+        回答基于已导入并完成向量化的文档、音频与视频生成；点击回答中的角标可以查看原文片段，
+        音视频片段会直接跳转到对应时间点播放。
+      </p>
+    </div>
+  );
+}

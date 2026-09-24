@@ -5,6 +5,7 @@
 import {
   Braces,
   CircleStop,
+  Clock,
   Code2,
   Combine,
   FileText,
@@ -20,10 +21,12 @@ import {
   ScanSearch,
   Sparkles,
   Tag,
+  UserRound,
+  Webhook,
   Wrench,
   type LucideIcon,
 } from "lucide-react";
-import type { WorkflowNodeType } from "@/types/workflow";
+import type { StartTrigger, WorkflowNodeType } from "@/types/workflow";
 
 export interface NodeTypeMeta {
   type: WorkflowNodeType;
@@ -38,6 +41,17 @@ export interface NodeTypeMeta {
   defaultData: () => Record<string, unknown>;
 }
 
+/**
+ * 「用户输入」触发方式下的默认输入参数。
+ *
+ * 两条路径共用这一份默认值：左侧面板拖入新开始节点（defaultData）、
+ * 以及在右侧面板的「选择开始节点」里选定「用户输入」后补齐参数。
+ * 用函数返回新数组，避免两处共享同一个可变引用。
+ */
+export function startDefaultVariables(): { name: string; type: "string"; required: boolean; description: string }[] {
+  return [{ name: "query", type: "string", required: true, description: "用户输入" }];
+}
+
 export const NODE_TYPE_LIST: NodeTypeMeta[] = [
   {
     type: "start",
@@ -46,7 +60,7 @@ export const NODE_TYPE_LIST: NodeTypeMeta[] = [
     icon: Play,
     headerClass: "bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-500/30",
     iconClass: "bg-emerald-100 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
-    defaultData: () => ({ variables: [{ name: "query", type: "string", required: true, description: "用户输入" }] }),
+    defaultData: () => ({ variables: startDefaultVariables() }),
   },
   {
     type: "llm",
@@ -232,9 +246,68 @@ export const NODE_TYPE_LIST: NodeTypeMeta[] = [
 ];
 
 /** 节点是否已完成最小配置（未配置时画布卡片显示琥珀警示，参考 MaxKB） */
+/**
+ * 读开始节点的触发方式。
+ *
+ * `undefined` 与 `null` 的语义**不同**，别合并处理：
+ *   - `undefined`：字段还不存在（这个功能上线前建的老工作流）→ 按「用户输入」处理，保证向后兼容；
+ *   - `null`：明确是「还没选」（新建工作流时的初始态）→ 要弹选择面板；
+ *   - 认不出的值也一律当「没选」，宁可让用户重选一次，也不要猜错触发方式。
+ */
+export function startTriggerOf(data: Record<string, unknown>): StartTrigger | null {
+  const raw = data.trigger;
+  if (raw === null) return null;
+  if (raw === undefined) return "user_input";
+  return raw === "user_input" ? "user_input" : null;
+}
+
+/**
+ * 「选择开始节点」面板里的候选触发方式。
+ *
+ * 只有 `user_input` 是 `available: true`。另外两种在 Dify 里是真实能力，
+ * 但我们要能跑起来还需要后端补两样东西：**定时调度器**和**对外 Webhook 入口**，
+ * 现在都没有。所以这里如实标成不可选、并说明原因 ——
+ * 放一个选了却跑不起来的选项，比不放更糟。
+ */
+export const START_TRIGGER_OPTIONS: {
+  id: string;
+  label: string;
+  desc: string;
+  icon: LucideIcon;
+  available: boolean;
+  /** 不可用时展示的原因 */
+  reason?: string;
+}[] = [
+  {
+    id: "user_input",
+    label: "用户输入",
+    desc: "运行时由调用方传入参数，最常用",
+    icon: UserRound,
+    available: true,
+  },
+  {
+    id: "schedule",
+    label: "定时触发器",
+    desc: "按 Cron 表达式定时自动运行",
+    icon: Clock,
+    available: false,
+    reason: "后端暂不支持定时调度",
+  },
+  {
+    id: "webhook",
+    label: "Webhook 触发器",
+    desc: "由外部 HTTP 请求触发运行",
+    icon: Webhook,
+    available: false,
+    reason: "后端暂不支持对外 Webhook 入口",
+  },
+];
+
 export function isNodeConfigured(type: string, data: Record<string, unknown>): boolean {
   switch (type) {
     case "start":
+      // 还没选触发方式（新建工作流的初始态）＝ 未配置，卡片上要提示
+      if (startTriggerOf(data) === null) return false;
       return Array.isArray(data.variables) && (data.variables as unknown[]).length > 0;
     case "end":
       return Array.isArray(data.outputs) && (data.outputs as unknown[]).length > 0;
@@ -309,7 +382,14 @@ export const LLM_PROVIDERS: { value: string; label: string }[] = [
   { value: "moonshot", label: "Moonshot Kimi" },
   { value: "doubao", label: "字节 豆包" },
   { value: "siliconflow", label: "SiliconFlow" },
-  { value: "openai", label: "OpenAI" },
+  // 腾讯混元走 TokenHub 的 OpenAI 兼容端点（https://tokenhub.tencentmaas.com/v1），
+  // 「API Base 留空用厂商默认」时由后端 VENDOR_DEFAULT_BASES["hunyuan"] 提供
+  { value: "hunyuan", label: "腾讯混元" },
+  // MiniMax 走官方 OpenAI 兼容端点（https://api.minimaxi.com/v1），同样由后端兜底
+  { value: "minimax", label: "MiniMax" },
+  // 千帆 v2 走 OpenAI 兼容端点（https://qianfan.baidubce.com/v2），
+  // 「API Base 留空用厂商默认」时由后端 VENDOR_DEFAULT_BASES["baidu"] 提供
+  { value: "baidu", label: "百度千帆" },
   { value: "custom", label: "自定义（OpenAI 兼容）" },
 ];
 

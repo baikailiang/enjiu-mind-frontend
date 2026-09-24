@@ -1,6 +1,8 @@
 import type {
   ImportTask,
   ImportTaskListResponse,
+  ImportTaskArtifact,
+  ImportTaskArtifactKind,
   ImportTaskResultDetail,
   KnowledgeBase,
   KnowledgeBaseCreate,
@@ -21,13 +23,28 @@ import type {
 } from "@/types/model";
 import { clearAuth } from "@/lib/auth";
 import { applyCatalogSupplements } from "@/lib/model-catalog-supplement";
+import { streamSSE } from "@/components/workflow/sse";
 
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
 const API_PREFIX = process.env.NEXT_PUBLIC_API_PREFIX || "/api/v1";
 
-export class ApiError extends Error {
-  status: number;
+/**
+ * 拼一个完整的 API 地址。
+ * SSE 是手写 fetch + ReadableStream 解析（见 components/workflow/sse.ts），
+ * 拿不到 request() 的封装，所以需要它来对齐 base 与 prefix。
+ */
+export function apiUrl(path: string): string {
+  return `${API_BASE_URL}${API_PREFIX}${path}`;
+}
+
+/** 当前登录态 token；SSE 与下载同样取不到 request() 的自动注入，要自己带上 */
+export function authToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.localStorage.getItem("enjiu_token");
+}
+
+export class ApiError extends Error {  status: number;
   constructor(message: string, status: number) {
     super(message);
     this.name = "ApiError";
@@ -47,6 +64,18 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     Accept: "application/json",
     ...(headers as Record<string, string> | undefined),
   };
+
+  // 租户上下文提示头：服务端只把它当 hint（权威值以用户 DB 记录为准）。
+  // 直接读 org-context 写的 localStorage 键，避免 api <-> org-context 循环依赖
+  if (typeof window !== "undefined") {
+    try {
+      const raw = window.localStorage.getItem("enjiu_org_context_v1");
+      const tenant = raw ? (JSON.parse(raw) as { tenant_id?: number }).tenant_id : null;
+      if (tenant) finalHeaders["X-Tenant-Id"] = String(tenant);
+    } catch {
+      // 上下文缓存损坏：不带提示头，服务端按默认租户兜底
+    }
+  }
 
   if (auth && typeof window !== "undefined") {
     const token = window.localStorage.getItem("enjiu_token");
@@ -199,12 +228,66 @@ export function getImportCapabilities(kbId: number): Promise<ImportCapabilitiesR
 
 export function importKnowledge(
   kbId: number,
-  formData: FormData
+  formData: FormData,
+  /** 上传进度回调（0-100）：fetch 拿不到上传字节进度，这里用 XHR 实现，
+   *  让「提交后等待」变成看得见的上传百分比 */
+  onProgress?: (percent: number) => void,
 ): Promise<ImportKnowledgeResponse> {
-  return request<ImportKnowledgeResponse>(`/knowledge/${kbId}/documents`, {
-    method: "POST",
-    auth: true,
-    body: formData,
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(
+      "POST", `${API_BASE_URL}${API_PREFIX}/knowledge/${kbId}/documents`);
+    xhr.setRequestHeader("Accept", "application/json");
+    if (typeof window !== "undefined") {
+      const token = window.localStorage.getItem("enjiu_token");
+      if (token) xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+      // 与 request() 同一套租户提示头逻辑（直接读缓存键，避免循环依赖）
+      try {
+        const raw = window.localStorage.getItem("enjiu_org_context_v1");
+        const tenant = raw
+          ? (JSON.parse(raw) as { tenant_id?: number }).tenant_id
+          : null;
+        if (tenant) xhr.setRequestHeader("X-Tenant-Id", String(tenant));
+      } catch {
+        // 上下文缓存损坏：不带提示头，服务端按默认租户兜底
+      }
+    }
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && onProgress) {
+        onProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)));
+      }
+    };
+    xhr.onload = () => {
+      if (xhr.status === 401 && typeof window !== "undefined") {
+        clearAuth();
+        window.location.href = "/login";
+        reject(new ApiError("登录已过期，请重新登录", 401));
+        return;
+      }
+      let message = `请求失败 (${xhr.status})`;
+      try {
+        const data = JSON.parse(xhr.responseText) as {
+          detail?: string | { msg?: string }[];
+        };
+        if (typeof data.detail === "string") message = data.detail;
+        else if (Array.isArray(data.detail) && data.detail[0]?.msg) {
+          message = data.detail[0].msg;
+        }
+      } catch {
+        // 非 JSON 响应：保留通用文案
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          resolve(JSON.parse(xhr.responseText) as ImportKnowledgeResponse);
+        } catch (exc) {
+          reject(new ApiError("响应解析失败", xhr.status));
+        }
+      } else {
+        reject(new ApiError(message, xhr.status));
+      }
+    };
+    xhr.onerror = () => reject(new ApiError("网络错误，文件上传失败", 0));
+    xhr.send(formData);
   });
 }
 
@@ -217,6 +300,176 @@ export function deleteImportTask(kbId: number, taskId: string): Promise<void> {
     method: "DELETE",
     auth: true,
   });
+}
+
+// ── 知识图谱 ──────────────────────────────────────────────────────────────────
+
+/** 图谱节点（可视化预览用） */
+export interface GraphNodeData {
+  uid: string;
+  label: string;
+  name: string;
+  properties: Record<string, unknown>;
+}
+
+/** 图谱关系：source / target 是节点 uid */
+export interface GraphEdgeData {
+  source: string;
+  target: string;
+  type: string;
+  properties: Record<string, unknown>;
+}
+
+/** 某个导入任务抽取出的知识图谱 */
+export interface TaskGraphResponse {
+  task_id: string;
+  kb_id: number;
+  filename: string;
+  nodes: GraphNodeData[];
+  edges: GraphEdgeData[];
+  /** 任务结果里的图谱摘要（状态/数量/模型）；未开启或旧任务为 null */
+  kg: {
+    status: string;
+    node_count?: number;
+    edge_count?: number;
+    model?: string;
+    store?: string;
+    warning?: string | null;
+    error?: string | null;
+  } | null;
+}
+
+/** 获取一份文档抽取出的知识图谱（GET /knowledge/{kb}/import-tasks/{taskId}/graph） */
+export function getImportTaskGraph(
+  kbId: number,
+  taskId: string
+): Promise<TaskGraphResponse> {
+  return request<TaskGraphResponse>(
+    `/knowledge/${kbId}/import-tasks/${taskId}/graph`,
+    { auth: true }
+  );
+}
+
+// ── 智能问答（多模态 RAG）────────────────────────────────────────────────────
+
+/** 一条引用源的标准元数据（角标、溯源面板、播放器共用） */
+export interface RagSource {
+  chunk_id: string;
+  doc_id: string;
+  doc_name: string;
+  doc_type: "text" | "pdf" | "audio" | "video";
+  score: number;
+  snippet: string;
+  /** 现有分块没有页码，恒为 null（前端降级展示章节/段落） */
+  page_number?: number | null;
+  paragraph_index?: number | null;
+  section?: string;
+  /** 音视频可播放地址（相对路径，需拼站点地址与短时效 token） */
+  media_url?: string | null;
+  start_time?: number | null;
+  end_time?: number | null;
+  /** 如 `02:05 - 02:40` */
+  formatted_time?: string | null;
+  content_kind?: string;
+  speakers?: string;
+  kb_id?: number | null;
+}
+
+export interface RagChatHistoryItem {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface RagChatStreamBody {
+  query: string;
+  kb_id?: number | null;
+  doc_ids?: string[];
+  history?: RagChatHistoryItem[];
+  top_k?: number;
+}
+
+/** done 事件的统计载荷 */
+export interface RagChatDoneStats {
+  elapsed_ms?: number;
+  answer_chars?: number;
+  empty?: boolean;
+  error?: boolean;
+  usage?: { prompt_tokens?: number; completion_tokens?: number };
+}
+
+/** SSE 流式问答的回调集合：sources 先行 -> message 增量 -> done / error */
+export interface RagChatStreamHandlers {
+  onSources: (sources: RagSource[], elapsedMs: number) => void;
+  onDelta: (delta: string) => void;
+  onDone: (stats: RagChatDoneStats) => void;
+  onError: (message: string, detail?: string) => void;
+}
+
+/**
+ * 发起一次流式问答（POST /chat/rag/stream）。
+ * 复用工作流的 fetch-SSE 客户端：POST 携带 Bearer、支持 AbortSignal 中断、
+ * 容忍服务端心跳注释行。连接断开（用户停止）由 signal 触发、走 onDone 收尾。
+ */
+export function streamRagChat(
+  body: RagChatStreamBody,
+  handlers: RagChatStreamHandlers,
+  signal?: AbortSignal
+): Promise<void> {
+  const token =
+    typeof window !== "undefined" ? window.localStorage.getItem("enjiu_token") : null;
+  return streamSSE(
+    `${API_BASE_URL}${API_PREFIX}/chat/rag/stream`,
+    { method: "POST", body, token, signal },
+    {
+      onEvent: (event, data) => {
+        if (event === "sources") {
+          handlers.onSources(
+            Array.isArray(data.sources) ? (data.sources as RagSource[]) : [],
+            Number(data.elapsed_ms) || 0
+          );
+        } else if (event === "message") {
+          if (typeof data.delta === "string" && data.delta) handlers.onDelta(data.delta);
+        } else if (event === "done") {
+          handlers.onDone(data as RagChatDoneStats);
+        } else if (event === "error") {
+          handlers.onError(
+            typeof data.message === "string" ? data.message : "回答生成失败",
+            typeof data.detail === "string" ? data.detail : undefined
+          );
+        }
+      },
+      onError: (error) => handlers.onError(error.message),
+    }
+  );
+}
+
+/** 换发音视频播放用的短时效 token（scope=media，默认 30 分钟） */
+export function fetchMediaToken(): Promise<{ token: string; expires_in: number }> {
+  return request<{ token: string; expires_in: number }>("/chat/media-token", {
+    method: "POST",
+    auth: true,
+  });
+}
+
+/** 相对媒体地址 -> 带鉴权的完整播放地址（<video> 标签的 src） */
+export function buildMediaUrl(
+  mediaUrl: string,
+  mediaToken: string
+): string {
+  return `${API_BASE_URL}${mediaUrl}?token=${encodeURIComponent(mediaToken)}`;
+}
+
+/** 换发媒体 token：距上次成功换发不足 20 分钟时直接复用（避免每次播放都请求） */
+let mediaTokenCache: { token: string; fetchedAt: number } | null = null;
+const MEDIA_TOKEN_REUSE_MS = 20 * 60 * 1000;
+
+export async function getMediaTokenWithCache(): Promise<string> {
+  if (mediaTokenCache && Date.now() - mediaTokenCache.fetchedAt < MEDIA_TOKEN_REUSE_MS) {
+    return mediaTokenCache.token;
+  }
+  const { token } = await fetchMediaToken();
+  mediaTokenCache = { token, fetchedAt: Date.now() };
+  return token;
 }
 
 export function listImportTasks(
@@ -242,6 +495,23 @@ export function getImportTaskResult(
   return request<ImportTaskResultDetail>(
     `/knowledge/${kbId}/import-tasks/${taskId}/result`,
     { auth: true }
+  );
+}
+
+/**
+ * 按需生成一种后置产物（知识总结 / 知识图解 / 思维导图）。
+ *
+ * 服务端「只生成一次」：已有成功缓存会直接返回，不会重复调模型。同步执行，
+ * 一次调用可能几十秒，调用方要给加载态。
+ */
+export function generateImportTaskArtifact(
+  kbId: number,
+  taskId: string,
+  kind: ImportTaskArtifactKind
+): Promise<ImportTaskArtifact> {
+  return request<ImportTaskArtifact>(
+    `/knowledge/${kbId}/import-tasks/${taskId}/artifacts/${kind}`,
+    { method: "POST", auth: true }
   );
 }
 
@@ -525,4 +795,32 @@ export function workflowRunStreamUrl(id: number | string): string {
 /** 运行级节点排错日志（可观测性） */
 export function getRunLogs(workflowId: number | string, runId: number): Promise<import("@/types/workflow").NodeExecutionLog[]> {
   return request<import("@/types/workflow").NodeExecutionLog[]>(`/workflows/${workflowId}/runs/${runId}/logs`, { auth: true });
+}
+
+// ── 组织与租户上下文 ──────────────────────────────────────────────────────────
+
+export interface OrgContextInfo {
+  user_id: number;
+  tenant_id: number;
+  is_superuser: boolean;
+  org_scopes: number[];
+  visibility_choices: { value: string; label: string }[];
+}
+
+export interface OrgUnitInfo {
+  id: number;
+  tenant_id: number;
+  unit_type: string;
+  name: string;
+  parent_id: number | null;
+}
+
+/** 当前用户的钥匙包（租户 / 组织 / 可见范围候选） */
+export function getOrgContext(): Promise<OrgContextInfo> {
+  return request<OrgContextInfo>("/org/context", { auth: true });
+}
+
+/** 本租户的组织列表（可见范围选择器候选） */
+export function listOrgUnits(): Promise<OrgUnitInfo[]> {
+  return request<OrgUnitInfo[]>("/org/units", { auth: true });
 }

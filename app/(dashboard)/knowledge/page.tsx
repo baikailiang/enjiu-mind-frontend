@@ -5,10 +5,13 @@ import Link from "next/link";
 import {
   BookOpen,
   FileText,
+  Lock,
+  Sparkles,
   Pencil,
   Plus,
   Search,
   Trash2,
+  Users,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -439,6 +442,31 @@ function DeleteDialog({ kb, open, onOpenChange, onDeleted }: DeleteDialogProps) 
   );
 }
 
+/** 可见性徽标：PRIVATE / SCOPE 点名出来，公开不占地方（默认态不额外标注） */
+function VisibilityBadge({ visibility }: { visibility?: string | null }) {
+  if (visibility === "PRIVATE") {
+    return (
+      <span
+        title="仅所有者可见"
+        className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-500/15 dark:text-amber-300"
+      >
+        <Lock className="h-2.5 w-2.5" aria-hidden /> 仅自己
+      </span>
+    );
+  }
+  if (visibility === "SCOPE") {
+    return (
+      <span
+        title="组织范围内可见"
+        className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-1.5 py-0.5 text-[10px] font-medium text-violet-700 dark:bg-violet-500/15 dark:text-violet-300"
+      >
+        <Users className="h-2.5 w-2.5" aria-hidden /> 组织内
+      </span>
+    );
+  }
+  return null;
+}
+
 // ── 知识库卡片 ────────────────────────────────────────────────────────────────
 
 function KbCard({
@@ -467,22 +495,26 @@ function KbCard({
       onFocus={() => prefetchKnowledgeBase(kb.id)}
       className="glass-panel glass-panel-hover group relative flex flex-col gap-4 p-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
     >
+      {/* can_manage=false（他人公开库 / 无管理权的范围库）：按钮保留占位但禁用，
+          悬停说明原因——直接藏掉会让有权限的人以为功能丢了 */}
       <div className="absolute right-2.5 top-2.5 flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
         <button
           type="button"
           onClick={actionHandler(onEdit)}
+          disabled={!kb.can_manage}
           aria-label={`编辑 ${kb.name}`}
-          title="编辑"
-          className="rounded-md p-1.5 text-slate-400 dark:text-stone-500 transition-colors hover:bg-brand-100 dark:hover:bg-brand-500/15 hover:text-brand-700 dark:hover:text-brand-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400"
+          title={kb.can_manage ? "编辑" : "没有该知识库的管理权限"}
+          className="rounded-md p-1.5 text-slate-400 dark:text-stone-500 transition-colors hover:bg-brand-100 dark:hover:bg-brand-500/15 hover:text-brand-700 dark:hover:text-brand-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-slate-300 dark:disabled:hover:text-stone-600"
         >
           <Pencil className="h-4 w-4" />
         </button>
         <button
           type="button"
           onClick={actionHandler(onDelete)}
+          disabled={!kb.can_manage}
           aria-label={`删除 ${kb.name}`}
-          title="删除"
-          className="rounded-md p-1.5 text-slate-400 dark:text-stone-500 transition-colors hover:bg-red-50 dark:hover:bg-red-500/10 hover:text-red-500 dark:hover:text-red-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
+          title={kb.can_manage ? "删除" : "没有该知识库的管理权限"}
+          className="rounded-md p-1.5 text-slate-400 dark:text-stone-500 transition-colors hover:bg-red-50 dark:hover:bg-red-500/10 hover:text-red-500 dark:hover:text-red-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-slate-300 dark:disabled:hover:text-stone-600"
         >
           <Trash2 className="h-4 w-4" />
         </button>
@@ -509,7 +541,10 @@ function KbCard({
           <FileText className="h-3.5 w-3.5 text-slate-400 dark:text-stone-500" />
           {formatCompact(kb.doc_count)} 个文档
         </span>
-        <span className="text-slate-400 dark:text-stone-500">{formatDate(kb.updated_at)}</span>
+        <span className="flex items-center gap-1.5">
+          <VisibilityBadge visibility={kb.visibility} />
+          <span className="text-slate-400 dark:text-stone-500">{formatDate(kb.updated_at)}</span>
+        </span>
       </div>
     </Link>
   );
@@ -665,17 +700,26 @@ export default function KnowledgePage() {
       {/* 标题 + 筛选行：和参考稿一致，整条工具栏收进一张玻璃卡片里，
           标题在左、作用于下方列表的筛选控件在右，不直接浮在渐变背景上 */}
       <div className="glass-panel flex flex-col gap-4 p-4 lg:flex-row lg:items-center lg:justify-between lg:p-5">
-        <div className="flex items-center gap-3">
-          {/* 图标块换成和工作流页头同一款：饱和 brand 渐变底 + 白色图标 + 内侧高光
-              （原来是浅底 brand-100 + 品牌色图标，视觉分量比工作流那块轻一档，
-              用户要求三页统一成「深底 + 白图标」） */}
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 text-white shadow-warm ring-1 ring-inset ring-white/20">
-            <BookOpen className="h-6 w-6" />
-          </div>
-          <div className="min-w-0">
+        <div className="w-fit">
+          {/* 第一行：图标块 + 标题（和工作流页头同一款：饱和 brand 渐变底 +
+              白色图标 + 内侧高光） */}
+          <div className="flex items-center gap-3">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 text-white shadow-warm ring-1 ring-inset ring-white/20">
+              <BookOpen className="h-6 w-6" />
+            </div>
             <h1 className="whitespace-nowrap text-2xl font-bold tracking-tight text-brand-800 dark:text-brand-200">
               智库空间
             </h1>
+          </div>
+          {/* 副标题胶囊：位于「图标 + 标题」整行下方（mt-4）。
+              外层块 w-fit 收缩到「图标 + 标题」的内容宽，胶囊 flex w-full
+            拉满该宽——左缘对齐图标块、右缘对齐「智库空间」文字，
+              内容居中，与上方标题区形成同宽的稳定矩形 */}
+          <div className="mt-4">
+            <span className="flex w-full items-center justify-center gap-2 rounded-full border border-brand-200/60 bg-white/70 px-4 py-1.5 text-xs font-medium tracking-wide text-slate-500 shadow-sm dark:border-brand-500/30 dark:bg-white/10 dark:text-stone-400">
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-brand-500 dark:text-brand-400" aria-hidden />
+              多模态知识沉淀
+            </span>
           </div>
         </div>
 
@@ -742,7 +786,7 @@ export default function KnowledgePage() {
             {/* 翻页时保留上一页内容并降透明度，不闪骨架屏、不跳布局 */}
             <div
               className={cn(
-                "grid grid-cols-1 gap-4 transition-opacity sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4",
+                "grid gap-4 transition-opacity [grid-template-columns:repeat(auto-fill,minmax(min(340px,100%),1fr))]",
                 listBusy && "pointer-events-none opacity-60"
               )}
             >

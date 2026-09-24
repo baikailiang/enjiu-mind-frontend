@@ -25,8 +25,9 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { WizardFormData, WizardFile, FileType, WizardControl } from "./types";
-import { fileToWizardFile, formatFileSize, ACCEPTED_FILE_TYPES, MAX_FILE_SIZES, extensionsByType, supportedExtensionCount, validateFile, validateQaFile, QA_ACCEPTED_TYPES, QA_TEMPLATE_SAMPLE, type FileValidationError } from "./utils";
+import { fileToWizardFile, formatFileSize, ACCEPTED_FILE_TYPES, MAX_FILE_SIZES, MAX_UPLOAD_FILES, extensionsByType, supportedExtensionCount, validateFile, validateQaFile, QA_ACCEPTED_TYPES, QA_TEMPLATE_SAMPLE, type FileValidationError } from "./utils";
 import { UrlConfig } from "./url-config";
+import { VisibilityPicker } from "./visibility-picker";
 
 export type InputMode = "file" | "url" | "qa";
 
@@ -204,6 +205,16 @@ function FileIcon({ type }: { type: FileType }) {
 }
 
 /**
+ * 问答对说明里「问题 / 答案」这两个关键词的写法。
+ *
+ * 出现的地方（TXT 标题、TXT 正文、Excel 正文、Excel 表头示例）全部用它，
+ * 保证同款样式：品牌色 + 加粗。关键词自己就够醒目，所以各处不再用
+ * 「/」「、」「|」这类连接符号把它们串起来。
+ */
+const QA_KEYWORD_CLASS =
+  "font-semibold text-brand-700 dark:text-brand-300";
+
+/**
  * 问答对文档的写法说明。
  *
  * 必须放在「选文件之前」就能看到的位置：用户手上那份表长什么样，直接决定导入能不能
@@ -226,14 +237,28 @@ function QaDocGuide() {
 
   const rules = [
     {
+      key: "txt",
       icon: <FileCode className="mt-0.5 h-4 w-4 shrink-0 text-brand-600 dark:text-brand-300" />,
-      title: "TXT：问题 / 答案 两段式",
-      body: "以「问题：」起头写问题，可以写多行；写完另起一行，以「答案：」起头写答案，同样可以多行。每组之间有没有空行都可以。",
+      title: (
+        <>TXT：<span className={QA_KEYWORD_CLASS}>问题</span> <span className={QA_KEYWORD_CLASS}>答案</span> 两段式</>
+      ),
+      body: (
+        <div className="space-y-1">
+          <p>一行以「<span className={QA_KEYWORD_CLASS}>问题：</span>」起头写问题，下一行以「<span className={QA_KEYWORD_CLASS}>答案：</span>」起头写答案。</p>
+          <p>一处写不完就换行接着写；一组写完直接写下一组，中间不用空行。</p>
+        </div>
+      ),
     },
     {
+      key: "table",
       icon: <Table2 className="mt-0.5 h-4 w-4 shrink-0 text-brand-600 dark:text-brand-300" />,
       title: "Excel / CSV：两列",
-      body: "第一列问题、第二列答案，可以有「问题 | 答案」表头行；一个工作簿里的多个工作表会全部导入。",
+      body: (
+        <div className="space-y-1">
+          <p>第一列写<span className={QA_KEYWORD_CLASS}>问题</span>，第二列写<span className={QA_KEYWORD_CLASS}>答案</span>；也可以带「<span className={QA_KEYWORD_CLASS}>问题</span> <span className={QA_KEYWORD_CLASS}>答案</span>」表头行。</p>
+          <p>一个工作簿里的多个工作表会全部导入。</p>
+        </div>
+      ),
     },
   ];
 
@@ -248,7 +273,7 @@ function QaDocGuide() {
 
       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
         {rules.map((rule) => (
-          <div key={rule.title} className="glass-inset flex items-start gap-2 p-3">
+          <div key={rule.key} className="glass-inset flex items-start gap-2 p-3">
             {rule.icon}
             <div className="space-y-1">
               <p className="text-[13px] font-medium text-slate-700 dark:text-stone-200">
@@ -346,7 +371,7 @@ function WizardFileList({
   if (files.length === 0) return null;
   return (
     <div className="space-y-2">
-      <p className="text-xs text-slate-500 dark:text-stone-400">已添加 {files.length} 个文件</p>
+      <p className="text-xs text-slate-500 dark:text-stone-400">已添加 {files.length} / {MAX_UPLOAD_FILES} 个文件</p>
       <div className="max-h-48 space-y-2 overflow-y-auto pr-1">
         {files.map((file) => (
           <div key={file.id} className="glass-inset flex items-center gap-3 p-2.5">
@@ -390,7 +415,7 @@ function RejectedFileList({
   if (errors.length === 0) return null;
   return (
     <div className="space-y-2">
-      <p className="text-xs text-red-500 dark:text-red-400">{errors.length} 个文件被拒绝</p>
+      <p className="text-xs text-red-500 dark:text-red-400">{errors.length} 个文件未添加</p>
       <div className="max-h-48 space-y-2 overflow-y-auto pr-1">
         {errors.map((err, idx) => (
           <div
@@ -453,6 +478,8 @@ function ModeButton({
 export function StepInput({ control, setValue, mode, onModeChange }: StepInputProps) {
   const files = useWatch({ control, name: "files" });
   const url = useWatch({ control, name: "url" });
+  const visibility = useWatch({ control, name: "visibility" });
+  const visibilityScopeId = useWatch({ control, name: "visibilityScopeId" });
   const [rejectedFiles, setRejectedFiles] = useState<FileValidationError[]>([]);
 
   useEffect(() => {
@@ -479,14 +506,24 @@ export function StepInput({ control, setValue, mode, onModeChange }: StepInputPr
     if (!fileList) return;
     const newFiles: WizardFile[] = [];
     const newErrors: FileValidationError[] = [];
+    // 一次最多 MAX_UPLOAD_FILES 个：已经加满后多出来的部分不收，逐个说明原因
+    let room = Math.max(0, MAX_UPLOAD_FILES - files.length);
 
     for (const file of Array.from(fileList)) {
+      if (room === 0) {
+        newErrors.push({
+          fileName: file.name,
+          reason: `一次最多上传 ${MAX_UPLOAD_FILES} 个文件，本次没有添加`,
+        });
+        continue;
+      }
       const error = validate(file);
       if (error) {
         newErrors.push(error);
         continue;
       }
       newFiles.push(await fileToWizardFile(file));
+      room -= 1;
     }
 
     if (newFiles.length > 0) {
@@ -542,7 +579,7 @@ export function StepInput({ control, setValue, mode, onModeChange }: StepInputPr
         <>
           <UploadZone
             accept={ACCEPTED_FILE_TYPES}
-            hint="可一次混传多种类型，系统按文件类型自动选择解析方式"
+            hint={`可一次混传多种类型，系统按文件类型自动选择解析方式；一次最多 ${MAX_UPLOAD_FILES} 个文件`}
             onFiles={handleFiles}
           />
 
@@ -559,7 +596,7 @@ export function StepInput({ control, setValue, mode, onModeChange }: StepInputPr
         <>
           <UploadZone
             accept={QA_ACCEPTED_TYPES}
-            hint="支持 TXT / Excel / CSV；可一次上传多个文件"
+            hint={`支持 TXT / Excel / CSV；一次最多 ${MAX_UPLOAD_FILES} 个文件`}
             onFiles={handleFiles}
           />
 
@@ -586,6 +623,20 @@ export function StepInput({ control, setValue, mode, onModeChange }: StepInputPr
           />
           <UrlConfig control={control} setValue={setValue} />
         </div>
+      )}
+
+      {/* 可见范围：仅对文件上传生效（网页抓取跟随知识库设置）。
+          默认全校公开 = 升级前行为；选组织时组织列表来自 /org/units */}
+      {mode === "file" && (
+        <VisibilityPicker
+          value={visibility}
+          scopeId={visibilityScopeId}
+          onChange={(next, nextScope, nextScopeType) => {
+            setValue("visibility", next, { shouldValidate: true });
+            setValue("visibilityScopeId", nextScope, { shouldValidate: true });
+            setValue("visibilityScopeType", nextScopeType ?? null);
+          }}
+        />
       )}
     </div>
   );

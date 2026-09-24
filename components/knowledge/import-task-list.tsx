@@ -3,12 +3,14 @@
 import { useCallback, useEffect, useState, useTransition } from "react";
 import {
   AlertCircle,
+  BookMarked,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   FileSearch,
   FileText,
   Loader2,
+  Network,
   Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -20,6 +22,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { ImportTaskDetailDialog } from "@/components/knowledge/import-task-detail";
+import { KnowledgeDialog } from "@/components/knowledge/knowledge-dialog";
 import {
   Tooltip,
   TooltipContent,
@@ -29,7 +32,12 @@ import {
 import { ApiError, deleteImportTask, listImportTasks } from "@/lib/api";
 import { formatFileSize } from "@/components/knowledge/add-data-wizard/utils";
 import { cn } from "@/lib/utils";
-import { isImportTaskRunning, type ImportTask, type ImportTaskStage } from "@/types/knowledge";
+import {
+  isImportTaskRunning,
+  type ImportTask,
+  type ImportTaskStage,
+  type KgResultSummary,
+} from "@/types/knowledge";
 
 const PAGE_SIZE = 10;
 /** 存在未完成任务时的轮询间隔（毫秒） */
@@ -88,13 +96,176 @@ const STAGE_LABELS: Record<ImportTaskStage, string> = {
   chunking: "切分内容",
   embedding: "生成向量",
   indexing: "写入索引",
+  summarizing: "生成知识概览",
+  graph_building: "构建知识图谱",
   success: "已完成",
   failed: "导入失败",
 };
 
+/**
+ * 知识图谱状态小标识：只在任务结束时跟在「已完成」旁边显示。
+ * - built：图谱已构建（悬停可看节点/关系数）
+ * - failed：图谱构建失败（悬停看原因）；导入本身仍是成功的，用中性色而非红色
+ * - disabled：服务端关闭了图谱构建，只在悬停详情里说明，不占行内空间
+ */
+function KgTag({ kg }: { kg: KgResultSummary }) {
+  if (kg.status === "built") {
+    return (
+      <span
+        className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"
+        title={`知识图谱已构建：${kg.node_count ?? 0} 个实体、${kg.edge_count ?? 0} 条关系`}
+      >
+        <Network className="h-3 w-3" aria-hidden />
+        图谱
+      </span>
+    );
+  }
+  if (kg.status === "failed") {
+    return (
+      <span
+        className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-700 dark:bg-amber-500/15 dark:text-amber-300"
+        title={kg.error ?? "知识图谱构建失败"}
+      >
+        <Network className="h-3 w-3" aria-hidden />
+        图谱失败
+      </span>
+    );
+  }
+  return null;
+}
+
+/**
+ * 服务端错误信息 -> 用户友好的原因摘要 + 建议动作。
+ *
+ * 后端 error_message 常带异常类名与堆栈细节（如
+ * "MilvusException: <MilvusException: (code=2, message=Fail connecting...)"），
+ * 直接展示对使用者是噪声。按特征归类成一句人话 + 该怎么办；
+ * 特征都匹配不上时做「首行 + 去异常类名」的保守清洗，不编造原因。
+ */
+const FAILURE_PATTERNS: {test: RegExp; title: string; hint: string}[] = [
+  {
+    test: /milvus|向量库|Fail connecting to server/i,
+    title: "向量数据库连接失败",
+    hint: "正文解析与切分已完成；请联系管理员检查 Milvus 服务后重试导入。",
+  },
+  {
+    test: /embedding|向量化服务|EMBEDDING_/i,
+    title: "向量化服务不可用",
+    hint: "请联系管理员检查向量模型服务状态，或稍后重新导入。",
+  },
+  {
+    test: /模型中心|大语言模型|没有可用的大模型/i,
+    title: "AI 模型未配置",
+    hint: "请到「模型中心 → 深度思考」登记并启用一个模型后重试。",
+  },
+  {
+    test: /解析超时|SoftTimeLimit/i,
+    title: "文件解析超时",
+    hint: "文件较大或内容复杂，请尝试拆分后分批导入。",
+  },
+  {
+    test: /问答对|qa pairs|无法识别问答/i,
+    title: "问答对文档格式有误",
+    hint: "请检查问答对模板格式后重新导入。",
+  },
+  {
+    test: /Password authentication|password|认证失败/i,
+    title: "存储服务认证失败",
+    hint: "请联系管理员检查存储服务配置。",
+  },
+  {
+    test: /No such file|文件不存在|原始文件不存在/i,
+    title: "原文件已丢失",
+    hint: "请删除本条记录后重新上传。",
+  },
+  {
+    test: /GPU|out of memory|CUDA/i,
+    title: "解析资源不足",
+    hint: "服务器资源紧张，请稍后重试或拆小文件。",
+  },
+  {
+    // 本地模型缓存缺失且无法联网下载（docling 布局/公式模型走 HuggingFace Hub）
+    test: /LocalEntryNotFoundError|cannot find the requested files|local cache/i,
+    title: "解析模型未就绪",
+    hint: "服务器本地缺少解析模型且无法联网下载；请检查服务器网络后重试，或联系管理员预下载模型。",
+  },
+  {
+    test: /huggingface|hf_endpoint|couldn't connect|connection error.*hub/i,
+    title: "模型下载网络异常",
+    hint: "服务器无法访问模型仓库；请检查网络或联系管理员配置镜像。",
+  },
+  {
+    // 裸 TypeError（如内部参数不匹配）：系统程序错误，非用户可操作
+    test: /\bTypeError\b/,
+    title: "系统内部处理异常",
+    hint: "导入过程中程序出现内部错误；请重新导入一次，若仍失败请联系管理员并提供文件名。",
+  },
+];
+
+/** 保守清洗：去掉异常类名前缀、压缩空白、截首行 */
+function sanitizeRawError(message: string): string {
+  const firstLine = (message || "").split("\n")[0].trim();
+  return (
+    firstLine
+      .replace(/^[\w.]+(?:Error|Exception)[::]\s*/g, "")
+      .replace(/^<[^>]+>[:]?\s*/, "")
+      .slice(0, 120) || "未知错误"
+  );
+}
+
+function classifyFailure(message: string): {title: string; hint: string} {
+  for (const pattern of FAILURE_PATTERNS) {
+    if (pattern.test.test(message)) {
+      return {title: pattern.title, hint: pattern.hint};
+    }
+  }
+  return {title: "导入失败", hint: sanitizeRawError(message)};
+}
+
+/**
+ * 运行中任务的平滑进度显示。
+ *
+ * 后端只在阶段边界上报（10→15→35→…跳变），两次上报之间前端做本地插值，
+ * 让数字与进度条连续增长：
+ * - 落后服务端目标时快速追赶（每秒走完差距的一半，约 2 秒收敛）；
+ * - 追平后向「目标 +18、封顶 95」的软上限缓慢爬行（每秒约 3% 差距），
+ *   服务端长时间不更新就停在软上限等待——绝不虚报到 100；
+ * - 服务端目标回退（任务重试）时立即贴回真实值。
+ */
+function useSmoothProgress(task: ImportTask): number {
+  const target = Math.max(0, Math.min(100, task.progress));
+  const [displayed, setDisplayed] = useState(target);
+
+  useEffect(() => {
+    // 目标变化：后跳（重试）立即回贴；前跳交给定时器渐进追赶
+    setDisplayed((prev) => (target < prev ? target : prev));
+  }, [target]);
+
+  useEffect(() => {
+    if (!isImportTaskRunning(task.status)) return;
+    const timer = setInterval(() => {
+      setDisplayed((prev) => {
+        if (prev < target) {
+          const next = prev + (target - prev) * 0.5;
+          return next >= target ? target : next;
+        }
+        const ceiling = Math.min(target + 18, 95);
+        if (prev >= ceiling) return prev;
+        const next = prev + Math.max(0.15, (ceiling - prev) * 0.03);
+        return Math.min(next, ceiling);
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [target, task.status]);
+
+  // 已结束的任务直接显示真实值
+  return isImportTaskRunning(task.status) ? displayed : target;
+}
+
 function StatusCell({ task }: { task: ImportTask }) {
+  const smoothProgress = useSmoothProgress(task);
   if (isImportTaskRunning(task.status)) {
-    const progress = Math.max(0, Math.min(100, task.progress));
+    const progress = Math.round(smoothProgress);
     const label = task.stage_message || STAGE_LABELS[task.current_stage] || "导入中";
     return (
       <div className="min-w-0 space-y-1">
@@ -104,24 +275,48 @@ function StatusCell({ task }: { task: ImportTask }) {
           <span className="shrink-0 tabular-nums text-xs text-brand-500 dark:text-brand-400">{progress}%</span>
         </div>
         <div className="h-1 w-full overflow-hidden rounded-full bg-brand-100 dark:bg-brand-500/15" aria-label={`进度 ${progress}%`}>
-          <div className="h-full rounded-full bg-brand-500 transition-[width]" style={{ width: `${progress}%` }} />
+          <div
+            className="h-full rounded-full bg-brand-500 transition-[width] duration-1000 ease-linear"
+            style={{ width: `${smoothProgress}%` }}
+          />
         </div>
       </div>
     );
   }
   if (task.status === "success") {
+    const kg = task.result?.kg;
+    // 解析成功 ≠ 内容进了向量库：没进的时候要标出来，别让用户以为「完全成功」
+    // （旧任务的 result 里没有 indexed 字段，只有明确为 false 才提示）
+    if (task.result?.indexed === false) {
+      return (
+        <span
+          className="flex items-center gap-1.5 text-sm text-amber-700 dark:text-amber-300"
+          title={task.result.warning ?? "未向量化：正文没有写进向量库，检索时不会命中"}
+        >
+          <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-500 dark:text-amber-400" aria-hidden />
+          已完成 · 未向量化
+          {kg && <KgTag kg={kg} />}
+        </span>
+      );
+    }
     return (
       <span className="flex items-center gap-1.5 text-sm text-slate-700 dark:text-stone-200">
         <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />
         已完成
+        {kg && <KgTag kg={kg} />}
       </span>
     );
   }
+  // 失败：展示归类后的人话原因与建议动作；原始技术错误收进详情弹窗
+  const reason = classifyFailure(task.error_message || "");
   return (
-      <span className="flex items-center gap-1.5 text-sm text-rose-600 dark:text-rose-300">
-        <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden />
-        导入失败
-      </span>
+    <span
+      className="flex min-w-0 items-center gap-1.5 text-sm text-rose-600 dark:text-rose-300"
+      title={reason.hint}
+    >
+      <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden />
+      <span className="truncate">{reason.title}</span>
+    </span>
   );
 }
 
@@ -212,6 +407,8 @@ export function ImportTaskList({
   const [error, setError] = useState<string | null>(null);
   const [deletingTask, setDeletingTask] = useState<ImportTask | null>(null);
   const [detailTask, setDetailTask] = useState<ImportTask | null>(null);
+  /** 知识解读弹窗（独立于结果详情）：概览 + 按需生成的知识总结/图解/导图 */
+  const [summaryTask, setSummaryTask] = useState<ImportTask | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
   // 新提交的任务在第一页，回到首页再刷新
@@ -312,7 +509,20 @@ export function ImportTaskList({
         {items.map((task) => (
           <li
             key={task.task_id}
-            className={cn(GRID_COLS, "group/row px-3 py-2.5 transition-colors hover:bg-white/60 dark:hover:bg-white/10")}
+            className={cn(GRID_COLS, "group/row cursor-pointer px-3 py-2.5 transition-colors hover:bg-white/60 dark:hover:bg-white/10")}
+            onClick={() => {
+              // 点击条目即看详情（知识概览 / 产物清单）；操作列按钮
+              // 的 onClick 已 stopPropagation，不会冒泡到这里重复触发
+              if (!isImportTaskRunning(task.status)) setDetailTask(task);
+            }}
+            role="button"
+            tabIndex={0}
+            aria-label={`查看 ${task.filename} 的详情`}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                if (!isImportTaskRunning(task.status)) setDetailTask(task);
+              }
+            }}
           >
             <div className="flex min-w-0 items-center gap-2">
               <FileText className="h-4 w-4 shrink-0 text-slate-400 dark:text-stone-500" />
@@ -321,8 +531,11 @@ export function ImportTaskList({
                   {task.filename}
                 </p>
                 {task.status === "failed" && task.error_message && (
-                  <p className="truncate text-xs text-rose-500 dark:text-rose-400" title={task.error_message}>
-                    {task.error_message}
+                  <p
+                    className="truncate text-xs text-slate-400 dark:text-stone-500"
+                    title={classifyFailure(task.error_message).hint}
+                  >
+                    {classifyFailure(task.error_message).hint}
                   </p>
                 )}
               </div>
@@ -340,36 +553,62 @@ export function ImportTaskList({
               {formatDateTime(task.created_at)}
             </span>
 
-            {/* 操作列：后面加操作往这里追加按钮即可，列宽跟着 GRID_COLS 调。
-                这一列有表头，所以按钮常显（只是压低对比度），不做 hover 才出现——
-                否则没悬停的行下面会是一片空白。图标含义用 Tooltip 提示。 */}
-            <div className="flex items-center justify-end gap-0.5">
+            {/* 操作列：统一 28px 图标按钮组（icon-only 杜绝窄列折行）。
+                三个动作同一几何语言、各自带语义色软底——知识解读 amber /
+                详情 brand / 删除 red，视觉分量一致；按压有缩放反馈，
+                按钮语义由 aria-label + Tooltip 承载。 */}
+            <div className="flex items-center justify-end gap-1">
               <TooltipProvider delayDuration={200}>
-                {/* 结果详情只对已结束的任务开放：在途任务没有可展示的产物 */}
+                {/* 只要导入成功就给入口：知识总结 / 图解 / 导图是按需生成的，
+                    不依赖概览是否生成成功，所以这里不再要求 task.summary */}
+                {task.status === "success" && (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setSummaryTask(task);
+                        }}
+                        aria-label={`查看 ${task.filename} 的知识解读`}
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-amber-100/90 text-amber-700 transition-all duration-150 hover:bg-amber-200 hover:shadow-sm active:scale-[0.92] dark:bg-amber-500/20 dark:text-amber-300 dark:hover:bg-amber-500/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                      >
+                        <BookMarked className="h-4 w-4" aria-hidden />
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent side="top">知识解读</TooltipContent>
+                  </Tooltip>
+                )}
                 {!isImportTaskRunning(task.status) && (
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <button
                         type="button"
-                        onClick={() => setDetailTask(task)}
-                        aria-label={`查看 ${task.filename} 的结果详情`}
-                        className="rounded-md p-1.5 text-slate-300 dark:text-stone-600 transition-colors hover:bg-brand-50 dark:hover:bg-brand-500/15 hover:text-brand-600 dark:hover:text-brand-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-300 dark:focus-visible:ring-brand-400/40 group-hover/row:text-slate-400 dark:group-hover/row:text-stone-500"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setDetailTask(task);
+                        }}
+                        aria-label={`查看 ${task.filename} 的解析结果`}
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-brand-50 text-brand-600 transition-all duration-150 hover:bg-brand-100 active:scale-[0.92] dark:bg-brand-500/15 dark:text-brand-300 dark:hover:bg-brand-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400"
                       >
-                        <FileSearch className="h-4 w-4" />
+                        <FileSearch className="h-4 w-4" aria-hidden />
                       </button>
                     </TooltipTrigger>
-                    <TooltipContent side="top">查看结果详情</TooltipContent>
+                    <TooltipContent side="top">解析结果</TooltipContent>
                   </Tooltip>
                 )}
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <button
                       type="button"
-                      onClick={() => setDeletingTask(task)}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setDeletingTask(task);
+                      }}
                       aria-label={`删除 ${task.filename}`}
-                      className="rounded-md p-1.5 text-slate-300 dark:text-stone-600 transition-colors hover:bg-red-50 dark:hover:bg-red-500/10 hover:text-red-500 dark:hover:text-red-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 group-hover/row:text-slate-400 dark:group-hover/row:text-stone-500"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-red-50 text-red-500 transition-all duration-150 hover:bg-red-100 active:scale-[0.92] dark:bg-red-500/15 dark:text-red-300 dark:hover:bg-red-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
                     >
-                      <Trash2 className="h-4 w-4" />
+                      <Trash2 className="h-4 w-4" aria-hidden />
                     </button>
                   </TooltipTrigger>
                   <TooltipContent side="top">删除导入记录</TooltipContent>
@@ -422,6 +661,14 @@ export function ImportTaskList({
         task={detailTask}
         onOpenChange={(v) => {
           if (!v) setDetailTask(null);
+        }}
+      />
+
+      <KnowledgeDialog
+        kbId={kbId}
+        task={summaryTask}
+        onOpenChange={(v) => {
+          if (!v) setSummaryTask(null);
         }}
       />
     </div>

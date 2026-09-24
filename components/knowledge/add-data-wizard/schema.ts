@@ -64,6 +64,12 @@ export const wizardSchema = z
     overlapTime: z.number().min(0).max(60).default(5),
     segmentLength: z.number().min(100).max(2000).default(512),
     overlapChars: z.number().min(0).max(200).default(50),
+    // 知识图谱开关：默认关。开启时提交 enable_kg: true
+    enableKg: z.boolean().default(false),
+    // 可见范围：默认全校公开（升级前行为）；SCOPE 必须带 visibilityScopeId
+    visibility: z.enum(["PUBLIC_TENANT", "SCOPE", "PRIVATE"]).default("PUBLIC_TENANT"),
+    visibilityScopeId: z.number().nullable().default(null),
+    visibilityScopeType: z.string().nullable().default(null),
   })
   .refine((data) => data.files.length > 0 || data.url.trim().length > 0, {
     message: "请至少上传一个文件或输入一个网页链接",
@@ -73,6 +79,14 @@ export const wizardSchema = z
   // 没配完——挡在提交之前，别让任务跑到后端才失败。两种需要可能同时成立，
   // 提示语按实际需要生成，别让用户猜到底缺在哪
   .superRefine((data, ctx) => {
+    // 指定组织可见但没选组织：挡在提交之前
+    if (data.visibility === "SCOPE" && !data.visibilityScopeId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["visibilityScopeId"],
+        message: "请选择可见的组织（部门 / 班级）",
+      });
+    }
     const deepImage = data.advanced.imageParse.length > 0;
     const deepVideo =
       data.files.some((f) => f.type === "video") && data.advanced.videoMode === "deep";
@@ -121,4 +135,8 @@ export const defaultValues: WizardFormData = {
   overlapTime: 5,
   segmentLength: 512,
   overlapChars: 50,
+  enableKg: false,
+  visibility: "PUBLIC_TENANT",
+  visibilityScopeId: null,
+  visibilityScopeType: null,
 };

@@ -4,6 +4,7 @@
  * 深度调试与日志面板（可观测性核心 UI）：
  * - 执行时间轴：按 sequence 展示节点状态（绿/红/灰/琥珀）
  * - 实时日志：node.log 事件流式控制台（批量缓冲渲染，高压不卡顿）
+ * - 运行历史：历次运行列表 + 节点明细 + 同输入重跑（补齐「执行 → 查看历史 → 重跑」闭环）
  * - 节点详情抽屉：【输入参数】【输出结果】【排错诊断】三 Tab（失败自动定位诊断）
  */
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -24,6 +25,7 @@ import {
 } from "lucide-react";
 import { useWorkflowStore } from "@/components/workflow/store";
 import { nodeMeta } from "@/components/workflow/constants";
+import RunHistoryPanel from "@/components/workflow/RunHistoryPanel";
 import type { RunNodeState } from "@/types/workflow";
 
 // ---------------- JSON 树 ----------------
@@ -259,9 +261,15 @@ function StepLogList({ logs }: { logs: { ts: number; level: string; message: str
 }
 
 // ---------------- 主面板 ----------------
-export default function DebugPanel() {
+export interface DebugPanelProps {
+  /** 用某次运行的输入重跑（运行历史 Tab 用；不传则不显示「重跑」按钮） */
+  onRerun?: (inputs: Record<string, unknown>) => void;
+}
+
+export default function DebugPanel({ onRerun }: DebugPanelProps = {}) {
   const debugOpen = useWorkflowStore((s) => s.debugOpen);
   const setDebugOpen = useWorkflowStore((s) => s.setDebugOpen);
+  const workflowId = useWorkflowStore((s) => s.workflowId);
   const runStatus = useWorkflowStore((s) => s.runStatus);
   const runInfo = useWorkflowStore((s) => s.runInfo);
   const nodeStates = useWorkflowStore((s) => s.nodeStates);
@@ -270,7 +278,7 @@ export default function DebugPanel() {
   const answerText = useWorkflowStore((s) => s.answerText);
   const selectedLogNodeId = useWorkflowStore((s) => s.selectedLogNodeId);
   const setSelectedLogNode = useWorkflowStore((s) => s.setSelectedLogNode);
-  const [view, setView] = useState<"timeline" | "logs">("timeline");
+  const [view, setView] = useState<"timeline" | "logs" | "history">("timeline");
   const [expanded, setExpanded] = useState(true);
   const logBoxRef = useRef<HTMLDivElement>(null);
 
@@ -340,6 +348,13 @@ export default function DebugPanel() {
           >
             实时日志
           </button>
+          <button
+            type="button"
+            onClick={() => setView("history")}
+            className={`px-2 py-0.5 text-[10px] ${view === "history" ? "bg-brand-600 dark:bg-brand-700 text-white" : "text-slate-500 dark:text-stone-400"}`}
+          >
+            运行历史
+          </button>
         </div>
         <button type="button" onClick={() => setExpanded((v) => !v)} className="flex h-6 w-6 items-center justify-center rounded-lg text-slate-400 dark:text-stone-500 hover:bg-slate-100 dark:hover:bg-white/10">
           {expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
@@ -368,7 +383,7 @@ export default function DebugPanel() {
                 <TimelineRow key={id} nodeId={id} onOpen={(nid) => setSelectedLogNode(nid)} />
               ))}
             </div>
-          ) : (
+          ) : view === "logs" ? (
             <div ref={logBoxRef} className="h-full max-h-56 overflow-y-auto rounded-xl bg-slate-900 p-2 font-mono text-[10px] leading-4">
               {liveLogs.length === 0 && <p className="py-4 text-center text-slate-500 dark:text-stone-400">暂无日志（试运行时实时输出每一步打点）</p>}
               {liveLogs.map((l, i) => (
@@ -382,6 +397,8 @@ export default function DebugPanel() {
                 </div>
               ))}
             </div>
+          ) : (
+            <RunHistoryPanel workflowId={workflowId} onRerun={onRerun} />
           )}
         </div>
       )}

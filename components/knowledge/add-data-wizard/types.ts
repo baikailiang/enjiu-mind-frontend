@@ -136,5 +136,16 @@ export interface WizardFormData {
   overlapTime: number;
   segmentLength: number;
   overlapChars: number;
+  /**
+   * 构建知识图谱：向量化完成后用大模型抽取产教融合实体与关系。
+   * 默认关闭；开启后提交的 config 带上 enable_kg: true（键名与后端能力清单一致）。
+   */
+  enableKg: boolean;
+  /** 本次上传的可见范围：PUBLIC_TENANT / SCOPE / PRIVATE，默认全校公开（旧行为） */
+  visibility: string;
+  /** visibility=SCOPE 时的范围组织 id */
+  visibilityScopeId: number | null;
+  /** visibility=SCOPE 时的范围组织类型（college/department/class/team） */
+  visibilityScopeType: string | null;
 }
 

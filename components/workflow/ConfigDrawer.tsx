@@ -1,16 +1,21 @@
 "use client";
 
 /**
- * 右侧节点配置抽屉（Radix Dialog 实现 Sheet 效果）。
- * 头部：节点改名 + 类型徽标；底部：单节点试跑。
+ * 右侧节点参数面板。
+ *
+ * 用 Radix Dialog 的**非模态**模式（`modal={false}` + 不渲染 Overlay + 不 Portal）：
+ * 它不再是一层带全屏遮罩的弹窗，而是**页面右侧的一块常驻面板** —— 画布不被遮住、
+ * 随时可点可拖，面板本身用右上角的 × 或 Esc 关掉。
+ *
+ * 之所以从「模态弹窗」改过来：带遮罩时单击节点会糊住整个画布，
+ * 想复制粘贴（Ctrl+C/V）或接着点别的节点都被打断。
  */
 import * as Dialog from "@radix-ui/react-dialog";
-import { FlaskConical, Loader2, X } from "lucide-react";
+import { CircleAlert, CircleCheck, FlaskConical, Loader2, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useWorkflowStore } from "@/components/workflow/store";
-import { nodeMeta } from "@/components/workflow/constants";
+import { isNodeConfigured, nodeMeta, START_TRIGGER_OPTIONS, startTriggerOf } from "@/components/workflow/constants";
 import { nodeOutputVariables } from "@/components/workflow/dsl-vars";
-import { Label, TextInput } from "@/components/workflow/controls";
 import {
   AggregatorPanel,
   AnswerPanel,
@@ -121,78 +126,154 @@ export default function ConfigDrawer() {
     }
   };
 
+  // 关掉时整块不渲染：它是页面右侧的一个 flex 兄弟节点，不占位就不会留空隙
+  if (!open) return null;
+
   if (!node) {
     return (
-      <Dialog.Root open={open} onOpenChange={setOpen}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-40 bg-slate-900/20 backdrop-blur-sm dark:bg-black/60" />
-          <Dialog.Content className="fixed right-0 top-0 z-50 h-full w-[400px] bg-white shadow-2xl outline-none dark:bg-stone-800">
-            <div className="flex h-full items-center justify-center text-sm text-slate-400 dark:text-stone-500">未选中节点</div>
-          </Dialog.Content>
-        </Dialog.Portal>
+      <Dialog.Root open={open} onOpenChange={setOpen} modal={false}>
+        <Dialog.Content asChild>
+          <aside className="relative z-40 flex h-full w-[420px] shrink-0 flex-col border-l border-slate-200 bg-white dark:border-white/10 dark:bg-[#1c1714]">
+            <Dialog.Title className="sr-only">节点参数</Dialog.Title>
+            <div className="flex flex-1 items-center justify-center text-sm text-slate-400 dark:text-stone-500">
+              未选中节点
+            </div>
+          </aside>
+        </Dialog.Content>
       </Dialog.Root>
     );
   }
 
   const meta = nodeMeta(node.data.nodeType);
   const Icon = meta.icon;
+  const configured = isNodeConfigured(node.data.nodeType, node.data.data);
+  const hasResult = Boolean(runError || testResult);
+  const resultOk = testResult?.status === "succeeded";
+  const closeResult = () => {
+    setTestResult(null);
+    setRunError(null);
+  };
 
   return (
-    <Dialog.Root open={open} onOpenChange={setOpen}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-slate-900/20 dark:bg-black/60 backdrop-blur-sm" />
-        <Dialog.Content className="fixed right-0 top-0 z-50 flex h-full w-[400px] flex-col bg-white shadow-2xl outline-none dark:bg-stone-800">
-          <header className="flex items-center gap-2 border-b border-slate-100 dark:border-white/10 px-4 py-3">
-            <span className={`flex h-7 w-7 items-center justify-center rounded-lg ${meta.iconClass}`}>
-              <Icon className="h-4 w-4" />
-            </span>
-            <span className="text-xs text-slate-400 dark:text-stone-500">{meta.label}</span>
-            <div className="flex-1" />
-            <Dialog.Close className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 dark:text-stone-500 hover:bg-slate-100 dark:hover:bg-white/10">
-              <X className="h-4 w-4" />
-            </Dialog.Close>
+    <Dialog.Root open={open} onOpenChange={setOpen} modal={false}>
+      <Dialog.Content asChild onOpenAutoFocus={(e) => e.preventDefault()}>
+        <aside className="relative z-40 flex h-full w-[420px] shrink-0 flex-col border-l border-slate-200 bg-white dark:border-white/10 dark:bg-[#1c1714]">
+          <Dialog.Title className="sr-only">节点参数：{node.data.title}</Dialog.Title>
+          {/* 头部 = 节点身份 + 主操作。
+              节点名就地可改：原先名字是正文里一个单独的「节点名称」输入框，头部只剩一个
+              类型标签，看半天不知道自己在改哪个节点；现在名字回到头部当标题用。
+              「试跑」做成头部右侧的按钮 —— 头部不滚动，任何时候都点得到，
+              不再是一个占满整行、看起来像状态条的横条。 */}
+          <header className="border-b border-slate-100 px-5 py-4 dark:border-white/10">
+            <div className="flex items-center gap-2">
+              <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${meta.iconClass}`}>
+                <Icon className="h-[18px] w-[18px]" />
+              </span>
+              <input
+                className="min-w-0 flex-1 rounded-lg border border-transparent bg-transparent px-1.5 py-1 text-base font-semibold text-slate-800 outline-none transition hover:border-slate-200 focus:border-brand-400 focus:bg-white dark:text-stone-100 dark:hover:border-white/10 dark:focus:border-brand-400 dark:focus:bg-white/5"
+                value={node.data.title}
+                onChange={(e) => renameNode(node.id, e.target.value)}
+                placeholder="节点名称"
+                aria-label="节点名称"
+              />
+              <button
+                type="button"
+                onClick={runSingleNode}
+                disabled={testing}
+                className="flex shrink-0 items-center gap-1.5 rounded-lg border border-brand-200 bg-brand-50 px-3.5 py-2 text-[13px] font-medium text-brand-700 shadow-sm transition hover:bg-brand-100 disabled:opacity-60 dark:border-brand-400/30 dark:bg-brand-500/15 dark:text-brand-300 dark:hover:bg-brand-500/25"
+              >
+                {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FlaskConical className="h-3.5 w-3.5" />}
+                {testing ? "试跑中" : "试跑"}
+              </button>
+              <Dialog.Close className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-600 dark:text-stone-500 dark:hover:bg-white/10 dark:hover:text-stone-300">
+                <X className="h-4 w-4" />
+              </Dialog.Close>
+            </div>
+            {/* 类型 + 配置状态：和节点卡片上的「未配置」徽标同一判据（isNodeConfigured） */}
+            <div className="mt-1.5 flex items-center gap-1.5 pl-10">
+              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-500 dark:bg-white/5 dark:text-stone-400">
+                {meta.label}
+              </span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-xs font-medium ${
+                  configured
+                    ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"
+                    : "bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300"
+                }`}
+              >
+                {configured ? "已配置" : "待配置"}
+              </span>
+            </div>
           </header>
 
-          <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
-            <div>
-              <Label>节点名称</Label>
-              <TextInput value={node.data.title} onChange={(title) => renameNode(node.id, title)} />
-            </div>
-            {Panel ? <Panel data={node.data.data} onChange={(patch) => updateNodeData(node.id, patch)} sources={sources} /> : null}
+          <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
+            {Panel ? (
+              <Panel
+                data={node.data.data}
+                onChange={(patch) => {
+                  updateNodeData(node.id, patch);
+                  // 开始节点选定触发方式的瞬间（trigger 从「未选」变为具体值）：节点名若还是
+                  // 默认的「开始」，同步改成触发方式名（用户输入 等）—— 画布卡片页眉标题、
+                  // 这里的节点名输入框、变量引用列表三处保持一致，画布上不再出现「开始」。
+                  // 节点名已被用户改过时不覆盖；之后仍可像其它节点一样在输入框里随意改名。
+                  if (
+                    node.data.nodeType === "start" &&
+                    startTriggerOf(node.data.data) === null &&
+                    typeof patch.trigger === "string" &&
+                    node.data.title === nodeMeta("start").label
+                  ) {
+                    renameNode(node.id, START_TRIGGER_OPTIONS.find((o) => o.id === patch.trigger)?.label || node.data.title);
+                  }
+                }}
+                sources={sources}
+              />
+            ) : null}
           </div>
 
-          <footer className="border-t border-slate-100 dark:border-white/10 px-4 py-3">
-            <button
-              type="button"
-              onClick={runSingleNode}
-              disabled={testing}
-              className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-brand-600 dark:bg-brand-700 py-2 text-xs font-medium text-white transition hover:bg-brand-700 dark:hover:bg-brand-600 disabled:opacity-60"
-            >
-              {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FlaskConical className="h-3.5 w-3.5" />}
-              单节点试跑
-            </button>
-            {runError && <p className="mt-2 rounded-lg bg-red-50 dark:bg-red-500/15 px-2 py-1.5 text-[11px] text-red-600 dark:text-red-300">{runError}</p>}
-            {testResult && (
-              <div className="mt-2 space-y-1">
-                <p className={`text-[11px] font-medium ${testResult.status === "succeeded" ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-300"}`}>
-                  {testResult.status === "succeeded" ? "试跑成功" : "试跑失败"}
-                  {testResult.status === "succeeded" && ` · ${(testResult.elapsed_time * 1000).toFixed(0)}ms`}
-                  {testResult.total_tokens > 0 && ` · ${testResult.total_tokens} tokens`}
-                </p>
-                {testResult.status === "succeeded" ? (
-                  <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-lg bg-slate-50 dark:bg-white/5 p-2 font-mono text-[10px] text-slate-700 dark:text-stone-200">
-                    {JSON.stringify(testResult.outputs, null, 2)}
-                  </pre>
-                ) : (
-                  <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-lg bg-red-50 dark:bg-red-500/15 p-2 font-mono text-[10px] text-red-600 dark:text-red-300">
-                    {testResult.error}
-                  </pre>
+          {/* 底部只在有试跑结果时出现：空着的时候不留一条没有内容的横线。
+              结果做成「状态徽标 + 耗时 + 关闭」一行，比原来一整行小字更好扫读。 */}
+          {hasResult && (
+            <footer className="border-t border-slate-100 px-5 py-4 dark:border-white/10">
+              <div className="flex items-center gap-2">
+                <span
+                  className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium ${
+                    resultOk
+                      ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"
+                      : "bg-red-50 text-red-700 dark:bg-red-500/15 dark:text-red-300"
+                  }`}
+                >
+                  {resultOk ? <CircleCheck className="h-3 w-3" /> : <CircleAlert className="h-3 w-3" />}
+                  {runError ? "试跑失败" : resultOk ? "试跑成功" : "试跑失败"}
+                </span>
+                {resultOk && testResult && (
+                  <span className="text-xs text-slate-400 dark:text-stone-500">
+                    {(testResult.elapsed_time * 1000).toFixed(0)}ms
+                    {testResult.total_tokens > 0 ? ` · ${testResult.total_tokens} tokens` : ""}
+                  </span>
                 )}
+                <div className="flex-1" />
+                <button
+                  type="button"
+                  aria-label="关闭试跑结果"
+                  onClick={closeResult}
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-600 dark:text-stone-500 dark:hover:bg-white/10 dark:hover:text-stone-300"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
               </div>
-            )}
-          </footer>
-        </Dialog.Content>
-      </Dialog.Portal>
+              <pre
+                className={`mt-2.5 max-h-32 overflow-y-auto whitespace-pre-wrap rounded-lg p-2.5 font-mono text-xs leading-5 ${
+                  resultOk
+                    ? "bg-slate-50 text-slate-700 dark:bg-white/5 dark:text-stone-200"
+                    : "bg-red-50 text-red-600 dark:bg-red-500/15 dark:text-red-300"
+                }`}
+              >
+                {resultOk ? JSON.stringify(testResult?.outputs, null, 2) : runError || testResult?.error}
+              </pre>
+            </footer>
+          )}
+        </aside>
+      </Dialog.Content>
     </Dialog.Root>
   );
 }

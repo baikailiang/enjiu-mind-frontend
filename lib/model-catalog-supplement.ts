@@ -95,9 +95,8 @@ const MODEL_OVERRIDES: VendorModelOverride[] = [
     modelType: "llm",
     vendor: "deepseek",
     models: [
-      llm("deepseek-v4-flash", "快、便宜"),
+      llm("deepseek-flash", "快、便宜"),
       llm("deepseek-v4-pro", "效果最好"),
-      llm("deepseek-v4-flash-vision-exp", "实验版，支持图片输入"),
     ],
   },
   {
@@ -107,6 +106,7 @@ const MODEL_OVERRIDES: VendorModelOverride[] = [
       llm("kimi-k3", "旗舰，1M 上下文"),
       llm("kimi-k2.6"),
       llm("kimi-k2.7-code", "代码强化"),
+      llm("kimi-k2.7-code-highspeed", "代码高速版"),
     ],
   },
   {
@@ -162,7 +162,7 @@ const MODEL_OVERRIDES: VendorModelOverride[] = [
   {
     modelType: "vlm",
     vendor: "deepseek",
-    models: [llm("deepseek-v4-flash-vision-exp", "实验版")],
+    models: [llm("deepseek-flash", "支持图片输入")],
   },
   {
     modelType: "vlm",
@@ -174,14 +174,21 @@ const MODEL_OVERRIDES: VendorModelOverride[] = [
     vendor: "hunyuan",
     models: [
       llm("hy-vision-2.0-instruct", "推荐"),
-      llm("hunyuan-t1-vision", "深度推理"),
-      llm("hunyuan-turbos-vision-video", "支持视频"),
+      // 与后端目录同一口径：TokenHub 调用示例给的是带日期的版本号
+      llm("hunyuan-t1-vision-20250916", "深度推理"),
+      llm("hunyuan-turbos-vision-video-20250728", "支持视频"),
     ],
   },
   {
     modelType: "vlm",
     vendor: "siliconflow",
-    models: [llm("Qwen/Qwen3.6-35B-A3B")],
+    // 视觉这一类只能是多模态模型（VL/VLM 系列）：硅基流动的文本模型与多模态模型
+    // 共用 /chat/completions，差别在 content 是字符串还是 [{type,image_url}] 数组
+    models: [
+      llm("Qwen/Qwen3-VL-32B-Instruct", "推荐"),
+      llm("Qwen/Qwen3-VL-8B-Instruct", "快、便宜"),
+      llm("Qwen/Qwen3-VL-30B-A3B-Instruct", "性价比"),
+    ],
   },
 ];
 
@@ -253,10 +260,7 @@ const CATALOG_SUPPLEMENTS: VendorSupplement[] = [
  * 接口地址也带不出来。后端目录摘掉它们之后，把这个表清空即可。
  */
 const VENDOR_REMOVALS: Partial<Record<ModelType, string[]>> = {
-  embedding: ["openai", "hunyuan", "siliconflow"],
-  // 深度思考、视觉理解两类都不再列 OpenAI
-  llm: ["openai"],
-  vlm: ["openai"],
+  embedding: ["hunyuan", "siliconflow"],
 };
 
 /**
@@ -285,7 +289,12 @@ const VENDOR_ADDITIONS: Partial<Record<ModelType, VendorOption[]>> = {
       api_base: "https://qianfan.baidubce.com/v2",
       api_base_vars: [],
       model_hint: "",
-      models: [choice("embedding-v1", 384)],
+      models: [
+        choice("embedding-v1", 384),
+        // bge-large-zh / bge-large-en 固定 1024 维（与后端目录同一口径）
+        choice("bge-large-zh", 1024),
+        choice("bge-large-en", 1024),
+      ],
     },
   ],
   // 深度思考这一类也接百度千帆，走同一个 v2 兼容端点（对话端点是
@@ -300,7 +309,8 @@ const VENDOR_ADDITIONS: Partial<Record<ModelType, VendorOption[]>> = {
       models: [
         llm("ernie-5.1", "效果最好"),
         llm("ernie-5.0"),
-        llm("ernie-4.5-turbo", "快、便宜"),
+        // 千帆没有裸的 ernie-4.5-turbo，官方模型列表只有 -32k / -128k / -20260402
+        llm("ernie-4.5-turbo-128k", "快、便宜"),
       ],
     },
   ],

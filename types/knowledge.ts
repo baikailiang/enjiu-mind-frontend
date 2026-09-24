@@ -18,6 +18,13 @@ export interface KnowledgeBase {
   doc_count: number;
   updated_at: string;
   created_at: string;
+  /** 多租户权限元数据（旧数据由后端回填；can_manage 控制编辑/删除按钮） */
+  tenant_id?: number | null;
+  scope_type?: string | null;
+  scope_id?: number | null;
+  owner_id?: number | null;
+  visibility?: string | null;
+  can_manage?: boolean;
 }
 
 export interface KnowledgeBaseCreate {
@@ -91,8 +98,24 @@ export type ImportTaskStage =
   | "chunking"
   | "embedding"
   | "indexing"
+  | "summarizing"
+  | "graph_building"
   | "success"
   | "failed";
+
+/** 知识图谱构建状态（任务 result.kg.status）：disabled 仅服务端关闭时出现 */
+export type KgBuildStatus = "disabled" | "extracting" | "built" | "failed";
+
+/** 任务 result 里的知识图谱摘要 */
+export interface KgResultSummary {
+  status: KgBuildStatus;
+  node_count?: number;
+  edge_count?: number;
+  model?: string;
+  store?: string;
+  warning?: string | null;
+  error?: string | null;
+}
 
 export interface ImportTask {
   id: number;
@@ -118,6 +141,8 @@ export interface ImportTask {
   source_url: string | null;
   /** 任务结果详情（分块/向量数量、使用的模型）；未跑完或旧数据为 null */
   result: ImportTaskResultSummary | null;
+  /** LLM 生成的知识概览；未生成 / 失败 / 旧任务为 null */
+  summary: string | null;
   started_at: string | null;
   finished_at: string | null;
   created_at: string;
@@ -129,6 +154,12 @@ export interface ImportTaskResultSummary {
   chunk_count?: number | null;
   vector_count?: number | null;
   models?: { purpose: string; model: string }[];
+  /** 正文是否真的写进了向量库；解析成功但未向量化时为 false */
+  indexed?: boolean;
+  /** 未向量化时后端给的提示语（正常进库为 null） */
+  warning?: string | null;
+  /** 知识图谱构建摘要；未开启图谱构建或旧任务为空 */
+  kg?: KgResultSummary | null;
 }
 
 /** 结果详情接口（GET /knowledge/{kb}/import-tasks/{taskId}/result） */
@@ -145,6 +176,30 @@ export interface ImportTaskResultDetail {
   /** 音视频任务的 Markdown 就是转写文本，展示时用对应标题 */
   is_transcript: boolean;
   ocr_items: { image: string | null; label: string; text: string }[];
+  /** 解析成功但没能写进向量库时的提示语（正常进库为 null） */
+  warning: string | null;
+  /** 知识概览（弹窗打开时实时取）。旧任务 / 未生成为空 */
+  summary: string | null;
+  /** built / failed / skipped；null 表示没跑过概览逻辑的旧任务 */
+  summary_status: string | null;
+  summary_error: string | null;
+  /**
+   * 按需生成的三种产物，键为 summary / diagram / mindmap。
+   * 键不存在 = 还没生成过（前端显示生成入口）；有键且 status=built 才有 content。
+   */
+  artifacts: Partial<Record<ImportTaskArtifactKind, ImportTaskArtifact>>;
+}
+
+/** 按需生成的后置产物类型 */
+export type ImportTaskArtifactKind = "summary" | "diagram" | "mindmap";
+
+/** 单种按需产物的状态。content 为 Markdown（知识总结）或 Mermaid 源码（图解/导图） */
+export interface ImportTaskArtifact {
+  status: "built" | "failed" | "skipped" | string;
+  content?: string | null;
+  model?: string | null;
+  generated_at?: string | null;
+  error?: string | null;
 }
 
 export interface ImportTaskListResponse {

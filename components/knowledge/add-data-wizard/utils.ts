@@ -163,6 +163,15 @@ export interface FileValidationError {
   reason: string;
 }
 
+/**
+ * 一次最多能添加多少个文件。
+ *
+ * 「上传文件」与「问答对文档」两种形态共用这个上限：它们走的是同一批
+ * 落盘 + 建任务的请求，一次几十个会把 API 进程与解析队列挤住，所以在向导
+ * 这一层就拦住——第 6 个起不收，并在界面上逐个说明「没有添加」。
+ */
+export const MAX_UPLOAD_FILES = 5;
+
 export function validateFile(file: File): FileValidationError | null {
   const reason = rejectionReason(file.name);
   if (reason) {
@@ -449,6 +458,15 @@ export function buildImportConfig(
       if (allows(key, ["document", "image"])) {
         config[key] = values[key];
       }
+    }
+    // 知识图谱：默认关不发键（旧后端能力清单里没有它，发了会被拒）；
+    // 用户勾选且后端能力清单确认支持时才带上 enable_kg: true。
+    // 文档正文 / 图片 OCR / 音视频转写文本均可参与，四种模态都发
+    if (
+      values.enableKg &&
+      allows("enable_kg", ["document", "image", "audio", "video"])
+    ) {
+      config.enable_kg = true;
     }
     const advanced: Record<string, unknown> = {};
     if (allows("advanced.imageParse", ["document", "image"])) {

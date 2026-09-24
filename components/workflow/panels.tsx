@@ -4,8 +4,9 @@
  * 各节点类型的配置面板（在右侧 Drawer 中展示）。
  */
 import { useEffect, useState } from "react";
-import { Plus } from "lucide-react";
+import { ChevronRight, Plus } from "lucide-react";
 import type { UpstreamVarSource } from "@/types/workflow";
+import type { AiModel } from "@/types/model";
 import type { PanelProps } from "@/components/workflow/controls";
 import {
   IconButton,
@@ -13,6 +14,7 @@ import {
   Label,
   NamedValueRow,
   SecretInput,
+  Section,
   Select,
   Switch,
   TextArea,
@@ -20,7 +22,8 @@ import {
   VarRefInput,
   useListHelper,
 } from "@/components/workflow/controls";
-import { CONDITION_OPERATORS, LLM_PROVIDERS } from "@/components/workflow/constants";
+import { CONDITION_OPERATORS, LLM_PROVIDERS, START_TRIGGER_OPTIONS, startDefaultVariables, startTriggerOf } from "@/components/workflow/constants";
+import { globalVariablesOf, useWorkflowStore } from "@/components/workflow/store";
 import type {
   AggregatorData,
   CaseItem,
@@ -55,9 +58,9 @@ function AddButton({ onClick, label }: { onClick: () => void; label: string }) {
     <button
       type="button"
       onClick={onClick}
-      className="mt-1 flex w-full items-center justify-center gap-1 rounded-xl border border-dashed border-slate-300 py-1.5 text-xs text-slate-500 transition hover:border-brand-400 hover:bg-brand-50 hover:text-brand-600 dark:border-white/15 dark:text-stone-400 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15 dark:hover:text-brand-300"
+      className="mt-1 flex w-full items-center justify-center gap-1 rounded-xl border border-dashed border-slate-300 py-2 text-[13px] text-slate-500 transition hover:border-brand-400 hover:bg-brand-50 hover:text-brand-600 dark:border-white/15 dark:text-stone-400 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15 dark:hover:text-brand-300"
     >
-      <Plus className="h-3 w-3" />
+      <Plus className="h-3.5 w-3.5" />
       {label}
     </button>
   );
@@ -114,10 +117,209 @@ function LlmConfigFields({ data, onChange, withTemperature }: {
   );
 }
 
+/** 模型中心目录缺失时的兜底标签（正常时用后端 /models/vendors 下发的 label） */
+const LLM_MODEL_TYPE_FALLBACK_LABELS: Record<string, string> = {
+  llm: "大语言模型",
+  vlm: "视觉模型",
+};
+
+/**
+ * LLM 节点的「模型」选择：提供商与模型都从模型中心选，不再手填 API Key / API Base。
+ *
+ * 只列出模型中心里启用的深度理解模型（llm）与视觉模型（vlm）。选中后写入
+ * provider（厂商）+ model（模型名）+ model_type（后端按它去模型中心解析凭据），
+ * 并清空节点上可能残留的 api_key / api_base。
+ */
+function LlmModelPicker({ data, onChange }: {
+  data: Record<string, unknown>;
+  onChange: (patch: Record<string, unknown>) => void;
+}) {
+  const [models, setModels] = useState<AiModel[]>([]);
+  const [typeLabels, setTypeLabels] = useState<Record<string, string>>({});
+  const [vendorLabels, setVendorLabels] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  useEffect(() => {
+    let cancelled = false;
+    import("@/lib/api").then(async (api) => {
+      try {
+        const [list, catalog] = await Promise.all([api.listModels(), api.getModelCatalog()]);
+        if (cancelled) return;
+        setModels(list.items || []);
+        const types: Record<string, string> = {};
+        const vendors: Record<string, string> = {};
+        for (const t of catalog.model_types || []) {
+          types[t.value] = t.label;
+          for (const v of t.vendors || []) vendors[v.value] = v.label;
+        }
+        setTypeLabels(types);
+        setVendorLabels(vendors);
+      } catch (err) {
+        if (cancelled) return;
+        setLoadError(err instanceof api.ApiError ? err.message : "模型中心加载失败，请刷新重试");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const usable = models.filter((m) => m.enabled && (m.model_type === "llm" || m.model_type === "vlm"));
+  const groups = (["llm", "vlm"] as const)
+    .map((type) => ({ type, items: usable.filter((m) => m.model_type === type) }))
+    .filter((g) => g.items.length > 0);
+
+  const provider = String(data.provider || "");
+  const model = String(data.model || "");
+  // 现有配置能在模型中心对上号才算已选；对不上（老工作流手填的配置）时提示重选
+  const current = usable.find(
+    (m) =>
+      m.vendor === provider &&
+      m.model_name === model &&
+      (!data.model_type || data.model_type === m.model_type),
+  );
+  const typeLabel = (t: string) => typeLabels[t] || LLM_MODEL_TYPE_FALLBACK_LABELS[t] || t;
+
+  if (loading) {
+    return <p className="text-xs text-slate-400 dark:text-stone-500">正在从模型中心加载可选模型…</p>;
+  }
+  if (loadError) {
+    return (
+      <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-400">
+        {loadError}
+      </p>
+    );
+  }
+  if (groups.length === 0) {
+    return (
+      <p className="rounded-xl border border-dashed border-slate-300 px-3 py-3 text-xs leading-5 text-slate-500 dark:border-white/15 dark:text-stone-400">
+        模型中心还没有可用的模型：请先在「模型中心」添加大语言模型或视觉模型，再回到这里选择。
+      </p>
+    );
+  }
+
+  return (
+    <div className="space-y-3">
+      {!current && (provider || model) && (
+        <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-400">
+          当前配置的模型（{provider || "未设置厂商"} · {model || "未设置模型"}）不在模型中心，请从下面重新选择。
+        </p>
+      )}
+      {groups.map((g) => (
+        <div key={g.type}>
+          <div className="mb-1.5 text-xs font-semibold text-slate-500 dark:text-stone-400">{typeLabel(g.type)}</div>
+          <div className="space-y-1.5">
+            {g.items.map((m) => {
+              const active = current?.id === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  title={`使用「${m.name}」`}
+                  onClick={() =>
+                    onChange({ provider: m.vendor, model: m.model_name, model_type: m.model_type, api_key: "", api_base: "" })
+                  }
+                  className={`flex w-full items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition ${
+                    active
+                      ? "border-brand-500 bg-brand-50 dark:border-brand-400/60 dark:bg-brand-500/15"
+                      : "border-slate-200 bg-white hover:border-brand-300 hover:bg-brand-50 dark:border-white/10 dark:bg-white/5 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15"
+                  }`}
+                >
+                  <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 ${active ? "border-brand-600 dark:border-brand-400" : "border-slate-300 dark:border-white/20"}`}>
+                    {active && <span className="h-2 w-2 rounded-full bg-brand-600 dark:bg-brand-400" />}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-sm text-slate-700 dark:text-stone-200">{m.name}</span>
+                  <span className="shrink-0 font-mono text-xs text-slate-400 dark:text-stone-500">{m.model_name}</span>
+                  {m.is_default && (
+                    <span className="shrink-0 rounded-full bg-brand-100 px-1.5 py-0.5 text-[11px] text-brand-700 dark:bg-brand-500/20 dark:text-brand-300">
+                      默认
+                    </span>
+                  )}
+                  <span className="shrink-0 text-xs text-slate-400 dark:text-stone-500">
+                    {vendorLabels[m.vendor] || m.vendor}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 // ---------------- 开始 ----------------
+/**
+ * 「选择开始节点」的候选列表（新建工作流的初始态，对应交互图 1）。
+ *
+ * 只展示 `START_TRIGGER_OPTIONS`：可用的（目前仅「用户输入」）点击即选定，
+ * 节点随之变成正常配置（图 2/3）；不可用的如实置灰并说明原因，
+ * 面板里同时保留图 1 要求的「选择开始节点」文案提示。
+ */
+function StartTriggerPicker({ vars, onPick }: {
+  vars: VarDecl[];
+  onPick: (patch: Record<string, unknown>) => void;
+}) {
+  return (
+    <div>
+      <Label hint="选定后可在这里配置它的输入参数">选择开始节点</Label>
+      <div className="space-y-2">
+        {START_TRIGGER_OPTIONS.map((opt) => {
+          const Icon = opt.icon;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              disabled={!opt.available}
+              onClick={() =>
+                onPick({
+                  trigger: "user_input",
+                  // 变量为空才补默认参数；已有人工配置时原样保留
+                  variables: vars.length ? vars : startDefaultVariables(),
+                })
+              }
+              title={opt.available ? `使用「${opt.label}」` : opt.reason}
+              className={`flex w-full items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition ${
+                opt.available
+                  ? "border-slate-200 bg-white hover:border-brand-300 hover:bg-brand-50 dark:border-white/10 dark:bg-white/5 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15"
+                  : "cursor-not-allowed border-slate-100 bg-slate-50 opacity-60 dark:border-white/5 dark:bg-white/5"
+              }`}
+            >
+              <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${opt.available ? "bg-emerald-100 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400" : "bg-slate-100 text-slate-400 dark:bg-white/10 dark:text-stone-500"}`}>
+                <Icon className="h-4 w-4" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-medium text-slate-700 dark:text-stone-200">{opt.label}</span>
+                <span className="block truncate text-xs text-slate-400 dark:text-stone-500">{opt.desc}</span>
+                {!opt.available && opt.reason && (
+                  <span className="mt-0.5 block text-[11px] text-amber-600 dark:text-amber-400">{opt.reason}</span>
+                )}
+              </span>
+              {opt.available && <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-stone-500" />}
+            </button>
+          );
+        })}
+      </div>
+      <p className="mt-3 text-xs leading-5 text-slate-400 dark:text-stone-500">
+        开始节点决定工作流如何被触发；选定后随时可以在画布上继续连线与配置下游节点。
+      </p>
+    </div>
+  );
+}
+
 export function StartPanel({ data, onChange }: PanelProps) {
+  const trigger = startTriggerOf(data);
   const vars = (data.variables as VarDecl[]) || [];
   const h = useListHelper<VarDecl>(vars, (next) => onChange({ variables: next }));
+
+  // 还没选触发方式（新建工作流的初始态）：先给「选择开始节点」候选列表，
+  // 选定后才进入下面的输入参数编辑 —— 两步构成完整的开始节点配置。
+  if (trigger === null) {
+    return <StartTriggerPicker vars={vars} onPick={onChange} />;
+  }
+
   return (
     <div>
       <Label hint="运行工作流时由调用方传入">输入参数 Schema</Label>
@@ -139,9 +341,26 @@ export function StartPanel({ data, onChange }: PanelProps) {
                 ×
               </IconButton>
             </div>
-            <div className="flex items-center justify-between">
-              <Switch checked={v.required === true} onChange={(req) => h.update(i, { ...v, required: req })} label="必填" />
-              <TextInput value={String(v.default ?? "")} placeholder="默认值" onChange={(d) => h.update(i, { ...v, default: d })} />
+            {/* 必填 / 默认值 各自带标签、按两栏对齐。
+                原先用 justify-between 把开关和输入框拉到两端：开关里的「必填」被挤成两行，
+                而「默认值」只有 placeholder —— 一输入文字就再也看不出那一格是什么。 */}
+            <div className="grid grid-cols-[auto_1fr] gap-x-4 border-t border-slate-100 pt-2.5 dark:border-white/10">
+              <div>
+                <Label>必填</Label>
+                <Switch
+                  checked={v.required === true}
+                  onChange={(req) => h.update(i, { ...v, required: req })}
+                  ariaLabel="必填"
+                />
+              </div>
+              <div>
+                <Label>默认值</Label>
+                <TextInput
+                  value={String(v.default ?? "")}
+                  placeholder="留空表示没有默认值"
+                  onChange={(d) => h.update(i, { ...v, default: d })}
+                />
+              </div>
             </div>
           </div>
         ))}
@@ -182,16 +401,21 @@ export function EndPanel({ data, onChange, sources }: PanelProps) {
 export function LlmPanel({ data, onChange, sources }: PanelProps) {
   const d = data as Partial<LlmData>;
   return (
-    <div className="space-y-3">
-      <LlmConfigFields data={{ ...d, temperature: d.temperature ?? 0.7 }} onChange={onChange} />
-      <div>
-        <Label>System Prompt</Label>
-        <VarRefInput multiline value={String(d.system_prompt || "")} onChange={(system_prompt) => onChange({ system_prompt })} sources={sources} rows={3} />
-      </div>
-      <div>
-        <Label hint="点 {x} 插入上游变量，或按 / 唤起">User Prompt</Label>
-        <VarRefInput multiline value={String(d.prompt || "")} onChange={(prompt) => onChange({ prompt })} sources={sources} rows={4} />
-      </div>
+    <div className="space-y-5">
+      <Section title="模型" hint="从模型中心选择">
+        <LlmModelPicker data={data} onChange={onChange} />
+      </Section>
+      <Section title="提示词">
+        <div>
+          <Label>System Prompt</Label>
+          <VarRefInput multiline value={String(d.system_prompt || "")} onChange={(system_prompt) => onChange({ system_prompt })} sources={sources} rows={3} />
+        </div>
+        <div>
+          <Label hint="点 {x} 插入上游变量，或按 / 唤起">User Prompt</Label>
+          <VarRefInput multiline value={String(d.prompt || "")} onChange={(prompt) => onChange({ prompt })} sources={sources} rows={4} />
+        </div>
+      </Section>
+      <Section title="生成参数">
       <div className="grid grid-cols-3 gap-2">
         <div>
           <Label>温度 {String(d.temperature ?? 0.7)}</Label>
@@ -215,6 +439,7 @@ export function LlmPanel({ data, onChange, sources }: PanelProps) {
         </div>
       </div>
       <Switch checked={d.stream !== false} onChange={(stream) => onChange({ stream })} label="流式输出（调试时逐字显示）" />
+      </Section>
       <ContinueOnError data={data} onChange={onChange} />
     </div>
   );
@@ -228,7 +453,8 @@ export function CodePanel({ data, onChange, sources }: PanelProps) {
   const outs = d.outputs || [];
   const oh = useListHelper<VarDecl>(outs, (next) => onChange({ outputs: next }));
   return (
-    <div className="space-y-3">
+    <div className="space-y-5">
+      <Section title="代码">
       <div>
         <Label>语言</Label>
         <Select
@@ -254,8 +480,8 @@ export function CodePanel({ data, onChange, sources }: PanelProps) {
           }
         />
       </div>
-      <div>
-        <Label hint="映射为 main 的 variables 参数">输入变量</Label>
+      </Section>
+      <Section title="输入变量" hint="映射为 main 的 variables 参数">
         <div className="space-y-1.5">
           {vars.map((item, i) => (
             <NamedValueRow
@@ -269,9 +495,8 @@ export function CodePanel({ data, onChange, sources }: PanelProps) {
           ))}
         </div>
         <AddButton label="添加输入变量" onClick={() => vh.add({ name: "", value: "" })} />
-      </div>
-      <div>
-        <Label hint="声明后可被下游节点引用">输出变量</Label>
+      </Section>
+      <Section title="输出变量" hint="声明后可被下游节点引用">
         <div className="space-y-1.5">
           {outs.map((item, i) => (
             <div key={i} className="flex items-center gap-1.5">
@@ -288,7 +513,7 @@ export function CodePanel({ data, onChange, sources }: PanelProps) {
           ))}
         </div>
         <AddButton label="添加输出变量" onClick={() => oh.add({ name: "", type: "string" })} />
-      </div>
+      </Section>
       <div className="w-1/2">
         <Label>超时(秒)</Label>
         <TextInput type="number" value={String(d.timeout ?? 60)} onChange={(v) => onChange({ timeout: Number(v) || 60 })} />
@@ -307,45 +532,48 @@ export function HttpPanel({ data, onChange, sources }: PanelProps) {
   const ph = useListHelper<{ key: string; value: string }>(params, (next) => onChange({ params: next }));
   const bodyType = d.body_type || "none";
   return (
-    <div className="space-y-3">
-      <div className="flex gap-2">
-        <div className="w-28">
-          <Label>Method</Label>
-          <Select value={d.method || "GET"} onChange={(method) => onChange({ method: method as HttpData["method"] })} options={HTTP_METHODS} />
+    <div className="space-y-5">
+      <Section title="请求">
+        <div className="flex gap-2">
+          <div className="w-28">
+            <Label>Method</Label>
+            <Select value={d.method || "GET"} onChange={(method) => onChange({ method: method as HttpData["method"] })} options={HTTP_METHODS} />
+          </div>
+          <div className="flex-1">
+            <Label>URL</Label>
+            <VarRefInput value={String(d.url || "")} onChange={(url) => onChange({ url })} sources={sources} placeholder="https://api.example.com/v1?q={{#start_1.query#}}" mono />
+          </div>
         </div>
-        <div className="flex-1">
-          <Label>URL</Label>
-          <VarRefInput value={String(d.url || "")} onChange={(url) => onChange({ url })} sources={sources} placeholder="https://api.example.com/v1?q={{#start_1.query#}}" mono />
+        <div className="w-32">
+          <Label>超时(秒)</Label>
+          <TextInput type="number" value={String(d.timeout ?? 30)} onChange={(v) => onChange({ timeout: Number(v) || 30 })} />
         </div>
-      </div>
-      <div>
-        <Label>Headers</Label>
-        <div className="space-y-1.5">
-          {headers.map((item, i) => (
-            <KeyValueRow key={i} item={item} onChange={(next) => hh.update(i, next)} onRemove={() => hh.remove(i)} sources={sources} />
-          ))}
+      </Section>
+      <Section title="请求头与参数">
+        <div>
+          <Label>Headers</Label>
+          <div className="space-y-1.5">
+            {headers.map((item, i) => (
+              <KeyValueRow key={i} item={item} onChange={(next) => hh.update(i, next)} onRemove={() => hh.remove(i)} sources={sources} />
+            ))}
+          </div>
+          <AddButton label="添加 Header" onClick={() => hh.add({ key: "", value: "" })} />
         </div>
-        <AddButton label="添加 Header" onClick={() => hh.add({ key: "", value: "" })} />
-      </div>
-      <div>
-        <Label>Query Params</Label>
-        <div className="space-y-1.5">
-          {params.map((item, i) => (
-            <KeyValueRow key={i} item={item} onChange={(next) => ph.update(i, next)} onRemove={() => ph.remove(i)} sources={sources} keyPlaceholder="参数名" />
-          ))}
+        <div>
+          <Label>Query Params</Label>
+          <div className="space-y-1.5">
+            {params.map((item, i) => (
+              <KeyValueRow key={i} item={item} onChange={(next) => ph.update(i, next)} onRemove={() => ph.remove(i)} sources={sources} keyPlaceholder="参数名" />
+            ))}
+          </div>
+          <AddButton label="添加参数" onClick={() => ph.add({ key: "", value: "" })} />
         </div>
-        <AddButton label="添加参数" onClick={() => ph.add({ key: "", value: "" })} />
-      </div>
-      <div className="grid grid-cols-2 gap-2">
+      </Section>
+      <Section title="请求体">
         <div>
           <Label>Body 类型</Label>
           <Select value={bodyType} onChange={(body_type) => onChange({ body_type })} options={HTTP_BODY_TYPES} />
         </div>
-        <div>
-          <Label>超时(秒)</Label>
-          <TextInput type="number" value={String(d.timeout ?? 30)} onChange={(v) => onChange({ timeout: Number(v) || 30 })} />
-        </div>
-      </div>
       {bodyType === "json" && (
         <div>
           <Label hint="支持变量插值">JSON Body</Label>
@@ -381,6 +609,7 @@ export function HttpPanel({ data, onChange, sources }: PanelProps) {
         </div>
       )}
       <Switch checked={d.follow_redirects !== false} onChange={(v) => onChange({ follow_redirects: v })} label="跟随重定向" />
+      </Section>
       <ContinueOnError data={data} onChange={onChange} />
     </div>
   );
@@ -443,7 +672,7 @@ function CaseEditor({
         ))}
       </div>
       <AddButton label="添加条件" onClick={() => conh.add({ left: "", operator: "contains", right: "" })} />
-      <p className="mt-1 text-[10px] text-slate-400 dark:text-stone-500">分支标识：case-{caseItem.id}</p>
+      <p className="mt-1 text-[11px] text-slate-400 dark:text-stone-500">分支标识：case-{caseItem.id}</p>
     </div>
   );
 }
@@ -454,7 +683,7 @@ export function IfElsePanel({ data, onChange, sources }: PanelProps) {
   const ch = useListHelper<CaseItem>(cases, (next) => onChange({ cases: next }));
   return (
     <div className="space-y-3">
-      <p className="rounded-xl bg-brand-50 px-3 py-2 text-[11px] leading-4 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">
+      <p className="rounded-xl bg-brand-50 px-3 py-2 text-xs leading-5 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">
         条件按顺序求值，命中即进入对应分支；都不命中走「否则」。画布上每个分支是独立的输出连线。
       </p>
       {cases.map((c, ci) => (
@@ -491,7 +720,7 @@ export function AggregatorPanel({ data, onChange, sources }: PanelProps) {
       <div className="space-y-1.5">
         {refs.map((r, i) => (
           <div key={i} className="flex items-center gap-1.5">
-            <span className="w-5 text-center text-[10px] text-slate-400 dark:text-stone-500">{i + 1}</span>
+            <span className="w-5 text-center text-[11px] text-slate-400 dark:text-stone-500">{i + 1}</span>
             <div className="flex-1">
               <VarRefInput value={r} onChange={(v) => h.update(i, v)} sources={sources} placeholder="{{#code_1.result#}}" />
             </div>
@@ -561,12 +790,14 @@ export function KnowledgePanel({ data, onChange, sources }: PanelProps) {
     ...kbs.map((k) => ({ value: String(k.id), label: k.name })),
   ];
   return (
-    <div className="space-y-3">
+    <div className="space-y-5">
+      <Section title="知识库">
       <div>
-        <Label>知识库</Label>
         <Select value={data.kb_id ? String(data.kb_id) : ""} onChange={(v) => onChange({ kb_id: v ? Number(v) : null })} options={kbOptions} />
-        {loadError && <p className="mt-1 text-[10px] text-red-500 dark:text-red-400">{loadError}</p>}
+        {loadError && <p className="mt-1 text-[11px] text-red-500 dark:text-red-400">{loadError}</p>}
       </div>
+      </Section>
+      <Section title="检索">
       <div>
         <Label hint="点 {x} 引用上游变量，如 {{#start_1.query#}}">检索语句 / 查询变量</Label>
         <VarRefInput multiline rows={2} value={String(data.query || "")} onChange={(query) => onChange({ query })} sources={sources} mono />
@@ -585,7 +816,8 @@ export function KnowledgePanel({ data, onChange, sources }: PanelProps) {
           <TextInput type="number" value={String(data.max_chars ?? 10000)} onChange={(v) => onChange({ max_chars: Number(v) || 10000 })} />
         </div>
       </div>
-      <p className="rounded-xl bg-orange-50 px-3 py-2 text-[11px] leading-4 text-orange-700 dark:text-orange-300 dark:bg-orange-500/15">
+      </Section>
+      <p className="rounded-xl bg-orange-50 px-3 py-2 text-xs leading-5 text-orange-700 dark:text-orange-300 dark:bg-orange-500/15">
         输出变量：results（命中列表）、count（条数）、context（拼接引用文本，可直接填入 LLM 提示词）。
       </p>
       <ContinueOnError data={data} onChange={onChange} />
@@ -602,11 +834,14 @@ export function IterationPanel({ data, onChange, sources }: PanelProps) {
   const sub = (data.subgraph as { nodes?: unknown[]; edges?: unknown[] }) || { nodes: [], edges: [] };
   const subText = JSON.stringify(sub, null, 2);
   return (
-    <div className="space-y-3">
+    <div className="space-y-5">
+      <Section title="迭代对象">
       <div>
         <Label hint="引用上游数组变量">迭代输入</Label>
         <VarRefInput value={String(data.items || "")} onChange={(items) => onChange({ items })} sources={sources} placeholder="{{#code_1.list#}}" mono />
       </div>
+      </Section>
+      <Section title="执行">
       <div className="grid grid-cols-3 gap-2">
         <div>
           <Label>并发上限</Label>
@@ -625,6 +860,8 @@ export function IterationPanel({ data, onChange, sources }: PanelProps) {
           />
         </div>
       </div>
+      </Section>
+      <Section title="子图">
       <div>
         <Label hint="子图需含自己的 start/end；start 声明 item/index 即可接收元素">
           子图 DSL（JSON）— {(sub.nodes || []).length} 节点
@@ -641,10 +878,11 @@ export function IterationPanel({ data, onChange, sources }: PanelProps) {
             }
           }}
         />
-        <p className="mt-1 rounded-xl bg-cyan-50 px-3 py-2 text-[11px] leading-4 text-cyan-700 dark:bg-cyan-500/15 dark:text-cyan-400">
+        <p className="mt-1 rounded-xl bg-cyan-50 px-3 py-2 text-xs leading-5 text-cyan-700 dark:bg-cyan-500/15 dark:text-cyan-400">
           子图 start 节点声明输入变量 item（元素）与 index（序号）；end 节点的输出会按项聚合为 results 数组。
         </p>
       </div>
+      </Section>
       <ContinueOnError data={data} onChange={onChange} />
     </div>
   );
@@ -652,15 +890,45 @@ export function IterationPanel({ data, onChange, sources }: PanelProps) {
 
 // ---------------- 变量赋值 ----------------
 export function AssignerPanel({ data, onChange, sources }: PanelProps) {
+  // 已声明的全局变量（features.global_variables）。后端会校验 target 必须是其中之一，
+  // 这里能列出来就别让用户手打名字——打错了要到运行时才报
+  // VARIABLE_ASSIGN_TARGET_NOT_DECLARED。
+  const declared = useWorkflowStore((s) => globalVariablesOf(s.features));
+  const setGlobalVarsOpen = useWorkflowStore((s) => s.setGlobalVarsOpen);
+  const target = String(data.target || "");
   return (
     <div className="space-y-3">
-      <p className="rounded-xl bg-lime-50 px-3 py-2 text-[11px] leading-4 text-lime-700 dark:bg-lime-500/15 dark:text-lime-400">
-        目标变量需先在工作流 DSL 的 features.global_variables 中声明（DSL 菜单导出后编辑 features 段）。
-      </p>
+      {declared.length > 0 ? (
+        <p className="rounded-xl bg-lime-50 px-3 py-2 text-xs leading-5 text-lime-700 dark:bg-lime-500/15 dark:text-lime-400">
+          目标变量必须是已声明的全局变量；需要新增就点顶部「全局变量」。
+        </p>
+      ) : (
+        <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300">
+          还没有声明任何全局变量。点顶部「全局变量」先声明一个，再回到这里选择目标。
+        </p>
+      )}
       <div>
         <Label>目标全局变量名</Label>
-        <TextInput value={String(data.target || "")} onChange={(target) => onChange({ target })} mono placeholder="counter" />
+        {declared.length > 0 ? (
+          <Select
+            value={declared.some((v) => v.name === target) ? target : ""}
+            onChange={(v) => onChange({ target: v })}
+            options={[
+              ...(declared.some((v) => v.name === target) ? [] : [{ value: "", label: target ? `未声明：${target}` : "请选择" }]),
+              ...declared.map((v) => ({ value: v.name, label: `${v.name}（${v.type}）` })),
+            ]}
+          />
+        ) : (
+          <TextInput value={target} onChange={(v) => onChange({ target: v })} mono placeholder="counter" />
+        )}
       </div>
+      <button
+        type="button"
+        onClick={() => setGlobalVarsOpen(true)}
+        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 hover:border-brand-300 hover:bg-brand-50 dark:border-white/10 dark:text-stone-300 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15"
+      >
+        <Plus className="h-3.5 w-3.5" /> 管理全局变量
+      </button>
       <div>
         <Label>动作</Label>
         <Select
@@ -702,7 +970,7 @@ function ClassifierCaseEditor({ caseItem, onCaseChange, onCaseRemove }: {
       <div className="mt-1.5">
         <TextInput value={caseItem.description || ""} placeholder="分类描述（帮助模型判断，可选）" onChange={(description) => onCaseChange({ ...caseItem, description })} />
       </div>
-      <p className="mt-1 text-[10px] text-slate-400 dark:text-stone-500">分支标识：case-{caseItem.id}</p>
+      <p className="mt-1 text-[11px] text-slate-400 dark:text-stone-500">分支标识：case-{caseItem.id}</p>
     </div>
   );
 }
@@ -777,11 +1045,25 @@ export function ExtractorPanel({ data, onChange, sources }: PanelProps) {
                   ×
                 </IconButton>
               </div>
-              <div className="flex items-center gap-2">
-                <div className="flex-1">
-                  <TextInput value={f.description || ""} placeholder="字段描述（帮助模型提取）" onChange={(description) => fh.update(i, { ...f, description })} />
+              {/* 与「开始」节点的输入参数同口径：必填 / 字段描述 各自带标签、两栏对齐。
+                  描述原先也只有 placeholder，输入后就认不出这一格是什么了。 */}
+              <div className="grid grid-cols-[auto_1fr] gap-x-4 border-t border-slate-100 pt-2.5 dark:border-white/10">
+                <div>
+                  <Label>必填</Label>
+                  <Switch
+                    checked={f.required === true}
+                    onChange={(required) => fh.update(i, { ...f, required })}
+                    ariaLabel="必填"
+                  />
                 </div>
-                <Switch checked={f.required === true} onChange={(required) => fh.update(i, { ...f, required })} label="必填" />
+                <div>
+                  <Label>字段描述</Label>
+                  <TextInput
+                    value={f.description || ""}
+                    placeholder="帮助模型理解要提取什么"
+                    onChange={(description) => fh.update(i, { ...f, description })}
+                  />
+                </div>
               </div>
             </div>
           ))}
@@ -821,13 +1103,15 @@ export function ListPanel({ data, onChange, sources }: PanelProps) {
   const flt = (data.filter as { field?: string; operator?: string; value?: string } | undefined) || {};
   const srt = (data.sort as { field?: string; order?: string } | undefined) || {};
   return (
-    <div className="space-y-3">
+    <div className="space-y-5">
+      <Section title="数据源">
       <div>
         <Label hint="引用上游数组变量">输入列表</Label>
         <VarRefInput value={String(data.input || "")} onChange={(input) => onChange({ input })} sources={sources} mono />
       </div>
+      </Section>
       <div className="rounded-xl border border-teal-100 p-2 dark:border-teal-500/30">
-        <p className="mb-1.5 text-[11px] font-medium text-teal-700 dark:text-teal-400">过滤（可选）</p>
+        <p className="mb-1.5 text-xs font-medium text-teal-700 dark:text-teal-400">过滤（可选）</p>
         <div className="flex items-center gap-1.5">
           <div className="flex-1">
             <TextInput value={flt.field || ""} placeholder="字段（留空用元素本身）" mono onChange={(field) => onChange({ filter: { ...flt, field } })} />
@@ -840,6 +1124,7 @@ export function ListPanel({ data, onChange, sources }: PanelProps) {
           <VarRefInput value={String(flt.value ?? "")} onChange={(value) => onChange({ filter: { ...flt, value } })} sources={sources} placeholder="比较值" />
         </div>
       </div>
+      <Section title="排序与分页">
       <div className="grid grid-cols-2 gap-2">
         <div>
           <Label>排序字段（可选）</Label>
@@ -862,10 +1147,13 @@ export function ListPanel({ data, onChange, sources }: PanelProps) {
           <TextInput type="number" value={String(data.limit ?? "")} onChange={(v) => onChange({ limit: Number(v) || undefined })} placeholder="不限" />
         </div>
       </div>
+      </Section>
+      <Section title="字段提取">
       <div>
         <Label hint="填字段名则输出该字段组成的新列表">字段提取 Map（可选）</Label>
         <TextInput value={String(data.map_field || "")} mono onChange={(map_field) => onChange({ map_field })} placeholder="text" />
       </div>
+      </Section>
     </div>
   );
 }
@@ -879,7 +1167,8 @@ export function ToolPanel({ data, onChange, sources }: PanelProps) {
   const ph = useListHelper<{ key: string; value: string }>(params, (next) => onChange({ params: next }));
   const bodyType = String(data.body_type || "none");
   return (
-    <div className="space-y-3">
+    <div className="space-y-5">
+      <Section title="基本信息">
       <div className="grid grid-cols-2 gap-2">
         <div>
           <Label>工具名称</Label>
@@ -894,8 +1183,9 @@ export function ToolPanel({ data, onChange, sources }: PanelProps) {
         <Label>工具 URL</Label>
         <VarRefInput value={String(data.url || "")} onChange={(url) => onChange({ url })} sources={sources} mono />
       </div>
+      </Section>
       <div className="rounded-xl border border-red-100 p-2 dark:border-red-500/30">
-        <p className="mb-1.5 text-[11px] font-medium text-red-600 dark:text-red-300">鉴权</p>
+        <p className="mb-1.5 text-xs font-medium text-red-600 dark:text-red-300">鉴权</p>
         <Select
           value={auth.type || "none"}
           onChange={(type) => onChange({ auth: { ...auth, type } })}
@@ -918,6 +1208,7 @@ export function ToolPanel({ data, onChange, sources }: PanelProps) {
           </div>
         )}
       </div>
+      <Section title="请求头与参数">
       <div>
         <Label>Headers</Label>
         <div className="space-y-1.5">
@@ -936,6 +1227,8 @@ export function ToolPanel({ data, onChange, sources }: PanelProps) {
         </div>
         <AddButton label="添加参数" onClick={() => ph.add({ key: "", value: "" })} />
       </div>
+      </Section>
+      <Section title="请求体">
       <div className="grid grid-cols-2 gap-2">
         <div>
           <Label>Body 类型</Label>
@@ -952,10 +1245,13 @@ export function ToolPanel({ data, onChange, sources }: PanelProps) {
           <VarRefInput multiline rows={4} value={String(data.body ?? "{}")} onChange={(body) => onChange({ body })} sources={sources} mono />
         </div>
       )}
-      <div>
-        <Label hint="点路径提取响应字段作为 data 输出（如 data.list.0.temp）">响应提取路径（可选）</Label>
-        <TextInput value={String(data.response_key || "")} mono onChange={(response_key) => onChange({ response_key })} placeholder="data.temp" />
-      </div>
+      </Section>
+      <Section title="响应">
+        <div>
+          <Label hint="点路径提取响应字段作为 data 输出（如 data.list.0.temp）">响应提取路径（可选）</Label>
+          <TextInput value={String(data.response_key || "")} mono onChange={(response_key) => onChange({ response_key })} placeholder="data.temp" />
+        </div>
+      </Section>
       <Switch checked={data.ignore_errors === true} onChange={(v) => onChange({ ignore_errors: v })} label="接口报错时继续（拿到原始响应）" />
     </div>
   );
@@ -970,7 +1266,7 @@ export function AnswerPanel({ data, onChange, sources }: PanelProps) {
         <VarRefInput multiline rows={5} value={String(data.answer || "")} onChange={(answer) => onChange({ answer })} sources={sources} placeholder="根据检索结果回答：{{#llm_1.text#}}" />
       </div>
       <Switch checked={data.stream !== false} onChange={(stream) => onChange({ stream })} label="流式推送（打字机效果）" />
-      <p className="rounded-xl bg-brand-50 px-3 py-2 text-[11px] leading-4 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">
+      <p className="rounded-xl bg-brand-50 px-3 py-2 text-xs leading-5 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">
         回复节点常用于 Chatflow：放在 LLM/知识检索之后，执行到该节点时即时把内容推给用户，无需等整图结束。
       </p>
     </div>

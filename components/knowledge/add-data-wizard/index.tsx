@@ -6,7 +6,12 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { motion, AnimatePresence } from "framer-motion";
 import { AlertCircle, ChevronRight, ChevronLeft, BookOpen, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ApiError, getImportCapabilities, importKnowledge } from "@/lib/api";
+import {
+  ApiError,
+  getImportCapabilities,
+  importKnowledge,
+  type SkippedImportFile,
+} from "@/lib/api";
 import {
   Dialog,
   DialogContent,
@@ -66,7 +71,11 @@ export function AddDataWizard({ open, onOpenChange, kbId, onImported }: AddDataW
   const [step, setStep] = useState(0);
   const [direction, setDirection] = useState(0);
   const [submitState, setSubmitState] = useState<"idle" | "submitting" | "error">("idle");
+  /** 文件上传进度（%）；null=尚未开始传输（准备/无文件请求）或已结束 */
+  const [uploadPercent, setUploadPercent] = useState<number | null>(null);
   const [submitError, setSubmitError] = useState("");
+  /** 提交成功但没能登记成任务的文件（格式不支持 / 落盘失败），逐个带原因展示 */
+  const [skippedFiles, setSkippedFiles] = useState<SkippedImportFile[]>([]);
   const [confirmOpen, setConfirmOpen] = useState(false);
   // 上传文件 / 网页链接的切换状态放在向导层：步骤数量随它变化
   const [mode, setMode] = useState<InputMode>("file");
@@ -123,6 +132,8 @@ export function AddDataWizard({ open, onOpenChange, kbId, onImported }: AddDataW
       setStep(0);
       setSubmitState("idle");
       setSubmitError("");
+      setUploadPercent(null);
+      setSkippedFiles([]);
       setConfirmOpen(false);
       setMode("file");
       reset(defaultValues);
@@ -137,10 +148,13 @@ export function AddDataWizard({ open, onOpenChange, kbId, onImported }: AddDataW
   ];
 
   async function submitImport() {
+    // 已经提交过、只是有文件被跳过：再点一次就是重复导入，直接挡掉
+    if (skippedFiles.length > 0) return;
     setSubmitState("submitting");
     setSubmitError("");
 
     try {
+      setUploadPercent(null);
       const allValues = getValues();
       const formData = new FormData();
 
@@ -161,11 +175,38 @@ export function AddDataWizard({ open, onOpenChange, kbId, onImported }: AddDataW
         )
       );
 
-      await importKnowledge(kbId, formData);
+      // 可见范围（可选 Form 字段，后端不传即跟随知识库）：仅文件上传携带。
+      // 值直接来自向导表单，服务端会再做白名单校验
+      if (mode === "file") {
+        if (allValues.visibility && allValues.visibility !== "PUBLIC_TENANT") {
+          formData.append("visibility", allValues.visibility);
+        }
+        if (allValues.visibility === "SCOPE" && allValues.visibilityScopeId) {
+          formData.append(
+            "scope_type",
+            allValues.visibilityScopeType || "department"
+          );
+          formData.append("scope_id", String(allValues.visibilityScopeId));
+        }
+      }
+
+      const response = await importKnowledge(kbId, formData, (percent) =>
+        setUploadPercent(percent),
+      );
+      setUploadPercent(null);
       setSubmitState("idle");
-      handleClose();
+      // 先把任务列表刷出来：被跳过的文件不影响已提交的那些
       onImported?.();
+      if (response.skipped.length > 0) {
+        // 有文件没进任务列表：停在向导里把「哪个文件、为什么」说清楚，
+        // 直接关掉的话用户只会发现「我传的 N 个，列表里怎么少了一个」
+        setConfirmOpen(false);
+        setSkippedFiles(response.skipped);
+        return;
+      }
+      handleClose();
     } catch (err) {
+      setUploadPercent(null);
       setSubmitState("error");
       setSubmitError(err instanceof ApiError ? err.message : "提交失败，请重试");
     }
@@ -174,6 +215,8 @@ export function AddDataWizard({ open, onOpenChange, kbId, onImported }: AddDataW
   async function handleNext() {
     // 上一次点击还在校验/切换中，忽略这一次（原因见 advancingRef 的注释）
     if (advancingRef.current) return;
+    // 已经提交过、只是有文件被跳过：此时再点就是重复导入，挡掉
+    if (skippedFiles.length > 0) return;
     advancingRef.current = true;
     try {
       clearErrors();
@@ -352,6 +395,30 @@ export function AddDataWizard({ open, onOpenChange, kbId, onImported }: AddDataW
           </div>
         )}
 
+        {skippedFiles.length > 0 && (
+          <div
+            className="mx-8 mb-2 flex items-start gap-2 rounded-xl border border-amber-200/80 dark:border-amber-500/30 bg-amber-50/70 dark:bg-amber-500/15 p-3"
+            role="alert"
+          >
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500 dark:text-amber-400" />
+            <div className="min-w-0 space-y-1">
+              <p className="text-sm font-medium text-amber-800 dark:text-amber-200">
+                {skippedFiles.length} 个文件没有进入任务列表
+              </p>
+              <ul className="space-y-0.5">
+                {skippedFiles.map((file) => (
+                  <li key={file.filename} className="text-xs text-amber-700 dark:text-amber-300">
+                    <span className="font-medium">{file.filename}</span>：{file.reason}
+                  </li>
+                ))}
+              </ul>
+              <p className="text-xs text-amber-600 dark:text-amber-300/80">
+                其余文件已提交，可关闭本窗口在任务列表里跟进进度。
+              </p>
+            </div>
+          </div>
+        )}
+
         {submitError && (
           <div className="mx-8 mb-2 flex items-start gap-2 rounded-xl border border-red-200/80 dark:border-red-500/30 bg-red-50/70 dark:bg-red-500/15 p-3" role="alert">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-500 dark:text-red-400" />
@@ -368,7 +435,7 @@ export function AddDataWizard({ open, onOpenChange, kbId, onImported }: AddDataW
             onClick={handleClose}
             disabled={submitState === "submitting"}
           >
-            取消
+            {skippedFiles.length > 0 ? "关闭" : "取消"}
           </Button>
           <div className="flex items-center gap-2">
             {step > 0 ? (
@@ -377,19 +444,29 @@ export function AddDataWizard({ open, onOpenChange, kbId, onImported }: AddDataW
                 variant="outline"
                 size="sm"
                 onClick={handleBack}
-                disabled={submitState === "submitting"}
+                disabled={submitState === "submitting" || skippedFiles.length > 0}
               >
                 <ChevronLeft className="mr-1 h-4 w-4" />
                 上一步
               </Button>
             ) : null}
             {step < steps.length - 1 ? (
-              <Button type="button" size="sm" onClick={handleNext} disabled={submitState === "submitting"}>
+              <Button
+                type="button"
+                size="sm"
+                onClick={handleNext}
+                disabled={submitState === "submitting" || skippedFiles.length > 0}
+              >
                 下一步
                 <ChevronRight className="ml-1 h-4 w-4" />
               </Button>
             ) : (
-              <Button type="button" size="sm" onClick={handleNext} disabled={submitState === "submitting"}>
+              <Button
+                type="button"
+                size="sm"
+                onClick={handleNext}
+                disabled={submitState === "submitting" || skippedFiles.length > 0}
+              >
                 {submitState === "submitting" && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}
                 {submitState === "submitting" ? "提交中…" : "确认执行"}
               </Button>
@@ -422,7 +499,11 @@ export function AddDataWizard({ open, onOpenChange, kbId, onImported }: AddDataW
               disabled={submitState === "submitting"}
             >
               {submitState === "submitting" && <Loader2 className="h-4 w-4 animate-spin" />}
-              {submitState === "submitting" ? "提交中…" : "确认执行"}
+              {submitState === "submitting"
+                ? uploadPercent !== null
+                  ? `文件上传中 ${uploadPercent}%…`
+                  : "提交中…"
+                : "确认执行"}
             </Button>
           </div>
         </DialogContent>

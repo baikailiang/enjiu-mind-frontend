@@ -19,15 +19,35 @@ export interface PanelProps {
 
 export function Label({ children, hint }: { children: React.ReactNode; hint?: string }) {
   return (
-    <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-stone-300">
+    <label className="mb-1.5 block text-sm font-medium text-slate-600 dark:text-stone-300">
       {children}
       {hint && <span className="ml-1 font-normal text-slate-400 dark:text-stone-500">{hint}</span>}
     </label>
   );
 }
 
+/**
+ * 配置面板里的分组小标题。
+ *
+ * 字段多的节点（HTTP / 工具调用各 9 个字段）原先是一路平铺下来，没有段落感，
+ * 找一项要滚着看半天。这里用「小标题 + 一条延伸的细线」分段 ——
+ * 比加粗大标题克制，不会和字段标签抢层级。
+ */
+export function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-2">
+        <span className="shrink-0 text-xs font-semibold text-slate-500 dark:text-stone-400">{title}</span>
+        {hint && <span className="shrink-0 text-xs font-normal text-slate-400 dark:text-stone-500">{hint}</span>}
+        <span className="h-px flex-1 bg-slate-100 dark:bg-white/10" />
+      </div>
+      {children}
+    </div>
+  );
+}
+
 const inputClass =
-  "w-full rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-white/10 px-3 py-2 text-xs text-slate-800 dark:text-stone-200 outline-none transition focus:border-brand-400 focus:ring-2 focus:ring-brand-100 dark:focus:ring-brand-400/40";
+  "w-full rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-white/10 px-3 py-2.5 text-sm text-slate-800 dark:text-stone-200 outline-none transition placeholder:text-slate-400 dark:placeholder:text-stone-500 hover:border-slate-300 dark:hover:border-white/20 focus:border-brand-400 focus:ring-2 focus:ring-brand-100 dark:focus:ring-brand-400/40";
 
 export function TextInput({
   value,
@@ -142,25 +162,44 @@ export function Select({
   );
 }
 
-export function Switch({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
+/**
+ * 开关。
+ *
+ * `label` 会显示在开关右侧；当标签由外部 `<Label>` 提供时（例如和输入框并排
+ * 组成两栏、需要两个标签对齐在同一水平线上），可以不传 `label`，
+ * 用 `ariaLabel` 保证可访问名称不丢。
+ */
+export function Switch({
+  checked,
+  onChange,
+  label,
+  ariaLabel,
+}: {
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  label?: string;
+  ariaLabel?: string;
+}) {
   return (
     <button
       type="button"
       onClick={() => onChange(!checked)}
-      className="flex items-center gap-2 text-xs text-slate-600 dark:text-stone-300"
+      aria-label={ariaLabel ?? label}
+      aria-pressed={checked}
+      className="flex items-center gap-2 text-sm text-slate-600 dark:text-stone-300"
     >
       <span
         className={`relative rounded-full transition-colors ${checked ? "bg-brand-500" : "bg-slate-300 dark:bg-white/15"}`}
-        style={{ height: 18, width: 32 }}
+        style={{ height: 20, width: 36 }}
       >
         {/* 滑块必须是实心浅色：轨道在选中态是实心 bg-brand-500，
             滑块若用 dark:bg-white/10 会直接融进轨道里，开关看起来是坏的。 */}
         <span
-          className="absolute top-0.5 h-3.5 w-3.5 rounded-full bg-white dark:bg-stone-100 transition-all"
-          style={{ left: checked ? 16 : 2 }}
+          className="absolute top-0.5 h-4 w-4 rounded-full bg-white dark:bg-stone-100 transition-all"
+          style={{ left: checked ? 18 : 2 }}
         />
       </span>
-      {label}
+      {label ? <span>{label}</span> : null}
     </button>
   );
 }
@@ -171,7 +210,7 @@ export function IconButton({ onClick, title, children }: { onClick: () => void; 
       type="button"
       title={title}
       onClick={onClick}
-      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-red-500 dark:text-stone-500 dark:hover:bg-white/10 dark:hover:text-red-400"
+      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-red-500 dark:text-stone-500 dark:hover:bg-white/10 dark:hover:text-red-400"
     >
       {children}
     </button>
@@ -201,20 +240,20 @@ function VarPickerPopover({
 
   if (!sources.length) {
     return (
-      <div ref={ref} className="absolute right-0 top-8 z-50 w-64 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#241d19] p-3 text-xs text-slate-500 dark:text-stone-400 shadow-warm-lg">
+      <div ref={ref} className="absolute right-0 top-9 z-50 w-64 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#241d19] p-3 text-sm text-slate-500 dark:text-stone-400 shadow-warm-lg">
         <p className="font-medium text-slate-600 dark:text-stone-300">暂无可用变量</p>
-        <p className="mt-1 leading-4">先从上游节点连线到当前节点，即可引用它们的输出。</p>
+        <p className="mt-1 leading-5">先从上游节点连线到当前节点，即可引用它们的输出。</p>
       </div>
     );
   }
 
   return (
-    <div ref={ref} className="absolute right-0 top-8 z-50 max-h-72 w-72 overflow-y-auto rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#241d19] p-1.5 shadow-warm-lg">
+    <div ref={ref} className="absolute right-0 top-8 z-50 max-h-80 w-80 overflow-y-auto rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#241d19] p-1.5 shadow-warm-lg">
       {sources.map((src) => (
         <div key={src.node_id}>
           <button
             type="button"
-            className="flex w-full items-center gap-1 rounded-lg px-2 py-1.5 text-left text-xs font-medium text-slate-700 dark:text-stone-200 hover:bg-slate-50 dark:hover:bg-white/5"
+            className="flex w-full items-center gap-1 rounded-lg px-2 py-1.5 text-left text-sm font-medium text-slate-700 dark:text-stone-200 hover:bg-slate-50 dark:hover:bg-white/5"
             onClick={() =>
               setExpanded((prev) => {
                 const next = new Set(prev);
@@ -226,23 +265,23 @@ function VarPickerPopover({
           >
             {expanded.has(src.node_id) ? <ChevronDown className="h-3 w-3 text-slate-400 dark:text-stone-500" /> : <ChevronRight className="h-3 w-3 text-slate-400 dark:text-stone-500" />}
             <span className="flex-1 truncate">{src.title}</span>
-            <span className="text-[10px] font-normal text-slate-400 dark:text-stone-500">{src.variables.length} 项</span>
+            <span className="text-[11px] font-normal text-slate-400 dark:text-stone-500">{src.variables.length} 项</span>
           </button>
           {expanded.has(src.node_id) && (
             <div className="ml-4 border-l border-slate-100 dark:border-white/10 pl-1.5">
-              {src.variables.length === 0 && <p className="px-2 py-1 text-[11px] text-slate-400 dark:text-stone-500">该节点无输出变量</p>}
+              {src.variables.length === 0 && <p className="px-2 py-1 text-xs text-slate-400 dark:text-stone-500">该节点无输出变量</p>}
               {src.variables.map((v) => (
                 <button
                   key={v.name}
                   type="button"
-                  className="block w-full rounded-lg px-2 py-1 text-left text-[11px] text-slate-600 dark:text-stone-300 hover:bg-brand-50 dark:hover:bg-brand-500/15 hover:text-brand-700 dark:hover:text-brand-300"
+                  className="block w-full rounded-lg px-2 py-1.5 text-left text-[13px] text-slate-600 dark:text-stone-300 hover:bg-brand-50 dark:hover:bg-brand-500/15 hover:text-brand-700 dark:hover:text-brand-300"
                   onClick={() => {
                     onPick(`{{#${src.node_id}.${v.name}#}}`);
                     onClose();
                   }}
                 >
                   <span className="font-mono">{v.name}</span>
-                  <span className="ml-1 text-[10px] text-slate-400 dark:text-stone-500">{v.type}</span>
+                  <span className="ml-1 text-[11px] text-slate-400 dark:text-stone-500">{v.type}</span>
                 </button>
               ))}
             </div>
@@ -278,9 +317,9 @@ export function VarRefInput({
         type="button"
         title="插入上游变量（多行输入框内按 / 也可唤起）"
         onClick={() => setOpen((v) => !v)}
-        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-500 transition hover:border-brand-300 hover:bg-brand-50 hover:text-brand-600 dark:border-white/10 dark:text-stone-400 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15 dark:hover:text-brand-300"
+        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-500 transition hover:border-brand-300 hover:bg-brand-50 hover:text-brand-600 dark:border-white/10 dark:text-stone-400 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15 dark:hover:text-brand-300"
       >
-        <Braces className="h-3.5 w-3.5" />
+        <Braces className="h-4 w-4" />
       </button>
       {open && <VarPickerPopover sources={sources} onPick={(ref) => onChange(value ? `${value}${ref}` : ref)} onClose={() => setOpen(false)} />}
     </div>

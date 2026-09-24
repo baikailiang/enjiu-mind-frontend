@@ -8,10 +8,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
+  AlertTriangle,
   ArrowLeft,
+  Braces,
   ChevronDown,
+  Crosshair,
   Download,
   History,
+  Lightbulb,
   Loader2,
   Play,
   RotateCcw,
@@ -23,8 +27,10 @@ import {
 
 import { useWorkflowStore } from "@/components/workflow/store";
 import { parseDslText, validateGraph } from "@/components/workflow/dsl";
+import { describeWorkflowError } from "@/components/workflow/error-message";
 import ConfigDrawer from "@/components/workflow/ConfigDrawer";
 import DebugPanel from "@/components/workflow/DebugPanel";
+import GlobalVariablesDialog from "@/components/workflow/GlobalVariablesDialog";
 import WorkflowCanvas from "@/components/workflow/WorkflowCanvas";
 import { streamSSE } from "@/components/workflow/sse";
 import { Label, TextArea } from "@/components/workflow/controls";
@@ -46,6 +52,9 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
   const version = useWorkflowStore((s) => s.version);
   const isPublished = useWorkflowStore((s) => s.isPublished);
   const saveState = useWorkflowStore((s) => s.saveState);
+  // 订阅而不是 getState()：原先顶栏用 useWorkflowStore.getState().saveError 读值，
+  // 不订阅就不会因它变化而重渲染（只是恰好被 saveState 的变化顺带刷新，很脆）。
+  const saveError = useWorkflowStore((s) => s.saveError);
   const setMeta = useWorkflowStore((s) => s.setMeta);
   const runStatus = useWorkflowStore((s) => s.runStatus);
   const startRun = useWorkflowStore((s) => s.startRun);
@@ -58,23 +67,44 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
   const debugOpen = useWorkflowStore((s) => s.debugOpen);
   const historyOpen = useWorkflowStore((s) => s.historyOpen);
   const setHistoryOpen = useWorkflowStore((s) => s.setHistoryOpen);
+  const setGlobalVarsOpen = useWorkflowStore((s) => s.setGlobalVarsOpen);
+  // 保存失败时用「定位到该节点」把出问题的节点选中并打开配置面板
+  const select = useWorkflowStore((s) => s.select);
 
   const [menuOpen, setMenuOpen] = useState(false);
-  const [toast, setToast] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [toast, setToast] = useState<{ kind: "ok" | "err"; text: string; title?: string } | null>(null);
   const [pasteOpen, setPasteOpen] = useState(false);
   const [importText, setImportText] = useState("");
   const [versions, setVersions] = useState<WorkflowVersion[] | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const skipFirstSave = useRef(true);
+  /** 被用户主动关掉过的错误文本；同一条不再自动弹出 */
+  const dismissedErrorRef = useRef<string | null>(null);
 
   useEffect(() => {
     init(initialWorkflow);
   }, [init, initialWorkflow]);
 
-  const flash = useCallback((kind: "ok" | "err", text: string) => {
-    setToast({ kind, text });
+  const flash = useCallback((kind: "ok" | "err", text: string, title?: string) => {
+    if (kind === "err") {
+      // 用户主动关掉过的同一条错误，自动保存重试再失败时不再弹出来打扰；
+      // 只有错误内容变了才重新提示。顶部工具栏始终留着「查看原因」入口，信息不会丢。
+      if (dismissedErrorRef.current === text) return;
+      setToast({ kind, text, title });
+      return;
+    }
+    dismissedErrorRef.current = null;
+    setToast({ kind, text, title });
+    // 成功提示自动消失；失败提示不自动消失 —— 校验类错误要留出阅读和照做的时间
     setTimeout(() => setToast(null), 2600);
+  }, []);
+
+  const closeToast = useCallback(() => {
+    setToast((cur) => {
+      if (cur?.kind === "err") dismissedErrorRef.current = cur.text;
+      return null;
+    });
   }, []);
 
   // ---------- 自动保存 ----------
@@ -105,10 +135,16 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
         graph_dsl: graph,
       });
       setSaveState("saved");
+      // 保存成功说明问题已解决：清掉「已忽略」标记，下次再出同样的错还会提示
+      dismissedErrorRef.current = null;
     } catch (err) {
-      setSaveState("error", err instanceof Error ? err.message : "保存失败");
+      const message = err instanceof Error ? err.message : "保存失败";
+      setSaveState("error", message);
+      // 顶栏那行放不下、也不该塞原文（10px 挤在工具栏里没人看得清），
+      // 统一走可读的错误卡片：哪里错 + 怎么改 + 定位到出问题的节点
+      flash("err", message, "保存失败");
     }
-  }, [setSaveState]);
+  }, [setSaveState, flash]);
 
   useEffect(() => {
     if (skipFirstSave.current) {
@@ -237,11 +273,18 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
           },
           onError: (err) => {
             finishRun({ status: "failed", error: err.message });
-            flash("err", err.message);
+            flash("err", err.message, "运行失败");
           },
           onDone: () => {
             flushLogs();
             abortRef.current = null;
+            // 三条终止事件（completed / failed / stopped）已经各自写过终态；
+            // 只有「用户点了停止」和「流被异常中断」这两种情况下 runStatus 还停在
+            // running —— 不兜底的话顶部按钮会永远显示「停止」，再点也只会 abort
+            // 一个已经为 null 的 controller，用户既看不到结束状态也无法重跑。
+            if (useWorkflowStore.getState().runStatus === "running") {
+              finishRun({ status: "stopped" });
+            }
           },
         },
       );
@@ -279,7 +322,7 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
       downloadTextFile(`${st.wfName || "workflow"}.${format === "yaml" ? "yml" : "json"}`, text, format === "yaml" ? "application/x-yaml" : "application/json");
       flash("ok", "导出成功");
     } catch (err) {
-      flash("err", err instanceof Error ? err.message : "导出失败");
+      flash("err", err instanceof Error ? err.message : "导出失败", "导出失败");
     }
   };
 
@@ -290,13 +333,13 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
       const parsed = parseDslText(text);
       const errors = validateGraph(parsed.graph);
       if (errors.length) {
-        flash("err", `DSL 校验失败：${errors[0]}`);
+        flash("err", `DSL 校验失败：${errors[0]}`, "导入失败");
         return;
       }
       useWorkflowStore.getState().replaceGraph(parsed.graph);
       flash("ok", `已导入「${parsed.name}」的图结构（保存后生效）`);
     } catch (err) {
-      flash("err", err instanceof Error ? err.message : "导入失败");
+      flash("err", err instanceof Error ? err.message : "导入失败", "导入失败");
     }
   };
 
@@ -305,7 +348,7 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
       const parsed = parseDslText(importText);
       const errors = validateGraph(parsed.graph);
       if (errors.length) {
-        flash("err", `DSL 校验失败：${errors[0]}`);
+        flash("err", `DSL 校验失败：${errors[0]}`, "导入失败");
         return;
       }
       useWorkflowStore.getState().replaceGraph(parsed.graph);
@@ -313,7 +356,7 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
       setPasteOpen(false);
       flash("ok", "已导入图结构（保存后生效）");
     } catch (err) {
-      flash("err", err instanceof Error ? err.message : "导入失败");
+      flash("err", err instanceof Error ? err.message : "导入失败", "导入失败");
     }
   };
 
@@ -327,7 +370,7 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
       setMeta({ version: v, isPublished: true });
       flash("ok", `已发布版本 v${v}`);
     } catch (err) {
-      flash("err", err instanceof Error ? err.message : "发布失败");
+      flash("err", err instanceof Error ? err.message : "发布失败", "发布失败");
     }
   };
 
@@ -351,7 +394,7 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
       setHistoryOpen(false);
       flash("ok", `已回滚到 v${v}（保存后生效）`);
     } catch (err) {
-      flash("err", err instanceof Error ? err.message : "回滚失败");
+      flash("err", err instanceof Error ? err.message : "回滚失败", "回滚失败");
     }
   };
 
@@ -366,6 +409,9 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
     dirty: <span className="text-slate-400 dark:text-stone-500">未保存</span>,
     error: <span className="text-red-500 dark:text-red-400">保存失败</span>,
   }[saveState];
+
+  // 失败提示统一走文案映射：把后端/前端的诊断文本翻译成「哪里错 + 怎么改」
+  const friendlyError = toast?.kind === "err" ? describeWorkflowError(toast.text, toast.title) : null;
 
   return (
     <div className="fixed inset-0 z-40 flex flex-col bg-[#f6f3ef] dark:bg-[#16110e]">
@@ -389,10 +435,17 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
           {isPublished ? `v${version} 已发布` : "草稿"}
         </span>
         <span className="text-[11px]">{saveIndicator}</span>
-        {saveState === "error" && (
-          <span className="rounded-lg bg-red-50 px-2 py-0.5 text-[10px] text-red-600 dark:bg-red-950/50 dark:text-red-300">
-            {useWorkflowStore.getState().saveError}
-          </span>
+        {saveState === "error" && saveError && (
+          // 顶栏只放一个短入口，不塞原文（10px 长句挤在工具栏里根本读不了）。
+          // hover 用 title 给出「一句话结论」，点开才展开完整的原因与改法。
+          <button
+            type="button"
+            onClick={() => flash("err", saveError, "保存失败")}
+            title={describeWorkflowError(saveError, "保存失败").title}
+            className="inline-flex items-center gap-1 rounded-lg bg-red-50 px-2 py-0.5 text-[10px] font-medium text-red-600 transition hover:bg-red-100 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950/70"
+          >
+            <AlertTriangle className="h-3 w-3" /> 查看原因
+          </button>
         )}
         <div className="flex-1" />
 
@@ -451,6 +504,15 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
 
         <button
           type="button"
+          onClick={() => setGlobalVarsOpen(true)}
+          title="声明 features.global_variables（变量赋值节点的目标）"
+          className="flex items-center gap-1 rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 transition hover:border-brand-300 hover:bg-brand-50 dark:border-white/10 dark:text-stone-300 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15"
+        >
+          <Braces className="h-3.5 w-3.5" /> 全局变量
+        </button>
+
+        <button
+          type="button"
           onClick={() => void save()}
           className="flex items-center gap-1 rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 transition hover:border-brand-300 hover:bg-brand-50 dark:border-white/10 dark:text-stone-300 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15"
           title="Ctrl+S"
@@ -486,23 +548,73 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
         </button>
       </header>
 
-      {/* 主体 */}
-      <div className="relative flex-1 overflow-hidden">
-        <WorkflowCanvas onSave={() => void save()} onRun={onRunClick} />
+      {/* 主体：画布与右侧参数面板**并排**。
+          面板不再是盖在画布上的弹窗，而是占一列的常驻面板 —— 画布会相应收窄，
+          右下角的小地图/缩放控件不会被压住。面板 z-40 高于下面的调试面板层（z-30），
+          所以运行调试面板展开时也不会盖到它。 */}
+      <div className="relative flex flex-1 overflow-hidden">
+        <div className="min-w-0 flex-1">
+          <WorkflowCanvas onSave={() => void save()} onRun={onRunClick} />
+        </div>
         <ConfigDrawer />
         <div className="pointer-events-none absolute inset-0 z-30">
-          <DebugPanel />
+          <DebugPanel onRerun={(inputs) => void doRun(inputs)} />
         </div>
       </div>
 
-      {/* toast */}
-      {toast && (
-        <div
-          className={`fixed left-1/2 top-16 z-[60] -translate-x-1/2 rounded-xl px-4 py-2 text-xs font-medium shadow-warm-lg ${
-            toast.kind === "ok" ? "bg-emerald-600 text-white" : "bg-red-600 text-white"
-          }`}
-        >
+      {/* 提示条：成功用轻量 pill（自动消失）；失败用可读卡片（不自动消失、可关闭、能定位节点）。
+          原先失败和成功共用一行 12px 的红底白字 pill，2.6 秒消失，
+          用户来不及看清「哪里错、怎么改」，所以这里分开处理。 */}
+      {toast?.kind === "ok" && (
+        <div className="fixed left-1/2 top-16 z-[60] -translate-x-1/2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-medium text-white shadow-warm-lg">
           {toast.text}
+        </div>
+      )}
+
+      {friendlyError && (
+        <div
+          role="alert"
+          className="fixed left-1/2 top-16 z-[60] w-[min(560px,calc(100vw-2rem))] -translate-x-1/2 rounded-2xl border border-red-200 bg-white p-4 shadow-2xl dark:border-red-500/30 dark:bg-stone-800"
+        >
+          <div className="flex items-start gap-3">
+            <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-600 dark:bg-red-500/15 dark:text-red-300">
+              <AlertTriangle className="h-4 w-4" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold text-slate-800 dark:text-stone-100">{friendlyError.title}</p>
+              {friendlyError.detail && (
+                <p className="mt-1 break-words text-[13px] leading-5 text-slate-600 dark:text-stone-300">
+                  {friendlyError.detail}
+                </p>
+              )}
+              {friendlyError.hint && (
+                <p className="mt-2 flex items-start gap-1.5 rounded-lg bg-amber-50 px-2.5 py-1.5 text-[12px] leading-5 text-amber-800 dark:bg-amber-500/15 dark:text-amber-200">
+                  <Lightbulb className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>{friendlyError.hint}</span>
+                </p>
+              )}
+              {friendlyError.nodeId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    select(friendlyError.nodeId!, true);
+                    closeToast();
+                  }}
+                  className="mt-2 inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-600 transition hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 dark:border-white/10 dark:text-stone-300 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15"
+                >
+                  <Crosshair className="h-3 w-3" /> 定位到该节点
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              aria-label="关闭提示"
+              onClick={closeToast}
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-600 dark:text-stone-500 dark:hover:bg-white/10 dark:hover:text-stone-300"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -597,6 +709,9 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
+
+      {/* 全局变量编辑对话框（features.global_variables） */}
+      <GlobalVariablesDialog />
     </div>
   );
 }

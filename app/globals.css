@@ -248,6 +248,9 @@ select:autofill {
     border-color: rgba(255, 255, 255, 0.1) !important;
   }
 
+  /* 连线命中区 / 端点命中区的覆盖见文件末尾的「工作流连线与端点」一节 ——
+     那些规则不能放在 @layer 里，原因见那一节开头的说明。 */
+
   /* ---- sonner（全局 toast）----------------------------------------------
      <Toaster richColors /> 没有传 theme，元素上带的是 data-sonner-theme="light"，
      库用 [data-sonner-toaster][data-sonner-theme=light]（0-2-0）写入浅色变量。
@@ -292,3 +295,151 @@ select:autofill {
     color: #ffffff;
   }
 }
+
+/* ==========================================================================
+   工作流连线与端点（React Flow 画布交互）
+   --------------------------------------------------------------------------
+   ⚠️ 这一段**故意不放进 @layer**，原因不是风格偏好，是会被 Tailwind 整段删掉：
+
+   Tailwind v3 对 @layer 里的自定义 CSS 同样做 content 扫描裁剪 —— 选择器里出现的
+   类名必须能在 content 配置的文件（这里是 ./app、./components、./lib 下的
+   .ts/.tsx）里找到，否则整条规则不进产物。而 react-flow__edge-interaction /
+   react-flow__handle 这些类是 React Flow 自己渲染出来的，我们的 .tsx 里从来不会
+   出现这些字符串（实测：全项目 .ts/.tsx 里搜不到 "react-flow" 字样），于是写在
+   @layer 里的覆盖会被静默删除，编译不报错、样式不生效——最难查的那种。
+   （这也解释了上面 @layer 里那些 .dark 前缀的覆盖为什么活着：带 .dark 的规则
+   Tailwind 会保留，它们本来就只在暗色下用，恰好躲过了这个坑。）
+   放在 @layer 之外则原样透传，同时天然压过库自身那份未分层样式表。
+
+   ---- 连线：命中区与选中反馈 ----
+   库内置的连线命中区是 BaseEdge 的 interactionWidth=20，单位是**流坐标** ——
+   它随缩放一起缩，而可见线本身只有 1px 宽。小缩放下要精确指到那条线非常难，
+   指针多数时候落在画布上；画布是 pan 用的（.react-flow__pane.draggable 的
+   cursor: grab），于是表现成「移到连线附近就变成张开的抓手」，想选线却像在拖画布。
+
+   1. 透明命中带从 20 放宽到 30（CSS 覆盖 SVG 属性上的 interactionWidth），
+      并显式给 pointer-events: stroke —— 库给 .react-flow__edge 的是
+      pointer-events: visibleStroke，命中带虽然 strokeOpacity=0 本可命中，
+      但显式写死更稳，也不受各浏览器对「不可见描边是否参与命中」的差异影响；
+   2. 可见线加粗到 2px（常态）/ 2.5px（悬停与选中），更容易看清、更好瞄；
+   3. 补上悬停与选中高亮，让「指到了 / 选中了哪条」一眼可辨。
+
+   权重说明：库的样式表在文档里排在 globals.css 之后，同权重会输，所以统一用
+   .react-flow .react-flow__edge（0-2-0 起）压过库里的 0-1-0 / 0-2-0。
+   ========================================================================== */
+.react-flow {
+  /* 常态线宽（库默认 1px，偏细，选中目标太小） */
+  --xy-edge-stroke-width: 2;
+  /* 悬停高亮色：浅色用品牌 500，暗色在下面覆盖成品牌 400（与选中色同色系） */
+  --wf-edge-stroke-hover: #d4744f;
+}
+
+.dark .react-flow {
+  --wf-edge-stroke-hover: #cf8f6f;
+}
+
+.react-flow .react-flow__edge .react-flow__edge-interaction {
+  stroke: transparent;
+  stroke-width: 30px;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.react-flow .react-flow__edge:hover .react-flow__edge-path,
+.react-flow .react-flow__edge.selected .react-flow__edge-path {
+  stroke-width: 2.5;
+}
+
+.react-flow .react-flow__edge:hover .react-flow__edge-path {
+  stroke: var(--wf-edge-stroke-hover);
+}
+
+.react-flow .react-flow__edge.selected .react-flow__edge-path {
+  stroke: var(--xy-edge-stroke-selected);
+}
+
+/* ---- 端点（handle）：命中区放大 ----
+   端点视觉尺寸是节点卡片上的 !h-3 !w-3（12px），拖连线时要精确按在上面才能起手，
+   鼠标稍微偏一点就拉不出来，两个节点很难连上。
+
+   用伪元素把命中区撑到 24px（12 + 6×2），**视觉尺寸完全不变**：伪元素是元素自身
+   渲染盒的一部分，指针落在它上面时事件目标是 handle 本身，所以 ReactFlow 的连接
+   逻辑照常触发。悬停时再加一圈品牌色光晕，提示「这里可以拉」。
+
+   只放 6px 而不放更多：条件分支/问题分类节点会在右侧竖排多个分支端点，彼此间距
+   可能只有 20px 上下（4 个分支时约 20px），命中区再大就会互相盖住，反而挑不中
+   想要的那个分支。
+
+   用 box-shadow 而不是 transform 做反馈：handle 的定位依赖 transform: translate(...)
+   （如 .react-flow__handle-right 的 translate(50%, -50%)），动 transform 会把它挪位。 */
+.react-flow .react-flow__handle::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  border-radius: 9999px;
+}
+
+.react-flow .react-flow__handle.connectionindicator:hover {
+  box-shadow: 0 0 0 5px rgba(212, 116, 79, 0.22);
+}
+
+.dark .react-flow .react-flow__handle.connectionindicator:hover {
+  box-shadow: 0 0 0 5px rgba(207, 143, 111, 0.28);
+}
+
+/* ---- 智能问答（RAG）：回答正文的 Markdown 排版 ----
+   回答气泡里没有套 tailwind typography 插件（项目未装），这里手写一份
+   最小排版：只覆盖 react-markdown 会产出的元素，间距紧凑（对话场景），
+   引用角标由 citation.tsx 内联渲染，样式不在这里。 */
+.rag-markdown > :first-child { margin-top: 0; }
+.rag-markdown > :last-child { margin-bottom: 0; }
+.rag-markdown p { margin: 0.5em 0; }
+.rag-markdown h1, .rag-markdown h2, .rag-markdown h3, .rag-markdown h4 {
+  margin: 0.9em 0 0.4em;
+  font-weight: 600;
+  color: inherit;
+}
+.rag-markdown h1 { font-size: 1.15em; }
+.rag-markdown h2 { font-size: 1.1em; }
+.rag-markdown h3 { font-size: 1.05em; }
+.rag-markdown ul, .rag-markdown ol { margin: 0.4em 0; padding-left: 1.4em; }
+.rag-markdown ul { list-style: disc; }
+.rag-markdown ol { list-style: decimal; }
+.rag-markdown li { margin: 0.25em 0; }
+.rag-markdown li > p { margin: 0.15em 0; }
+.rag-markdown code {
+  padding: 0.1em 0.35em;
+  border-radius: 0.375em;
+  font-size: 0.875em;
+  background: rgba(148, 132, 117, 0.14);
+}
+.rag-markdown pre {
+  margin: 0.6em 0;
+  padding: 0.75em 1em;
+  border-radius: 0.75em;
+  overflow-x: auto;
+  font-size: 0.8125em;
+  line-height: 1.6;
+  background: rgba(148, 132, 117, 0.12);
+}
+.rag-markdown pre code { padding: 0; background: transparent; }
+.rag-markdown blockquote {
+  margin: 0.6em 0;
+  padding: 0.2em 0 0.2em 0.9em;
+  border-left: 3px solid rgba(212, 116, 79, 0.4);
+  color: rgba(100, 92, 82, 0.95);
+}
+.rag-markdown table {
+  margin: 0.6em 0;
+  border-collapse: collapse;
+  font-size: 0.875em;
+  width: 100%;
+}
+.rag-markdown th, .rag-markdown td {
+  border: 1px solid rgba(148, 132, 117, 0.25);
+  padding: 0.35em 0.6em;
+  text-align: left;
+}
+.rag-markdown th { background: rgba(148, 132, 117, 0.1); font-weight: 600; }
+.rag-markdown a { color: #b4552d; text-decoration: underline; text-underline-offset: 2px; }
+.rag-markdown hr { margin: 0.9em 0; border: 0; border-top: 1px solid rgba(148, 132, 117, 0.25); }

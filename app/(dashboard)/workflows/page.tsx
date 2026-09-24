@@ -5,11 +5,14 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Loader2, Plus, Search, Sparkles, Workflow as WorkflowIcon, Trash2 } from "lucide-react";
 
 import { createWorkflow, deleteWorkflow, listWorkflows } from "@/lib/api";
 import { ApiError } from "@/lib/api";
+import { Button } from "@/components/ui/button";
+import { DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { emptyGraph } from "@/components/workflow/dsl";
 import type { WorkflowSummary } from "@/types/workflow";
 import { NODE_TYPE_MAP } from "@/components/workflow/constants";
@@ -48,7 +51,11 @@ function defaultGraph() {
       type: "start",
       title: "开始",
       position: { x: 120, y: 220 },
-      data: { variables: [{ name: "query", type: "string", required: true, description: "用户输入" }] },
+      // trigger: null = 「还没选触发方式」的新建初始态（语义见 constants.tsx 的
+      // startTriggerOf 注释）：卡片上显示「从右侧面板选择开始节点」的引导，
+      // 在右侧面板选定触发方式后才补上默认输入参数、变成一个正常的开始节点。
+      // 不预置 variables：选择动作本身就承载「给节点一个起点」的语义。
+      data: { trigger: null, variables: [] },
     },
     {
       id: "end_1",
@@ -64,6 +71,73 @@ function defaultGraph() {
   return graph;
 }
 
+/**
+ * 删除确认弹窗：与知识库列表页的删除确认同款（ui/dialog + destructive 按钮）。
+ *
+ * 原先这里用 window.confirm —— 浏览器原生弹窗和站内弹窗完全两个观感，
+ * 且无法展示删除失败的具体原因。现在换应用统一弹窗：
+ * - 失败原因直接显示在弹窗里（弹窗遮罩会盖住页顶的错误横幅，出弹窗里才看得见）；
+ * - 每次打开时清掉上一次的错误，避免残留；
+ * - 删除中禁用两个按钮，防重复提交。
+ */
+function DeleteWorkflowDialog({
+  wf,
+  open,
+  onOpenChange,
+  onDeleted,
+}: {
+  wf: WorkflowSummary | null;
+  open: boolean;
+  onOpenChange: (v: boolean) => void;
+  onDeleted: () => void;
+}) {
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+
+  useEffect(() => {
+    if (open) setError(null);
+  }, [open]);
+
+  const handleConfirm = async () => {
+    if (!wf) return;
+    setError(null);
+    setPending(true);
+    try {
+      await deleteWorkflow(wf.id);
+      onDeleted();
+      onOpenChange(false);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "删除失败，请重试");
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>删除工作流</DialogTitle>
+          <DialogDescription>
+            确定要删除「{wf?.name ?? ""}」吗？它的全部运行记录也会一并删除，删除后无法恢复。
+          </DialogDescription>
+        </DialogHeader>
+
+        {error && <p className="text-xs text-red-500 dark:text-red-400">{error}</p>}
+
+        <div className="flex justify-end gap-2 pt-1">
+          <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)} disabled={pending}>
+            取消
+          </Button>
+          <Button type="button" variant="destructive" size="sm" disabled={pending} onClick={() => void handleConfirm()}>
+            {pending ? "删除中…" : "删除"}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog.Root>
+  );
+}
+
 export default function WorkflowsPage() {
   const router = useRouter();
   const [list, setList] = useState<WorkflowSummary[]>([]);
@@ -75,6 +149,8 @@ export default function WorkflowsPage() {
   const [newName, setNewName] = useState("");
   const [newDesc, setNewDesc] = useState("");
   const [creating, setCreating] = useState(false);
+  /** 待删除的工作流（非 null 即删除确认弹窗打开） */
+  const [deleteTarget, setDeleteTarget] = useState<WorkflowSummary | null>(null);
 
   const load = useCallback(async (kw: string) => {
     setLoading(true);
@@ -138,45 +214,49 @@ export default function WorkflowsPage() {
     }
   };
 
-  const onDelete = async (wf: WorkflowSummary) => {
-    if (!window.confirm(`确定删除工作流「${wf.name}」及其全部运行记录吗？`)) return;
-    try {
-      await deleteWorkflow(wf.id);
-      void load(keyword);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "删除失败");
-    }
-  };
+  /* 删除走确认弹窗（DeleteWorkflowDialog）：点卡片上的删除按钮只负责
+     记下「要删谁」，真正的删除请求在用户于弹窗里确认后才发出。 */
 
   /* 页头的壳按 App 里既有的那一套来（工作台/智库空间/智能体/系统设置都是这么写的）：
      glass-panel 包一层 + 标题走 text-2xl font-bold brand-800 + 图标内联。
      原来这里是「悬空标题 + 紧贴下面的一行长副标题」，既没跟其它页对齐，
      那行副标题又长又密（"LLM、代码、HTTP、条件分支自由组合"），所以换成一句
-     能力胶囊——和模型中心那颗「每类可配置多个模型」同一个样式，跟标题横向并排，
-     既短又有视觉锚点，也不会再和标题挤在一起。
+     能力胶囊。
+     胶囊的位置**与智库空间对齐**：不再和标题横向并排，而是落到标题下方留一段距离
+     （mt-4）。横向并排时，标题右边突然多出一颗胶囊，视觉重心是偏的；
+     竖排之后「图标 + 标题」是一行、能力说明是下一行，读起来是「是什么 → 能做什么」。
      外层用 flex flex-col gap-6 排块（副标题那层 mb-6、页脚 mt-4 随之去掉，
      免得和 gap 叠成双倍间距）。 */
   return (
     <div className="flex flex-col gap-6">
       <div className="glass-panel flex flex-wrap items-start justify-between gap-3 p-4 sm:p-5">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          {/* 图标从「裸的小图标」换成品牌徽标块：裸图标（上一版是 24px 描边图标）在
-              24px 粗体标题旁边太单薄，撑不起页头的视觉锚点。形状沿用智库空间那套
-              「图标块 + 标题」的排法（h-11 圆角块 + h-6 图标 + 3 间距），
-              块本身用 App 里已有的 brand 渐变（模型中心的类型图标、向导的胶囊都是这套）：
-              from-brand-500 → brand-700 的暖陶土渐变 + 白色图标，再压一道内侧白环当高光，
-              配站内统一那层暖阴影。深色下不再单独换色——饱和渐变在两种主题下都立得住。
-              图标仍用 Workflow（和左侧导航同一个字形，模块 ↔ 导航对得上） */}
-          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 text-white shadow-warm ring-1 ring-inset ring-white/20">
-            <WorkflowIcon className="h-6 w-6" />
-          </span>
-          <h1 className="text-2xl font-bold tracking-tight text-brand-800 dark:text-brand-200">
-            工作流
-          </h1>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-brand-200/60 bg-white/70 px-3 py-1 text-xs font-medium text-slate-500 shadow-sm dark:border-brand-500/30 dark:bg-white/10 dark:text-stone-400">
-            <Sparkles className="h-3.5 w-3.5 text-brand-500 dark:text-brand-400" aria-hidden />
-            可视化编排 AI 流程
-          </span>
+        {/* 左边整块用 w-fit 收缩到「图标 + 标题」那一行的内容宽，
+            下面的胶囊再 flex w-full 拉满这个宽度 —— 左缘对齐图标块、
+            右缘对齐「工作流」文字，和智库空间页头同一套排法。 */}
+        <div className="w-fit">
+          <div className="flex items-center gap-3">
+            {/* 图标从「裸的小图标」换成品牌徽标块：裸图标（上一版是 24px 描边图标）在
+                24px 粗体标题旁边太单薄，撑不起页头的视觉锚点。形状沿用智库空间那套
+                「图标块 + 标题」的排法（h-11 圆角块 + h-6 图标 + 3 间距），
+                块本身用 App 里已有的 brand 渐变（模型中心的类型图标、向导的胶囊都是这套）：
+                from-brand-500 → brand-700 的暖陶土渐变 + 白色图标，再压一道内侧白环当高光，
+                配站内统一那层暖阴影。深色下不再单独换色——饱和渐变在两种主题下都立得住。
+                图标仍用 Workflow（和左侧导航同一个字形，模块 ↔ 导航对得上） */}
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 text-white shadow-warm ring-1 ring-inset ring-white/20">
+              <WorkflowIcon className="h-6 w-6" />
+            </span>
+            <h1 className="whitespace-nowrap text-2xl font-bold tracking-tight text-brand-800 dark:text-brand-200">
+              工作流
+            </h1>
+          </div>
+          {/* 能力胶囊移到标题下方（mt-4 留出距离），不再和标题挤在同一行 ——
+              与智库空间的「多模态知识沉淀」完全同款：内容居中、同宽的稳定矩形 */}
+          <div className="mt-4">
+            <span className="flex w-full items-center justify-center gap-2 rounded-full border border-brand-200/60 bg-white/70 px-4 py-1.5 text-xs font-medium tracking-wide text-slate-500 shadow-sm dark:border-brand-500/30 dark:bg-white/10 dark:text-stone-400">
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-brand-500 dark:text-brand-400" aria-hidden />
+              可视化编排 AI 流程
+            </span>
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative w-full sm:w-64">
@@ -209,10 +289,30 @@ export default function WorkflowsPage() {
           <Loader2 className="mr-2 h-5 w-5 animate-spin" /> 加载中…
         </div>
       ) : list.length === 0 ? (
-        <div className="glass-panel-dashed flex flex-col items-center justify-center rounded-2xl py-24 text-center">
-          <WorkflowIcon className="mb-3 h-10 w-10 text-slate-300 dark:text-stone-600" />
-          <p className="text-sm font-medium text-slate-600 dark:text-stone-300">{keyword ? "没有匹配的工作流" : "还没有工作流"}</p>
-          <p className="mt-1 text-xs text-slate-400 dark:text-stone-500">点击右上角「新建工作流」，开始你的第一次可视化编排</p>
+        /* 空态与智库空间对齐：图标放进带品牌色的圆角磁贴（原来是 40px 裸灰图标，
+           在白底虚线上太轻，撑不起这一屏的视觉重心），并补一个直接可点的动作按钮 ——
+           原来只有一句「点击右上角…」，用户得自己把视线挪到页头去找。
+           `glass-panel-dashed` 本身已含 rounded-2xl，这里不再重复写。 */
+        <div className="glass-panel-dashed flex flex-col items-center justify-center py-20 text-center">
+          <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-100 dark:bg-brand-500/15">
+            <WorkflowIcon className="h-7 w-7 text-brand-600 dark:text-brand-300" />
+          </div>
+          <p className="text-sm font-medium text-slate-700 dark:text-stone-200">
+            {keyword ? "没有匹配的工作流" : "还没有工作流"}
+          </p>
+          <p className="mt-1 text-xs text-slate-400 dark:text-stone-500">
+            {keyword ? `未找到与「${keyword}」相关的工作流` : "创建第一个工作流，开始你的第一次可视化编排"}
+          </p>
+          {keyword ? (
+            <Button variant="outline" size="sm" onClick={() => setKeyword("")} className="mt-5">
+              清除搜索
+            </Button>
+          ) : (
+            <Button size="sm" onClick={() => setCreateOpen(true)} className="mt-5">
+              <Plus className="mr-1.5 h-3.5 w-3.5" />
+              新建工作流
+            </Button>
+          )}
         </div>
       ) : (
         /* 列数跟着可用宽度走，而不是死钉在 3 列：主区宽了就多排一列，窄到放不下就退回单列。
@@ -226,30 +326,42 @@ export default function WorkflowsPage() {
             const Icon = meta.icon;
             void Icon;
             return (
-              <div
+              <Link
                 key={wf.id}
+                href={`/workflows/${wf.id}`}
                 /* 悬停用 App 里那张公共的「可点击卡片」样式（抬一点 + 描边变色 + 阴影），
-                   不再各页自己写一套 hover:shadow —— 卡片的手感在整站才是一致的 */
-                className="glass-panel glass-panel-hover group cursor-pointer p-4"
-                onClick={() => router.push(`/workflows/${wf.id}`)}
+                   不再各页自己写一套 hover:shadow —— 卡片的手感在整站才是一致的。
+                   用 <Link> 而不是 <div onClick>：div 不可聚焦，键盘用户根本打不开工作流；
+                   补上 focus-visible 焦点环，和智库空间的卡片同一套。 */
+                className="glass-panel glass-panel-hover group relative cursor-pointer p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
               >
-                <div className="flex items-start gap-3">
-                  <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-50 dark:bg-brand-500/15 text-lg ring-1 ring-inset ring-brand-100/80 dark:ring-brand-500/20">{iconOf.get(wf.id) ?? wf.icon}</span>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-semibold text-slate-800 dark:text-stone-200">{wf.name}</p>
-                    <p className="mt-0.5 line-clamp-2 min-h-8 text-xs leading-4 text-slate-500 dark:text-stone-400">{wf.description || "暂无描述"}</p>
-                  </div>
+                {/* 删除按钮改成绝对定位的浮层：原先它留在内容流里，即使 opacity-0
+                    也一直占着 28px，标题和描述的可用宽度被白白吃掉。
+                    另加 focus-within:opacity-100 —— 键盘 Tab 到它时必须能看见。 */}
+                <div className="absolute right-2 top-2 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
                   <button
                     type="button"
                     title="删除"
+                    aria-label={`删除 ${wf.name}`}
                     onClick={(e) => {
+                      // 卡片本身是链接：不 preventDefault 的话，点删除会顺带跳进编辑器
+                      e.preventDefault();
                       e.stopPropagation();
-                      void onDelete(wf);
+                      setDeleteTarget(wf);
                     }}
-                    className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-300 dark:text-stone-600 opacity-0 transition hover:bg-red-50 dark:hover:bg-red-500/15 hover:text-red-500 dark:hover:text-red-400 group-hover:opacity-100"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-300 transition hover:bg-red-50 hover:text-red-500 dark:text-stone-600 dark:hover:bg-red-500/15 dark:hover:text-red-400"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
+                </div>
+                <div className="flex items-start gap-3">
+                  <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-50 dark:bg-brand-500/15 text-lg ring-1 ring-inset ring-brand-100/80 dark:ring-brand-500/20">{iconOf.get(wf.id) ?? wf.icon}</span>
+                  {/* pr-7：给右上角那个 hover 才出现的删除按钮留出位置，
+                      否则长标题会从它底下穿过去 */}
+                  <div className="min-w-0 flex-1 pr-7">
+                    <p className="truncate text-sm font-semibold text-slate-800 dark:text-stone-200">{wf.name}</p>
+                    <p className="mt-0.5 line-clamp-2 min-h-8 text-xs leading-4 text-slate-500 dark:text-stone-400">{wf.description || "暂无描述"}</p>
+                  </div>
                 </div>
                 <div className="mt-3 flex items-center gap-2 text-[11px]">
                   <span
@@ -272,7 +384,7 @@ export default function WorkflowsPage() {
                     })}
                   </span>
                 </div>
-              </div>
+              </Link>
             );
           })}
         </div>
@@ -325,6 +437,16 @@ export default function WorkflowsPage() {
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
+
+      {/* 删除确认弹窗（应用统一风格，替代原先的浏览器原生 confirm） */}
+      <DeleteWorkflowDialog
+        wf={deleteTarget}
+        open={deleteTarget !== null}
+        onOpenChange={(v) => {
+          if (!v) setDeleteTarget(null);
+        }}
+        onDeleted={() => void load(keyword)}
+      />
     </div>
   );
 }

@@ -11,6 +11,7 @@ import {
   Cpu,
   LayoutDashboard,
   LogOut,
+  MessagesSquare,
   Settings,
   Workflow,
   Wrench,
@@ -47,6 +48,11 @@ const navGroups: NavGroup[] = [
   {
     title: "AI 工作台",
     items: [
+      {
+        label: "智能问答",
+        href: "/rag-chat",
+        icon: <MessagesSquare className="h-5 w-5" />,
+      },
       {
         label: "智能体",
         href: "/agents",
