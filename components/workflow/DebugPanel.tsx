@@ -407,7 +407,7 @@ export default function DebugPanel({ onRerun }: DebugPanelProps = {}) {
       <Dialog.Root open={selectedLogNodeId !== null} onOpenChange={(o) => !o && setSelectedLogNode(null)}>
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-900/20 dark:bg-black/60" />
-          <Dialog.Content className="fixed right-0 top-0 z-50 flex h-full w-[420px] flex-col bg-white dark:bg-[#1e1815] shadow-2xl outline-none">
+          <Dialog.Content className="fixed right-0 top-0 z-50 flex h-full w-full flex-col bg-white sm:w-[420px] dark:bg-[#1e1815] shadow-2xl outline-none">
             <Dialog.Title className="sr-only">节点执行详情</Dialog.Title>
             {selectedLogNodeId && <DetailDrawer nodeId={selectedLogNodeId} onClose={() => setSelectedLogNode(null)} />}
           </Dialog.Content>

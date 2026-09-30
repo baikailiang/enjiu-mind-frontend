@@ -48,8 +48,12 @@ export function nodeOutputVariables(type: WorkflowNodeType, data: Record<string,
         { name: "category", type: "string", description: "命中的分类名称" },
         { name: "category_id", type: "string", description: "命中的分类 ID" },
       ];
-    case "parameter_extractor":
-      return [{ name: "*", type: "any", description: "按配置的字段名平铺输出" }];
+    case "parameter_extractor": {
+      // 按 fields 平铺(与执行器实际写进黑板的输出键一致)。旧版返回字面量 "*",
+      // 选择器插出的 {{#node.*#}} 运行时必然 VARIABLE_NOT_FOUND
+      const fields = (data.fields as { name: string; type?: string; description?: string }[]) || [];
+      return fields.filter((f) => f.name).map((f) => ({ name: f.name, type: f.type || "string", description: f.description }));
+    }
     case "variable_assigner":
       return [{ name: "value", type: "any", description: "赋值后的最新值" }];
     case "document_extractor":

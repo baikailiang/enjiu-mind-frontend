@@ -17,7 +17,7 @@ import { cn } from "@/lib/utils";
 
 /**
  * 上传内容的可见范围选择器（可选，默认全校公开 = 升级前行为）。
- * - PUBLIC_TENANT：本租户内所有人可检索
+ * - PUBLIC_TENANT：组织内所有人可检索
  * - SCOPE：指定组织（部门 / 班级）内可见；没有可选组织时该项禁用
  * - PRIVATE：仅上传者本人可见
  */
@@ -58,7 +58,7 @@ export function VisibilityPicker({
       value: VISIBILITY_PUBLIC,
       icon: Eye,
       label: "全校公开",
-      desc: "本租户内所有成员可检索",
+      desc: "组织内所有成员可检索",
     },
     {
       value: VISIBILITY_SCOPE,

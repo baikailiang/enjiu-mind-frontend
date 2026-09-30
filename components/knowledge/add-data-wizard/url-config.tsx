@@ -169,7 +169,7 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
             </AccordionTrigger>
             <AccordionContent className="space-y-4 pb-2">
               {/* 深度与数量 */}
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {isRenderable(capCrawlDepth) && (
                 <div className="space-y-1.5">
                   <Label className="text-sm text-slate-600 dark:text-stone-300">
@@ -212,7 +212,7 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
               </div>
 
               {/* 路径过滤 */}
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {isRenderable(capIncludePaths) && (
                 <div className="space-y-1.5">
                   <Label className="text-sm text-slate-600 dark:text-stone-300">
@@ -276,7 +276,7 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
                     </div>
                   )}
                   {(isRenderable(capFileSizeMin) || isRenderable(capFileSizeMax)) && (
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       {isRenderable(capFileSizeMin) && (
                         <div className="space-y-1.5">
                           <Label className="text-sm text-slate-500 dark:text-stone-400">最小文件 (MB)</Label>

@@ -23,6 +23,18 @@ export interface AiModel {
   is_default: boolean;
   enabled: boolean;
   remark: string;
+  /**
+   * 思考深度能力（只有 llm 类有）。
+   *
+   * - `adjustable: false` —— 任何档位都不会生效，界面应禁用整个选择器
+   * - `levels` —— 真正互不相同的档位；只有两个说明「该模型只支持开关」
+   * - `note` —— 给人看的说明，没有特殊情况时是空串
+   */
+  thinking?: {
+    adjustable: boolean;
+    levels: string[];
+    note: string;
+  };
   created_at: string;
   updated_at: string;
 }

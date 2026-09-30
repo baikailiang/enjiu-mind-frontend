@@ -46,6 +46,34 @@ import type { GraphDSL, WorkflowVersion } from "@/types/workflow";
 
 const SAVE_DEBOUNCE_MS = 1200;
 
+/**
+ * 文档签名：只包含**会进 DSL 的东西**。
+ *
+ * 自动保存不能按 `nodes` / `edges` 的数组引用来判断「有没有改动」——
+ * 这两个数组会因为与文档无关的原因而换新：ReactFlow 挂载时派发节点测量
+ * （dimensions）变更就会换新 `nodes`。按引用判断的后果是「打开一张工作流
+ * 立刻标脏并往后端写一次」，既污染 updated_at，也可能覆盖别人的并发编辑。
+ *
+ * 位置与 data 都进签名（它们确实会写进 DSL），但**不含 selected / dragging /
+ * measured / 运行态**这些纯界面字段。
+ */
+function documentSignature(st: {
+  nodes: { id: string; position: { x: number; y: number }; data: unknown }[];
+  edges: { id: string; source: string; target: string; sourceHandle?: string | null }[];
+  wfName: string;
+  wfDescription: string;
+  wfIcon: string;
+  /** 图级配置（`features.global_variables`）。**必须进签名** —— 见下面的说明 */
+  features: Record<string, unknown>;
+}): string {
+  return JSON.stringify({
+    n: st.nodes.map((n) => [n.id, n.position.x, n.position.y, n.data]),
+    e: st.edges.map((e) => [e.id, e.source, e.target, e.sourceHandle ?? null]),
+    m: [st.wfName, st.wfDescription, st.wfIcon],
+    f: st.features,
+  });
+}
+
 export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: import("@/types/workflow").WorkflowDetail }) {
   const init = useWorkflowStore((s) => s.init);
   const wfName = useWorkflowStore((s) => s.wfName);
@@ -78,7 +106,11 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
   const [versions, setVersions] = useState<WorkflowVersion[] | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const skipFirstSave = useRef(true);
+  /**
+   * 上一次「已保存/已加载」的基线：{ 属于哪份工作流, 文档签名 }。
+   * 自动保存只在这之后签名真的变了才触发。见下面 effect 的说明。
+   */
+  const savedRef = useRef<{ id: number | null; sig: string } | null>(null);
   /** 被用户主动关掉过的错误文本；同一条不再自动弹出 */
   const dismissedErrorRef = useRef<string | null>(null);
 
@@ -108,13 +140,20 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
   }, []);
 
   // ---------- 自动保存 ----------
+  const workflowId = useWorkflowStore((s) => s.workflowId);
   const nodes = useWorkflowStore((s) => s.nodes);
   const edges = useWorkflowStore((s) => s.edges);
   const wfDescription = useWorkflowStore((s) => s.wfDescription);
   const wfIcon = useWorkflowStore((s) => s.wfIcon);
+  // 全局变量存在 features.global_variables 里，不在 nodes/edges 上。
+  // 不订阅它、不把它放进签名，就会出现「改完全局变量只显示未保存、自动保存永不触发，
+  // 离开页面即丢失」——而且变量赋值节点的目标指向未声明变量时运行会报
+  // VARIABLE_ASSIGN_TARGET_NOT_DECLARED，排查起来非常绕。
+  const features = useWorkflowStore((s) => s.features);
   const setSaveState = useWorkflowStore((s) => s.setSaveState);
 
-  const save = useCallback(async () => {
+  /** 单次落库请求：不含并发去重，失败时不更新基线（下次改动仍会重试） */
+  const performSave = useCallback(async () => {
     const st = useWorkflowStore.getState();
     if (!st.workflowId) return;
     setSaveState("saving");
@@ -134,6 +173,9 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
         icon: st.wfIcon,
         graph_dsl: graph,
       });
+      // 记下这次落库的内容，自动保存据此判断「还有没有新改动」。
+      // 放在 await 之后：失败时不更新基线，下次改动仍会重试
+      savedRef.current = { id: st.workflowId, sig: documentSignature(st) };
       setSaveState("saved");
       // 保存成功说明问题已解决：清掉「已忽略」标记，下次再出同样的错还会提示
       dismissedErrorRef.current = null;
@@ -146,11 +188,62 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
     }
   }, [setSaveState, flash]);
 
+  /**
+   * 在飞中的保存请求，以及「期间又有人要求保存」的补跑标记。
+   *
+   * 打到 save() 的入口不止一个：自动保存防抖、Ctrl+S、顶栏「保存」、
+   * 试运行前的 `await save()`、发布前的 `await save()`。原先完全没有去重，
+   * 于是同一份文档可能有两个 PATCH 同时在飞，谁后返回谁说了算 ——
+   * 后返回的那个可能是**更早**的一次快照（网络乱序即可复现），
+   * 于是新改动被旧快照覆盖回库里；更糟的是两次成功都会写
+   * `savedRef.current`，基线被标成「已保存」，之后自动保存不再触发，
+   * 用户以为存住了，实际库里是旧版本。
+   *
+   * 这里改成：同一时刻最多一个请求在飞；期间所有 save() 调用只登记一次
+   * 补跑，并把**同一个 Promise** 返回出去 —— 补跑读的是最新 store 状态，
+   * 所以不会有改动被丢掉，而 `await save()` 的调用方（试运行/发布）也确实
+   * 等到了含补跑在内的最后一次真正落库。
+   */
+  const saveInFlight = useRef<Promise<void> | null>(null);
+  const saveQueued = useRef(false);
+
+  const save = useCallback(async (): Promise<void> => {
+    if (saveInFlight.current) {
+      saveQueued.current = true;
+      return saveInFlight.current;
+    }
+    const task = (async () => {
+      try {
+        do {
+          saveQueued.current = false;
+          await performSave();
+        } while (saveQueued.current);
+      } finally {
+        saveInFlight.current = null;
+      }
+    })();
+    saveInFlight.current = task;
+    return task;
+  }, [performSave]);
+
   useEffect(() => {
-    if (skipFirstSave.current) {
-      skipFirstSave.current = false;
+    // 用「文档签名」而不是 nodes/edges 的数组引用来判断有没有真的改动。
+    //
+    // 之前用一次性布尔量跳过首次保存，但那个标志位在挂载那次 commit 就被消费掉了，
+    // 而 `init()` 引起的状态变化落在下一次 commit —— 于是打开一张工作流会立刻
+    // 标脏并真的往后端写一次。实测：只打开编辑器不做任何操作，也会发出
+    // PATCH /workflows/{id}（根因是 ReactFlow 挂载时派发的节点测量变更也会换新 nodes）。
+    const signature = documentSignature({ nodes, edges, wfName, wfDescription, wfIcon, features });
+    const cur = savedRef.current;
+
+    // 首次挂载、或换了一份工作流：把基线定到当前这份，这属于「加载」不是「编辑」
+    if (!cur || cur.id !== workflowId) {
+      savedRef.current = { id: workflowId, sig: signature };
       return;
     }
+    // 只是测量/选中/运行态这类界面变化，文档内容没变 —— 不标脏、不保存
+    if (cur.sig === signature) return;
+
     setSaveState("dirty");
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => {
@@ -160,7 +253,7 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
       if (saveTimer.current) clearTimeout(saveTimer.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nodes, edges, wfName, wfDescription, wfIcon]);
+  }, [nodes, edges, wfName, wfDescription, wfIcon, features, workflowId]);
 
   // ---------- 整图试运行（SSE） ----------
   const [runDialogOpen, setRunDialogOpen] = useState(false);
@@ -174,10 +267,21 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
     async (inputs: Record<string, unknown>) => {
       const st = useWorkflowStore.getState();
       if (!st.workflowId) return;
+      // 已在运行：忽略重复触发。运行历史面板的「重跑」按钮此时是禁用的，
+      // 这里再兜一层，防止 Ctrl+Enter / 连点 / 别的入口绕过 —— 否则会并发起
+      // 两条 SSE 流，同一个节点的状态被两条流交替写入，画布看起来像在乱跳，
+      // 而且后一条流会把 abortRef.current 覆盖掉，前一条再也停不下来。
+      if (st.runStatus === "running") return;
       // 先保存草稿，保证后端拿到最新图
       await save();
+      // save() 期间用户可能又点了一次；上面那个检查发生在 await 之前，
+      // 这里必须重查（startRun 是同步改状态，所以两条并发调用只会放行一条）
+      if (useWorkflowStore.getState().runStatus === "running") return;
       startRun();
       setDebugOpen(true);
+      // 兜底：onDone 之后若还有残留 controller，先中止再替换 ——
+      // 直接覆盖 abortRef.current 会让旧那条流永远无法被「停止」按钮终止
+      abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
       const token = typeof window !== "undefined" ? window.localStorage.getItem("enjiu_token") : null;
@@ -416,25 +520,25 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
   return (
     <div className="fixed inset-0 z-40 flex flex-col bg-[#f6f3ef] dark:bg-[#16110e]">
       {/* 顶栏 */}
-      <header className="z-20 flex h-12 items-center gap-2 border-b border-slate-200 bg-white px-3 dark:border-white/10 dark:bg-white/10">
+      <header className="z-20 flex h-12 shrink-0 items-center gap-2 overflow-x-auto border-b border-slate-200 bg-white px-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:px-3 dark:border-white/10 dark:bg-white/10">
         <Link
           href="/workflows"
-          className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 dark:text-stone-400 dark:hover:bg-white/10"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 dark:text-stone-400 dark:hover:bg-white/10"
           title="返回列表"
         >
           <ArrowLeft className="h-4 w-4" />
         </Link>
         <span className="text-base">{wfIcon}</span>
         <input
-          className="w-56 rounded-lg border border-transparent bg-transparent px-2 py-1 text-sm font-semibold text-slate-800 outline-none transition hover:border-slate-200 focus:border-brand-400 focus:ring-2 focus:ring-brand-100 dark:text-stone-200 dark:hover:border-white/10 dark:focus:border-brand-400 dark:focus:ring-brand-400/40"
+          className="w-32 shrink-0 rounded-lg border border-transparent bg-transparent px-2 py-1 text-sm font-semibold sm:w-56 text-slate-800 outline-none transition hover:border-slate-200 focus:border-brand-400 focus:ring-2 focus:ring-brand-100 dark:text-stone-200 dark:hover:border-white/10 dark:focus:border-brand-400 dark:focus:ring-brand-400/40"
           value={wfName}
           onChange={(e) => setMeta({ name: e.target.value })}
           placeholder="工作流名称"
         />
-        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-500 dark:bg-white/5 dark:text-stone-400">
+        <span className="shrink-0 whitespace-nowrap rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-500 dark:bg-white/5 dark:text-stone-400">
           {isPublished ? `v${version} 已发布` : "草稿"}
         </span>
-        <span className="text-[11px]">{saveIndicator}</span>
+        <span className="shrink-0 whitespace-nowrap text-[11px]">{saveIndicator}</span>
         {saveState === "error" && saveError && (
           // 顶栏只放一个短入口，不塞原文（10px 长句挤在工具栏里根本读不了）。
           // hover 用 title 给出「一句话结论」，点开才展开完整的原因与改法。
@@ -442,18 +546,18 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
             type="button"
             onClick={() => flash("err", saveError, "保存失败")}
             title={describeWorkflowError(saveError, "保存失败").title}
-            className="inline-flex items-center gap-1 rounded-lg bg-red-50 px-2 py-0.5 text-[10px] font-medium text-red-600 transition hover:bg-red-100 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950/70"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-red-50 px-2 py-0.5 text-[10px] font-medium text-red-600 transition hover:bg-red-100 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950/70"
           >
             <AlertTriangle className="h-3 w-3" /> 查看原因
           </button>
         )}
         <div className="flex-1" />
 
-        <div className="relative">
+        <div className="relative shrink-0">
           <button
             type="button"
             onClick={() => setMenuOpen((v) => !v)}
-            className="flex items-center gap-1 rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 transition hover:border-brand-300 hover:bg-brand-50 dark:border-white/10 dark:text-stone-300 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15"
+            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 transition hover:border-brand-300 hover:bg-brand-50 dark:border-white/10 dark:text-stone-300 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15"
           >
             <Download className="h-3.5 w-3.5" />
             DSL
@@ -497,7 +601,7 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
         <button
           type="button"
           onClick={() => void openVersions()}
-          className="flex items-center gap-1 rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 transition hover:border-brand-300 hover:bg-brand-50 dark:border-white/10 dark:text-stone-300 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15"
+          className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 transition hover:border-brand-300 hover:bg-brand-50 dark:border-white/10 dark:text-stone-300 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15"
         >
           <History className="h-3.5 w-3.5" /> 版本
         </button>
@@ -506,7 +610,7 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
           type="button"
           onClick={() => setGlobalVarsOpen(true)}
           title="声明 features.global_variables（变量赋值节点的目标）"
-          className="flex items-center gap-1 rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 transition hover:border-brand-300 hover:bg-brand-50 dark:border-white/10 dark:text-stone-300 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15"
+          className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 transition hover:border-brand-300 hover:bg-brand-50 dark:border-white/10 dark:text-stone-300 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15"
         >
           <Braces className="h-3.5 w-3.5" /> 全局变量
         </button>
@@ -514,7 +618,7 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
         <button
           type="button"
           onClick={() => void save()}
-          className="flex items-center gap-1 rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 transition hover:border-brand-300 hover:bg-brand-50 dark:border-white/10 dark:text-stone-300 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15"
+          className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 transition hover:border-brand-300 hover:bg-brand-50 dark:border-white/10 dark:text-stone-300 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15"
           title="Ctrl+S"
         >
           <Save className="h-3.5 w-3.5" /> 保存
@@ -523,7 +627,7 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
         <button
           type="button"
           onClick={onRunClick}
-          className={`flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-medium text-white transition ${
+          className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-medium text-white transition ${
             runStatus === "running" ? "bg-red-500 hover:bg-red-600" : "bg-slate-800 hover:bg-slate-900"
           }`}
           title="Ctrl+Enter"
@@ -542,7 +646,7 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
         <button
           type="button"
           onClick={() => void onPublish()}
-          className="flex items-center gap-1 rounded-xl bg-brand-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-brand-700 dark:bg-brand-700 dark:hover:bg-brand-600"
+          className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl bg-brand-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-brand-700 dark:bg-brand-700 dark:hover:bg-brand-600"
         >
           发布
         </button>
@@ -622,7 +726,7 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
       <Dialog.Root open={runDialogOpen} onOpenChange={setRunDialogOpen}>
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-900/30 backdrop-blur-sm dark:bg-black/60" />
-          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[380px] -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-white p-5 shadow-2xl outline-none dark:bg-stone-800">
+          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[min(380px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-white p-5 shadow-2xl outline-none dark:bg-stone-800">
             <Dialog.Title className="text-sm font-semibold text-slate-800 dark:text-stone-200">运行输入</Dialog.Title>
             <div className="mt-3 space-y-3">
               {(startVars || []).map((v) => (
@@ -658,7 +762,7 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
       <Dialog.Root open={pasteOpen} onOpenChange={setPasteOpen}>
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-900/30 backdrop-blur-sm dark:bg-black/60" />
-          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[520px] -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-white p-5 shadow-2xl outline-none dark:bg-stone-800">
+          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[min(520px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-white p-5 shadow-2xl outline-none dark:bg-stone-800">
             <Dialog.Title className="text-sm font-semibold text-slate-800 dark:text-stone-200">粘贴 DSL 导入（YAML / JSON）</Dialog.Title>
             <div className="mt-3">
               <TextArea rows={12} mono value={importText} onChange={setImportText} placeholder="kind: enjiu-workflow …" />
@@ -679,7 +783,7 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
       <Dialog.Root open={historyOpen} onOpenChange={setHistoryOpen}>
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-900/30 backdrop-blur-sm dark:bg-black/60" />
-          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[70vh] w-[460px] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl outline-none dark:bg-stone-800">
+          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[70vh] w-[min(460px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl outline-none dark:bg-stone-800">
             <Dialog.Title className="text-sm font-semibold text-slate-800 dark:text-stone-200">版本历史</Dialog.Title>
             <div className="mt-3 space-y-2">
               {versions === null && <p className="py-4 text-center text-xs text-slate-400 dark:text-stone-500">加载中…</p>}

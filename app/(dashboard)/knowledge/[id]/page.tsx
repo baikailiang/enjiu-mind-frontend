@@ -9,10 +9,12 @@ import {
   Clock,
   FileText,
   Plus,
+  Users,
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import { Button } from "@/components/ui/button";
 import { ImportTaskList } from "@/components/knowledge/import-task-list";
+import { KbMemberDialog } from "@/components/knowledge/kb-member-dialog";
 import { UrlSourcePanel } from "@/components/knowledge/url-source-panel";
 import { formatFileSize } from "@/components/knowledge/add-data-wizard/utils";
 import { getKnowledgeBase, getKnowledgeBaseDocStats } from "@/lib/api";
@@ -46,6 +48,8 @@ export default function KnowledgeDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [wizardOpen, setWizardOpen] = useState(false);
+  /** 成员管理弹窗 */
+  const [memberOpen, setMemberOpen] = useState(false);
   const [taskRefreshKey, setTaskRefreshKey] = useState(0);
   /** 在途任务存在时自增，驱动统计轮询 */
   const [statsTick, setStatsTick] = useState(0);
@@ -134,22 +138,38 @@ export default function KnowledgeDetailPage() {
   return (
     <div className="flex h-full flex-col">
       {/* 页头收进玻璃卡片，和列表页的工具栏、参考稿里的筛选面板保持同一种壳 */}
-      <div className="glass-panel mb-6 flex items-center justify-between p-4 sm:p-5">
-        <div className="flex items-center gap-3">
+      <div className="glass-panel mb-6 flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+        <div className="flex min-w-0 items-center gap-3">
           <Button
             variant="ghost"
             size="sm"
             onClick={() => router.push("/knowledge")}
-            className="h-8 w-8 rounded-full p-0 text-slate-400 dark:text-stone-500 hover:bg-white/70 dark:hover:bg-white/15 hover:text-brand-700 dark:hover:text-brand-300"
+            className="h-8 w-8 shrink-0 rounded-full p-0 text-slate-400 dark:text-stone-500 hover:bg-white/70 dark:hover:bg-white/15 hover:text-brand-700 dark:hover:text-brand-300"
           >
             <ArrowLeft className="h-4 w-4" />
           </Button>
-          <h1 className="text-xl font-bold text-brand-800 dark:text-brand-200">{kb.name}</h1>
+          <h1 className="min-w-0 truncate text-xl font-bold text-brand-800 dark:text-brand-200">{kb.name}</h1>
         </div>
-        <Button type="button" size="sm" onClick={() => setWizardOpen(true)}>
-          <Plus className="mr-1.5 h-4 w-4" />
-          导入知识
-        </Button>
+        <div className="flex shrink-0 items-center gap-2">
+          {/* 成员管理：后端接口早就有了，这里补上入口。
+              只有库管理权限（owner / 超管）才看得到 —— 与后端
+              can_manage_kb 的判定一致，避免「点进去才发现没权限」 */}
+          {kb.can_manage && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setMemberOpen(true)}
+            >
+              <Users className="mr-1.5 h-4 w-4" />
+              成员管理
+            </Button>
+          )}
+          <Button type="button" size="sm" onClick={() => setWizardOpen(true)}>
+            <Plus className="mr-1.5 h-4 w-4" />
+            导入知识
+          </Button>
+        </div>
       </div>
 
       {/* 统计卡片。四列要到 xl 才铺开：日期时间值比原来的纯年月日长得多，
@@ -192,7 +212,7 @@ export default function KnowledgeDetailPage() {
       {/* 网页来源：同步状态、溯源快照开关与页面级快照查看/下载入口 */}
       <UrlSourcePanel kbId={id} />
 
-      <div className="glass-panel flex-1 p-6">
+      <div className="glass-panel flex-1 p-4 sm:p-6">
         <ImportTaskList
           kbId={id}
           refreshKey={taskRefreshKey}
@@ -206,6 +226,14 @@ export default function KnowledgeDetailPage() {
         onOpenChange={setWizardOpen}
         kbId={id}
         onImported={() => setTaskRefreshKey((k) => k + 1)}
+      />
+
+      <KbMemberDialog
+        kbId={Number(id)}
+        kbName={kb.name}
+        open={memberOpen}
+        onOpenChange={setMemberOpen}
+        canManage={Boolean(kb.can_manage)}
       />
     </div>
   );

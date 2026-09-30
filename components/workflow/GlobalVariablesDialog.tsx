@@ -123,7 +123,7 @@ export default function GlobalVariablesDialog() {
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-900/30 backdrop-blur-sm dark:bg-black/60" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[80vh] w-[560px] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl outline-none dark:bg-stone-800">
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[80vh] w-[min(560px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl outline-none dark:bg-stone-800">
           <Dialog.Title className="text-sm font-semibold text-slate-800 dark:text-stone-200">全局变量</Dialog.Title>
           <p className="mt-1 text-[11px] leading-4 text-slate-400 dark:text-stone-500">
             这里声明的变量会写进图的 features.global_variables；「变量赋值」节点的目标必须是其中之一。
@@ -157,7 +157,7 @@ export default function GlobalVariablesDialog() {
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>
-                <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+                <div className="mt-1.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                   <div>
                     <Label>初始值（可选）</Label>
                     <TextInput

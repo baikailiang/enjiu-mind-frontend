@@ -133,7 +133,7 @@ export default function ConfigDrawer() {
     return (
       <Dialog.Root open={open} onOpenChange={setOpen} modal={false}>
         <Dialog.Content asChild>
-          <aside className="relative z-40 flex h-full w-[420px] shrink-0 flex-col border-l border-slate-200 bg-white dark:border-white/10 dark:bg-[#1c1714]">
+          <aside className="absolute inset-y-0 right-0 z-40 flex h-full w-full flex-col border-l border-slate-200 bg-white sm:static sm:w-[420px] sm:shrink-0 dark:border-white/10 dark:bg-[#1c1714]">
             <Dialog.Title className="sr-only">节点参数</Dialog.Title>
             <div className="flex flex-1 items-center justify-center text-sm text-slate-400 dark:text-stone-500">
               未选中节点
@@ -157,7 +157,7 @@ export default function ConfigDrawer() {
   return (
     <Dialog.Root open={open} onOpenChange={setOpen} modal={false}>
       <Dialog.Content asChild onOpenAutoFocus={(e) => e.preventDefault()}>
-        <aside className="relative z-40 flex h-full w-[420px] shrink-0 flex-col border-l border-slate-200 bg-white dark:border-white/10 dark:bg-[#1c1714]">
+        <aside className="absolute inset-y-0 right-0 z-40 flex h-full w-full flex-col border-l border-slate-200 bg-white sm:static sm:w-[420px] sm:shrink-0 dark:border-white/10 dark:bg-[#1c1714]">
           <Dialog.Title className="sr-only">节点参数：{node.data.title}</Dialog.Title>
           {/* 头部 = 节点身份 + 主操作。
               节点名就地可改：原先名字是正文里一个单独的「节点名称」输入框，头部只剩一个

@@ -191,6 +191,48 @@ function nodesFromGraph(wf: WorkflowDetail): { nodes: EditorNode[]; edges: Edito
   return { nodes, edges };
 }
 
+/**
+ * 清掉「分支已经不存在」的连线。
+ *
+ * if_else / question_classifier 的出边必须挂在 `case-<分支id>` 或 `else` 上
+ * （后端 `dsl.py` 的 validate_graph 只认这些 handle）。用户在配置面板里删掉一个分支后，
+ * 挂在它上面的边就成了孤儿：后端直接拒绝保存，而画布上那个 handle 已不再渲染，
+ * 连线既点不中也删不掉 —— 表现为「怎么改都保存不了」，且自动保存会持续失败。
+ *
+ * 放在 store 里而不是删除按钮旁边：任何改动分支的路径（面板删除、撤销/重做、
+ * 导入、回滚）都会经过 updateNodeData，收口在这里才不会漏。
+ *
+ * 只在**确实有分支节点**时才做过滤；没有孤儿时返回原数组引用，避免无谓重渲染。
+ */
+function pruneOrphanBranchEdges(edges: EditorEdge[], nodes: EditorNode[]): EditorEdge[] {
+  const branchHandles = new Map<string, Set<string>>();
+  for (const node of nodes) {
+    const nodeType = node.data?.nodeType;
+    if (nodeType !== "if_else" && nodeType !== "question_classifier") continue;
+    const payload = (node.data?.data ?? {}) as Record<string, unknown>;
+    const raw = payload[nodeType === "if_else" ? "cases" : "classes"];
+    const handles = new Set<string>(["else"]);
+    if (Array.isArray(raw)) {
+      for (const item of raw) {
+        const branchId = (item as { id?: unknown } | null)?.id;
+        if (branchId != null) handles.add(`case-${String(branchId)}`);
+      }
+    }
+    branchHandles.set(node.id, handles);
+  }
+  if (branchHandles.size === 0) return edges;
+
+  const kept = edges.filter((edge) => {
+    const handles = branchHandles.get(edge.source);
+    // 源节点不是分支节点 → 不动它
+    if (!handles) return true;
+    // 没有 sourceHandle 说明不是分支出边（分支节点理论上不该有），保守放过
+    if (edge.sourceHandle == null) return true;
+    return handles.has(edge.sourceHandle);
+  });
+  return kept.length === edges.length ? edges : kept;
+}
+
 export const useWorkflowStore = create<WorkflowEditorState>((set, get) => ({
   workflowId: null,
   wfName: "",
@@ -337,10 +379,20 @@ export const useWorkflowStore = create<WorkflowEditorState>((set, get) => ({
   },
 
   updateNodeData: (id, data) =>
-    set((s) => ({
-      nodes: s.nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, data: { ...n.data.data, ...data } } } : n)),
-      saveState: "dirty",
-    })),
+    set((s) => {
+      const nodes = s.nodes.map((n) =>
+        n.id === id ? { ...n, data: { ...n.data, data: { ...n.data.data, ...data } } } : n,
+      );
+      return {
+        nodes,
+        // 分支被删掉时，挂在它 handle 上的连线必须一起清掉。
+        // 残留边的 sourceHandle 指向一个已不存在的分支 → 后端 validate_graph 直接拒绝
+        // 保存（「连线分支 'case-xxx' 不存在」），而画布上那个 handle 已经不再渲染，
+        // 连线既选不中也删不掉 —— 用户会卡在「怎么改都保存不了」，且自动保存会一直失败。
+        edges: pruneOrphanBranchEdges(s.edges, nodes),
+        saveState: "dirty",
+      };
+    }),
 
   renameNode: (id, title) =>
     set((s) => ({

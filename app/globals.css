@@ -142,6 +142,29 @@
     @apply animate-pulse rounded-2xl border border-white/50 bg-white/45;
   }
 
+  /* ---- 知识图解（LLM 直出 SVG）的设计令牌 ----
+     模型产出的 SVG 不写死颜色，统一引用这些变量：主题切换时整张图跟着变，
+     提示词里也只教这一套名字。挂在前缀类上而不是 :root，避免与全局变量混淆。 */
+  .svg-diagram-host {
+    --dg-panel: rgba(255, 255, 255, 0.6);
+    --dg-card: #ffffff;
+    --dg-text: #4a2f24;
+    --dg-sub: #8a7568;
+    --dg-border: #e7d6c9;
+    --dg-line: #c9a795;
+    --dg-accent: #c4674a;
+  }
+
+  .dark .svg-diagram-host {
+    --dg-panel: rgba(255, 255, 255, 0.04);
+    --dg-card: #241d19;
+    --dg-text: #e8e1dc;
+    --dg-sub: #a89a8f;
+    --dg-border: rgba(255, 255, 255, 0.12);
+    --dg-line: #9a8578;
+    --dg-accent: #de8f71;
+  }
+
   /* ---- 深色模式下的 glass 系列：换成半透明暖黑玻璃，浮在暗色 mesh 渐变上 ---- */
   .dark .glass-panel {
     background-color: rgba(30, 24, 21, 0.72);
@@ -330,6 +353,13 @@ select:autofill {
 .react-flow {
   /* 常态线宽（库默认 1px，偏细，选中目标太小） */
   --xy-edge-stroke-width: 2;
+  /* 选中态描边色。**必须在浅色下也定义** —— 下面那条覆盖规则用的是
+     var(--xy-edge-stroke-selected) 且没有回退值，而库自己那份样式表只在
+     .react-flow 上定义了 --xy-edge-stroke-selected-**default**。
+     变量缺失时 stroke 会落到初始值 none，表现成「点一下连线，线就没了」
+     （拖连线弯折松开鼠标时最明显：pointerup 冒泡到 React Flow 会把这条边选中）。
+     暗色下的值在下面的 .dark .react-flow 里覆盖。 */
+  --xy-edge-stroke-selected: #c4674a;
   /* 悬停高亮色：浅色用品牌 500，暗色在下面覆盖成品牌 400（与选中色同色系） */
   --wf-edge-stroke-hover: #d4744f;
 }
@@ -355,7 +385,9 @@ select:autofill {
 }
 
 .react-flow .react-flow__edge.selected .react-flow__edge-path {
-  stroke: var(--xy-edge-stroke-selected);
+  /* 回退值不能省：这条规则权重比库里的高，库自带的那层回退会被顶掉，
+     变量一旦缺失 stroke 就变成 none，线直接消失 */
+  stroke: var(--xy-edge-stroke-selected, var(--xy-edge-stroke-selected-default));
 }
 
 /* ---- 端点（handle）：命中区放大 ----

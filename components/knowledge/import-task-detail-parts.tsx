@@ -144,7 +144,7 @@ export interface StatItem {
 /** 概览指标条：横向三格、竖线分隔，和知识库页顶部的概览区同一套语言 */
 export function StatStrip({ items }: { items: StatItem[] }) {
   return (
-    <div className="grid grid-cols-3 divide-x divide-brand-100/70 overflow-hidden rounded-xl border border-brand-100/70 bg-white/50 dark:divide-brand-500/20 dark:border-brand-500/20 dark:bg-white/5">
+    <div className="grid grid-cols-1 divide-y divide-brand-100/70 sm:grid-cols-3 sm:divide-x sm:divide-y-0 overflow-hidden rounded-xl border border-brand-100/70 bg-white/50 dark:divide-brand-500/20 dark:border-brand-500/20 dark:bg-white/5">
       {items.map((item) => (
         <div key={item.label} className="flex flex-col gap-1 px-3.5 py-3">
           <span className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-stone-400">

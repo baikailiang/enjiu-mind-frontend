@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, Clock, Loader2, RefreshCw, RotateCcw, SkipForward, XCircle } from "lucide-react";
 import { ApiError, getWorkflowRun, listWorkflowRuns } from "@/lib/api";
+import { useWorkflowStore } from "@/components/workflow/store";
 import type { WorkflowRun } from "@/types/workflow";
 
 const STATUS_META: Record<string, { label: string; className: string; icon: React.ReactNode }> = {
@@ -72,6 +73,15 @@ export default function RunHistoryPanel({
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [detail, setDetail] = useState<WorkflowRun | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  /**
+   * 当前是否有运行在进行。
+   *
+   * 「重跑」走的是和顶栏「试运行」完全同一条 SSE 链路，而这条链路一次只能有
+   * 一条流。原先按钮不做任何保护：运行中再点一次重跑，就会并发起第二条流
+   * （编辑器只是把 abortRef.current 换成新的 controller，旧那条再也停不下来），
+   * 两条流交替往同一份 nodeStates 里写，节点状态在「运行中/成功」之间来回跳。
+   */
+  const running = useWorkflowStore((s) => s.runStatus === "running");
 
   const load = useCallback(async () => {
     if (!workflowId) return;
@@ -159,9 +169,10 @@ export default function RunHistoryPanel({
             {onRerun && (
               <button
                 type="button"
-                title="用同样的输入重跑"
+                disabled={running}
+                title={running ? "当前有运行在进行，请先停止或等它结束再重跑" : "用同样的输入重跑"}
                 onClick={() => onRerun((run.inputs ?? {}) as Record<string, unknown>)}
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 px-2 py-0.5 text-[10px] text-slate-600 hover:border-brand-300 hover:bg-brand-50 dark:border-white/10 dark:text-stone-300 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15"
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 px-2 py-0.5 text-[10px] text-slate-600 hover:border-brand-300 hover:bg-brand-50 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-slate-200 disabled:hover:bg-transparent dark:border-white/10 dark:text-stone-300 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15 dark:disabled:hover:border-white/10 dark:disabled:hover:bg-transparent"
               >
                 <RotateCcw className="h-3 w-3" /> 重跑
               </button>

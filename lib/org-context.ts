@@ -33,6 +33,17 @@ export function currentTenantId(): number | null {
   return stored ? stored.tenant_id : null;
 }
 
+/**
+ * 同步取缓存的钥匙包，没有就返回 null。
+ *
+ * 给首屏用：`loadOrgContext()` 即使命中缓存也要等一个 microtask，
+ * 拿它做 `useState` 初值会让「仅管理员可见」的菜单项先不渲染、再突然冒出来。
+ * 这里同步读一次，缓存命中时首帧就是终态。
+ */
+export function cachedOrgContext(): OrgContext | null {
+  return cached ?? readStorage();
+}
+
 /** 拉取并缓存钥匙包；失败返回 null（请求头缺省，服务端兜底，绝不阻塞页面） */
 export function loadOrgContext(): Promise<OrgContext | null> {
   if (cached) return Promise.resolve(cached);

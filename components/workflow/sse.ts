@@ -36,6 +36,9 @@ export async function streamSSE(
     body?: unknown;
     token?: string | null;
     signal?: AbortSignal;
+    /** 额外的终止事件名：收到后立即结束流，不等连接关闭。
+     *  workflow 的三个终止事件始终内置，无需重复声明。 */
+    terminal?: Iterable<string>;
   },
   handlers: StreamHandlers,
 ): Promise<void> {
@@ -79,7 +82,10 @@ export async function streamSSE(
   const reader = res.body.getReader();
   const decoder = new TextDecoder("utf-8");
   let buffer = "";
-  const TERMINAL = new Set(["workflow.completed", "workflow.failed", "workflow.stopped"]);
+  const TERMINAL = new Set([
+    "workflow.completed", "workflow.failed", "workflow.stopped",
+    ...(options.terminal ?? []),
+  ]);
 
   try {
     for (;;) {

@@ -3,9 +3,9 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  ArrowLeft,
   Bot,
   BookOpen,
-  Brain,
   ChevronLeft,
   ChevronRight,
   Cpu,
@@ -16,12 +16,14 @@ import {
   Workflow,
   Wrench,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import { cn } from "@/lib/utils";
 import { clearAuth } from "@/lib/auth";
 import { useRouter } from "next/navigation";
 import { SidebarThemeToggle } from "@/components/theme/theme-toggle";
+import { cachedOrgContext, loadOrgContext } from "@/lib/org-context";
+import { SETTINGS_SECTIONS, sectionVisibleFor, settingsHref } from "@/lib/settings-sections";
 
 interface NavItem {
   label: string;
@@ -104,10 +106,64 @@ const navGroups: NavGroup[] = [
   },
 ];
 
-export function Sidebar() {
+/**
+ * 左侧导航。
+ *
+ * **两种形态**：桌面（≥ lg）是常驻的静态栏，窄屏是滑入滑出的抽屉 ——
+ * 抽屉的开关状态由外层的 `AppShell` 持有（遮罩、顶栏、这里三处都要读它）。
+ *
+ * **进入 `/settings` 之后侧边栏会整体换成设置菜单**（外观 / 用户 / 组织 / 角色 / 审计），
+ * 而不是在主菜单之外再塞一列页内导航 —— 后者会让「设置」看起来像另一个产品，
+ * 也把内容区挤窄。菜单项定义在 `lib/settings-sections.ts`，与路由同源。
+ *
+ * 设置模式下的「设置」按钮（带返回箭头）回到**进入设置前的那一页**（用 ref 记住，
+ * 直接刷新落在 /settings 时回落工作台）—— 比固定跳工作台更符合「返回」的预期。
+ */
+export function Sidebar({
+  mobileOpen = false,
+  onClose,
+}: {
+  /** 窄屏抽屉是否展开。桌面端忽略这个值（恒常驻） */
+  mobileOpen?: boolean;
+  /** 点了导航项之后通知外层收起抽屉 */
+  onClose?: () => void;
+} = {}) {
   const pathname = usePathname();
   const router = useRouter();
   const [collapsed, setCollapsed] = useState(false);
+
+  /** 非管理员只看得到「外观」，所以设置菜单要先问一次权限。
+   *  用缓存同步起手，否则「成员/组织架构/角色/审计」会先不渲染、再突然冒出来。
+   *  管理员口径与后端 require_org_admin 一致：平台超管 或 本组织 owner/admin */
+  const [orgCtx, setOrgCtx] = useState<{ is_superuser: boolean; tenant_role: string | null } | null>(() => {
+    const ctx = cachedOrgContext();
+    return ctx ? { is_superuser: Boolean(ctx.is_superuser), tenant_role: ctx.tenant_role ?? null } : null;
+  });
+  useEffect(() => {
+    let alive = true;
+    void loadOrgContext().then((ctx) => {
+      if (alive)
+        setOrgCtx(
+          ctx
+            ? { is_superuser: Boolean(ctx.is_superuser), tenant_role: ctx.tenant_role ?? null }
+            : { is_superuser: false, tenant_role: null },
+        );
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const inSettings = pathname.startsWith("/settings");
+
+  /** 进入设置前所在的主菜单页。Sidebar 挂在 dashboard layout 上，
+   *  在路由之间切换时组件实例不销毁，所以 ref 能跨页存活 */
+  const lastMainPath = useRef("/dashboard");
+  useEffect(() => {
+    if (!pathname.startsWith("/settings")) lastMainPath.current = pathname;
+  }, [pathname]);
+
+  const visibleSections = SETTINGS_SECTIONS.filter((s) => sectionVisibleFor(s, orgCtx));
 
   function handleLogout() {
     clearAuth();
@@ -117,15 +173,23 @@ export function Sidebar() {
   return (
     <aside
       className={cn(
-        "relative flex h-screen shrink-0 flex-col border-r border-white/50 bg-white/55 backdrop-blur-xl transition-all duration-300 dark:border-white/10 dark:bg-[#1a1512]/70",
-        collapsed ? "w-16" : "w-60"
+        "flex h-[100dvh] shrink-0 flex-col border-r border-white/50 bg-white/55 backdrop-blur-xl transition-all duration-300 dark:border-white/10 dark:bg-[#1a1512]/70",
+        // 窄屏：抽屉（fixed 移出视口，由 mobileOpen 控制滑入）；桌面：常驻静态栏。
+        // 关着的抽屉加 pointer-events-none，免得隔着屏幕点到看不见的菜单
+        "fixed inset-y-0 left-0 z-50 lg:static lg:z-auto",
+        mobileOpen
+          ? "translate-x-0 shadow-warm-lg lg:shadow-none"
+          : "pointer-events-none -translate-x-full lg:pointer-events-auto lg:translate-x-0",
+        // 抽屉在窄屏一律展开态（w-60）；折叠只在桌面生效
+        collapsed ? "w-60 lg:w-16" : "w-60"
       )}
     >
       {/* Logo 区域 */}
       <div
         className={cn(
-          "flex h-16 items-center border-b border-white/60 px-3 dark:border-white/10",
-          collapsed ? "justify-center" : "gap-2.5"
+          "flex h-16 items-center gap-2.5 border-b border-white/60 px-3 dark:border-white/10",
+          // 窄屏抽屉恒为展开态，所以居中只在桌面折叠时生效
+          collapsed && "lg:justify-center"
         )}
       >
         <Image
@@ -135,30 +199,59 @@ export function Sidebar() {
           height={32}
           className="shrink-0 [mix-blend-mode:multiply] dark:[mix-blend-mode:normal]"
         />
-        {!collapsed && (
-          <span className="text-lg font-bold text-brand-800 dark:text-brand-200">恩久AI</span>
-        )}
+        <span
+          className={cn(
+            "text-lg font-bold text-brand-800 dark:text-brand-200",
+            collapsed && "lg:hidden"
+          )}
+        >
+          恩久AI
+        </span>
       </div>
 
       {/* 导航 */}
       <nav className="flex-1 overflow-y-auto py-3">
-        {navGroups.map((group) => (
-          <div key={group.title} className="mb-2">
-            {!collapsed && (
-              <p className="mb-1.5 px-4 text-xs font-medium uppercase tracking-wider text-brand-800/45 dark:text-brand-300/70">
-                {group.title}
-              </p>
-            )}
-            {group.items.map((item) => {
-              const active =
-                item.href === "/dashboard"
-                  ? pathname === "/dashboard"
-                  : pathname.startsWith(item.href);
+        {inSettings ? (
+          <div className="mb-2">
+            {/* 返回 + 分区标题。箭头做成独立的方块按钮，与导航项区分开 ——
+                它是「退出去」而不是「切到某页」；「设置」二字既是返回按钮的文案，
+                也是这一组的标题，所以下面不再另起一行分组标题 */}
+            <button
+              type="button"
+              onClick={() => router.push(lastMainPath.current)}
+              title={collapsed ? "返回" : undefined}
+              aria-label="返回上一页"
+              className={cn(
+                "group mx-2 mb-2 flex items-center gap-2.5 rounded-xl px-2 py-1.5 transition-colors hover:bg-white/70 dark:hover:bg-white/10",
+                collapsed && "lg:justify-center"
+              )}
+            >
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-brand-200/70 bg-white/80 text-brand-600 shadow-sm transition-colors group-hover:border-brand-300 group-hover:bg-brand-50 group-hover:text-brand-700 dark:border-brand-500/30 dark:bg-white/[0.06] dark:text-brand-300 dark:group-hover:border-brand-500/50 dark:group-hover:bg-brand-500/20">
+                <ArrowLeft className="h-4 w-4" />
+              </span>
+              <span
+                className={cn(
+                  "text-base font-semibold text-brand-800 dark:text-brand-200",
+                  collapsed && "lg:hidden"
+                )}
+              >
+                设置
+              </span>
+            </button>
+
+            <div className="mx-3 mb-2.5 border-t border-white/70 dark:border-white/10" />
+
+            {visibleSections.map((section) => {
+              const Icon = section.icon;
+              const href = settingsHref(section.key);
+              const active = pathname === href;
               return (
                 <Link
-                  key={item.href}
-                  href={item.href}
-                  title={collapsed ? item.label : undefined}
+                  key={section.key}
+                  href={href}
+                  onClick={() => onClose?.()}
+                  title={collapsed ? section.label : undefined}
+                  aria-current={active ? "page" : undefined}
                   className={cn(
                     "mx-2 mb-1 flex items-center gap-3 rounded-xl px-3 py-2.5 text-[15px] transition-colors",
                     active
@@ -172,14 +265,59 @@ export function Sidebar() {
                       active ? "text-brand-600 dark:text-brand-300" : "text-slate-400 dark:text-stone-500"
                     )}
                   >
-                    {item.icon}
+                    <Icon className="h-5 w-5" />
                   </span>
-                  {!collapsed && <span>{item.label}</span>}
+                  {/* 文案用「折叠时 lg:hidden」而不是「不折叠才渲染」：
+                      窄屏抽屉恒为展开态，折叠只对桌面生效 */}
+                  <span className={cn(collapsed && "lg:hidden")}>{section.label}</span>
                 </Link>
               );
             })}
           </div>
-        ))}
+        ) : (
+          navGroups.map((group) => (
+            <div key={group.title} className="mb-2">
+              <p
+                className={cn(
+                  "mb-1.5 px-4 text-xs font-medium uppercase tracking-wider text-brand-800/45 dark:text-brand-300/70",
+                  collapsed && "lg:hidden"
+                )}
+              >
+                {group.title}
+              </p>
+              {group.items.map((item) => {
+                const active =
+                  item.href === "/dashboard"
+                    ? pathname === "/dashboard"
+                    : pathname.startsWith(item.href);
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    onClick={() => onClose?.()}
+                    title={collapsed ? item.label : undefined}
+                    className={cn(
+                      "mx-2 mb-1 flex items-center gap-3 rounded-xl px-3 py-2.5 text-[15px] transition-colors",
+                      active
+                        ? "bg-brand-100/90 font-medium text-brand-800 shadow-sm dark:bg-brand-500/15 dark:text-brand-200"
+                        : "text-slate-600 hover:bg-white/70 hover:text-brand-800 dark:text-stone-300 dark:hover:bg-white/10 dark:hover:text-brand-200"
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "shrink-0",
+                        active ? "text-brand-600 dark:text-brand-300" : "text-slate-400 dark:text-stone-500"
+                      )}
+                    >
+                      {item.icon}
+                    </span>
+                    <span className={cn(collapsed && "lg:hidden")}>{item.label}</span>
+                  </Link>
+                );
+              })}
+            </div>
+          ))
+        )}
       </nav>
 
       {/* 底部：主题切换 + 退出登录 */}
@@ -190,18 +328,18 @@ export function Sidebar() {
           title={collapsed ? "退出登录" : undefined}
           className={cn(
             "flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-[15px] text-slate-500 transition-colors hover:bg-red-50/80 hover:text-red-600 dark:text-stone-400 dark:hover:bg-red-500/10 dark:hover:text-red-400",
-            collapsed && "justify-center"
+            collapsed && "lg:justify-center"
           )}
         >
           <LogOut className="h-5 w-5 shrink-0" />
-          {!collapsed && <span>退出登录</span>}
+          <span className={cn(collapsed && "lg:hidden")}>退出登录</span>
         </button>
       </div>
 
-      {/* 折叠按钮 */}
+      {/* 折叠按钮：只属于桌面常驻形态。窄屏是抽屉，没有「折叠」这回事 */}
       <button
         onClick={() => setCollapsed((v) => !v)}
-        className="absolute -right-3 top-[3.75rem] z-20 flex h-6 w-6 items-center justify-center rounded-full border border-brand-200/80 bg-white text-slate-400 shadow-sm transition-colors hover:text-brand-600 dark:border-brand-500/40 dark:bg-stone-800 dark:text-stone-400 dark:hover:text-brand-300"
+        className="absolute -right-3 top-[3.75rem] z-20 hidden h-6 w-6 items-center justify-center rounded-full border border-brand-200/80 bg-white text-slate-400 shadow-sm transition-colors hover:text-brand-600 lg:flex dark:border-brand-500/40 dark:bg-stone-800 dark:text-stone-400 dark:hover:text-brand-300"
         aria-label={collapsed ? "展开菜单" : "收起菜单"}
       >
         {collapsed ? (

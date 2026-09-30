@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo } from "react";
 import { useWatch, type UseFormSetValue } from "react-hook-form";
-import { Check, FileText, Film, Info, Network, Timer } from "lucide-react";
+import { Check, Film, Info, Layers, Network, Timer } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { Label } from "@/components/ui/label";
@@ -273,14 +273,18 @@ export function StepIndexing({ control, setValue }: StepIndexingProps) {
       {/* 分块策略按文件类型分组展示：一组「文档 · 图片」（策略二选一 + 它自己的参数），
           一组「音视频」（固定按时间轴切分 + 时间轴参数）。分组标题 + 左侧竖线把
           「哪些控件管哪类文件」变成看得见的结构，不再只靠一句说明文字 */}
-      <div className="space-y-5">
-        <Label className="text-base font-medium text-brand-800 dark:text-brand-200">分块策略</Label>
-
+      {/* 不再有「分块策略」这行标题：下面按文件类型分组的小节标题
+          （「文档 · 图片」「音视频」）已经说明各自在配什么，多一层标题反而
+          让「哪些控件管哪类文件」变模糊。去掉后 section 之间的间距就是层级线索 */}
+      <div className="space-y-6">
         {docOptions.length > 0 && (
           <section className="space-y-3">
             <header className="flex flex-wrap items-center gap-2">
-              <FileText className="h-4 w-4 text-brand-600 dark:text-brand-300" />
-              <span className="text-sm font-semibold text-slate-700 dark:text-stone-200">文档 · 图片</span>
+              {/* 图标换成 Layers：这个标题现在叫「分块策略」，说的是「怎么切」，
+                  而原来的 FileText 表达的是「切什么」，和标题对不上。
+                  Layers 的层叠感也更贴近「把正文切成一块块」 */}
+              <Layers className="h-4 w-4 text-brand-600 dark:text-brand-300" />
+              <span className="text-sm font-semibold text-slate-700 dark:text-stone-200">分块策略</span>
             </header>
             <div className="space-y-3 border-l-2 border-brand-200/80 pl-4 dark:border-brand-500/25">
               <div className={cn("grid gap-3", docOptions.length >= 2 && "sm:grid-cols-2")}>
@@ -516,53 +520,6 @@ export function StepIndexing({ control, setValue }: StepIndexingProps) {
                   </motion.div>
                 ) : null}
               </AnimatePresence>
-            </div>
-          </section>
-        )}
-        {/* 知识图谱：向量化完成后的可选后置任务。文档正文 / 图片 OCR /
-            音视频转写文本均可参与——纯音视频批次也要能开（分块策略区
-            仍按 hasDocuments 原条件，互不影响）。
-            代价说明常驻显示（额外 Token 与解析时间），选之前就要看得见 */}
-        {(hasDocuments || isMediaFiles) && isRenderable(capEnableKg) && (
-          <section className="space-y-3">
-            <header className="flex flex-wrap items-center gap-2">
-              <Network className="h-4 w-4 text-emerald-500 dark:text-emerald-400" />
-              <span className="text-sm font-semibold text-slate-700 dark:text-stone-200">知识图谱</span>
-              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
-                产教融合实体与关系抽取
-              </span>
-            </header>
-            <div className="space-y-3 border-l-2 border-emerald-200/70 pl-4 dark:border-emerald-500/25">
-              <Card className="p-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex items-center">
-                      <Label
-                        htmlFor="enable-kg"
-                        className="text-sm font-medium text-slate-700 dark:text-stone-200"
-                      >
-                        构建知识图谱
-                      </Label>
-                      <TooltipInfo
-                        text={mergeLimitation(
-                          "向量化完成后，用大模型从文档正文抽取课程、知识点、岗位技能、实训项目、行业标准等实体及其关系，构建可视化知识图谱。抽取失败不影响文档导入与检索。",
-                          capEnableKg
-                        )}
-                      />
-                    </div>
-                    <p className="mt-1 text-xs leading-relaxed text-amber-700 dark:text-amber-300">
-                      <Timer className="mr-1 inline h-3 w-3 align-[-1px]" aria-hidden />
-                      将消耗额外大模型 Token 与解析时间
-                    </p>
-                  </div>
-                  <Switch
-                    id="enable-kg"
-                    checked={enableKg}
-                    onCheckedChange={(checked) => setValue("enableKg", checked)}
-                    aria-label="构建知识图谱"
-                  />
-                </div>
-              </Card>
             </div>
           </section>
         )}

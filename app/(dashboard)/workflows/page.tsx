@@ -395,7 +395,7 @@ export default function WorkflowsPage() {
       <Dialog.Root open={createOpen} onOpenChange={setCreateOpen}>
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-900/30 dark:bg-black/60 backdrop-blur-sm" />
-          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[400px] -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-white dark:bg-[#1e1815] p-5 shadow-2xl outline-none">
+          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[min(400px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-white dark:bg-[#1e1815] p-5 shadow-2xl outline-none">
             <Dialog.Title className="text-sm font-semibold text-slate-800 dark:text-stone-200">新建工作流</Dialog.Title>
             <div className="mt-4 space-y-3">
               <div>

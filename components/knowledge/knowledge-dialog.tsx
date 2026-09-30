@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   BookMarked,
   Check,
   Copy,
   FileCode2,
+  ListChecks,
   Loader2,
   Network,
   Sparkles,
@@ -28,6 +29,15 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { MermaidView } from "@/components/knowledge/mermaid-view";
+import { MindmapView } from "@/components/knowledge/mindmap-view";
+import { SvgDiagramView } from "@/components/knowledge/svg-diagram-view";
+import {
+  extractMermaid,
+  extractMindmap,
+  extractSvg,
+  isStreamComplete,
+  isSvgDiagram,
+} from "@/components/knowledge/artifact-protocol";
 import { streamSSE } from "@/components/workflow/sse";
 import { apiUrl, authToken, getImportTaskResult, listModels } from "@/lib/api";
 import type { AiModel } from "@/types/model";
@@ -36,6 +46,7 @@ import type {
   ImportTaskArtifact,
   ImportTaskArtifactKind,
   ImportTaskResultDetail,
+  KnowledgePointItem,
 } from "@/types/knowledge";
 import { cn } from "@/lib/utils";
 
@@ -149,6 +160,90 @@ function Notice({
 
 /* ── 知识概览正文 ───────────────────────────────────────────────────────────── */
 
+/** 知识点卡片的强调色序列：每条一个色相，扫一眼就能区分条目 */
+const POINT_ACCENTS = [
+  {
+    bar: "from-sky-400 to-sky-600 dark:from-sky-400 dark:to-sky-500",
+    chip: "bg-sky-50 text-sky-700 border-sky-200/80 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30",
+    dot: "bg-sky-500",
+  },
+  {
+    bar: "from-emerald-400 to-emerald-600 dark:from-emerald-400 dark:to-emerald-500",
+    chip: "bg-emerald-50 text-emerald-700 border-emerald-200/80 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30",
+    dot: "bg-emerald-500",
+  },
+  {
+    bar: "from-amber-400 to-orange-500 dark:from-amber-400 dark:to-orange-500",
+    chip: "bg-amber-50 text-amber-700 border-amber-200/80 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30",
+    dot: "bg-amber-500",
+  },
+  {
+    bar: "from-violet-400 to-violet-600 dark:from-violet-400 dark:to-violet-500",
+    chip: "bg-violet-50 text-violet-700 border-violet-200/80 dark:bg-violet-500/15 dark:text-violet-300 dark:border-violet-500/30",
+    dot: "bg-violet-500",
+  },
+  {
+    bar: "from-rose-400 to-rose-600 dark:from-rose-400 dark:to-rose-500",
+    chip: "bg-rose-50 text-rose-700 border-rose-200/80 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30",
+    dot: "bg-rose-500",
+  },
+  {
+    bar: "from-cyan-400 to-teal-500 dark:from-cyan-400 dark:to-teal-500",
+    chip: "bg-cyan-50 text-cyan-700 border-cyan-200/80 dark:bg-cyan-500/15 dark:text-cyan-300 dark:border-cyan-500/30",
+    dot: "bg-cyan-500",
+  },
+] as const;
+
+function KnowledgePointCard({
+  point,
+  index,
+}: {
+  point: KnowledgePointItem;
+  index: number;
+}) {
+  const accent = POINT_ACCENTS[index % POINT_ACCENTS.length];
+  return (
+    <div className="relative overflow-hidden rounded-xl border border-slate-200/70 bg-white/80 py-3 pl-4 pr-3.5 dark:border-white/10 dark:bg-white/[0.04]">
+      <span
+        className={cn("absolute inset-y-0 left-0 w-[3px] bg-gradient-to-b", accent.bar)}
+        aria-hidden
+      />
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+        <span
+          className={cn(
+            "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium",
+            accent.chip,
+          )}
+        >
+          <span className={cn("h-1.5 w-1.5 rounded-full", accent.dot)} aria-hidden />
+          {point.topic}
+        </span>
+      </div>
+      {point.core_concept && (
+        <p className="mt-2 text-[13.5px] leading-relaxed text-slate-700 dark:text-stone-200">
+          {point.core_concept}
+        </p>
+      )}
+      {point.details.length > 0 && (
+        <ul className="mt-1.5 space-y-1">
+          {point.details.map((detail, di) => (
+            <li
+              key={di}
+              className="flex items-start gap-2 text-[12.5px] leading-relaxed text-slate-500 dark:text-stone-400"
+            >
+              <span
+                className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-slate-300 dark:bg-stone-600"
+                aria-hidden
+              />
+              {detail}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function OverviewContent({ detail }: { detail: ImportTaskResultDetail }) {
   if (!detail.summary) {
     if (detail.summary_status === "failed") {
@@ -169,23 +264,41 @@ function OverviewContent({ detail }: { detail: ImportTaskResultDetail }) {
       </p>
     );
   }
+  const points = (detail.key_points_structured ?? []).filter(
+    (p) => p && (p.topic || p.core_concept),
+  );
   return (
-    <div className="relative overflow-hidden rounded-xl border border-brand-100/80 bg-gradient-to-br from-brand-50/90 to-white/50 p-4 pl-5 dark:border-brand-500/25 dark:from-brand-500/10 dark:to-transparent">
-      <span
-        className="absolute inset-y-0 left-0 w-[3px] bg-gradient-to-b from-brand-400 to-brand-600"
-        aria-hidden
-      />
-      <p className="flex items-center gap-1.5 text-[11px] font-medium tracking-wide text-brand-600 dark:text-brand-300">
-        <Sparkles className="h-3 w-3" aria-hidden />
-        知识概览
-      </p>
-      <p className="mt-2.5 text-[15px] leading-[1.9] text-slate-700 dark:text-stone-200">
-        {detail.summary}
-      </p>
-      {detail.summary_error && (
-        <p className="mt-2 text-xs text-slate-400 dark:text-stone-500">
-          {detail.summary_error}
+    <div className="space-y-3">
+      <div className="relative overflow-hidden rounded-xl border border-brand-100/80 bg-gradient-to-br from-brand-50/90 to-white/50 p-4 pl-5 dark:border-brand-500/25 dark:from-brand-500/10 dark:to-transparent">
+        <span
+          className="absolute inset-y-0 left-0 w-[3px] bg-gradient-to-b from-brand-400 to-brand-600"
+          aria-hidden
+        />
+        <p className="flex items-center gap-1.5 text-[11px] font-medium tracking-wide text-brand-600 dark:text-brand-300">
+          <Sparkles className="h-3 w-3" aria-hidden />
+          知识概览
         </p>
+        <p className="mt-2.5 text-[15px] leading-[1.9] text-slate-700 dark:text-stone-200">
+          {detail.summary}
+        </p>
+        {detail.summary_error && (
+          <p className="mt-2 text-xs text-slate-400 dark:text-stone-500">
+            {detail.summary_error}
+          </p>
+        )}
+      </div>
+      {points.length > 0 && (
+        <div className="space-y-2.5">
+          <p className="flex items-center gap-2 px-0.5 text-[11px] font-medium tracking-wide text-slate-400 dark:text-stone-500">
+            <ListChecks className="h-3.5 w-3.5" aria-hidden />
+            核心知识点 · {points.length} 条
+          </p>
+          <div className="grid gap-2.5">
+            {points.map((point, index) => (
+              <KnowledgePointCard key={index} point={point} index={index} />
+            ))}
+          </div>
+        </div>
       )}
     </div>
   );
@@ -208,6 +321,13 @@ function GenerationOptions({
   thinking: ThinkingValue;
   onThinkingChange: (v: ThinkingValue) => void;
 }) {
+  // 选中模型的能力：某些模型根本不支持调思考深度（思考始终开启且没有强度档位），
+  // 这时整个档位选择器要禁掉 —— 否则用户选「关闭」以为会变快，实际毫无变化。
+  // 没选模型时（用默认记录）拿不到能力，保持可点。
+  const selected = models.find((m) => String(m.id) === modelId);
+  const capability = selected?.thinking;
+  const locked = capability?.adjustable === false;
+
   return (
     <div className="w-full max-w-md space-y-3 text-left">
       <div className="flex items-center gap-3">
@@ -242,13 +362,17 @@ function GenerationOptions({
             <button
               key={opt.value}
               type="button"
+              disabled={locked}
               onClick={() => onThinkingChange(opt.value)}
               aria-pressed={thinking === opt.value}
               className={cn(
                 "flex-1 rounded-[7px] px-2 py-1.5 text-[12px] transition-colors",
+                locked && "cursor-not-allowed opacity-40",
                 thinking === opt.value
                   ? "bg-white font-medium text-brand-700 shadow-sm dark:bg-white/10 dark:text-brand-300"
-                  : "text-slate-500 hover:text-brand-700 dark:text-slate-400 dark:hover:text-brand-300",
+                  : "text-slate-500 dark:text-slate-400",
+                !locked && thinking !== opt.value &&
+                  "hover:text-brand-700 dark:hover:text-brand-300",
               )}
             >
               {opt.label}
@@ -257,81 +381,70 @@ function GenerationOptions({
         </div>
       </div>
 
+      {/* 能力说明：不能调 / 只有开关 时告诉用户一声，别让他以为界面坏了 */}
+      {capability?.note && (
+        <p className="pl-[76px] text-[11px] leading-relaxed text-slate-400 dark:text-stone-500">
+          {capability.note}
+        </p>
+      )}
+
     </div>
   );
 }
 
 /* ── 按需生成的页签内容 ─────────────────────────────────────────────────────── */
 
-function ArtifactPane({
-  kind,
-  artifact,
-  generating,
-  streamText,
-  error,
-  options,
-  onGenerate,
-}: {
-  kind: ImportTaskArtifactKind;
+/* ── 产物面板 ─────────────────────────────────────────────────────────────────
+ *
+ * 三种产物**各是一个组件**，不共用一个按 kind 分支的大组件。
+ *
+ * 为什么拆开：共用一个组件时，三种产物的 props 形状一样、组件类型也相同，
+ * React 在切页签时会**复用同一个实例** —— 内部状态（Mermaid 渲染出的 svg、
+ * Markmap 的实例）会从一种产物串到另一种上，出现「切几下才显示对」这类怪象。
+ * 拆开之后每种产物各有独立实例，互不影响。
+ *
+ * 三个组件共用的只有下面两个**渲染函数**（注意是函数不是组件 —— 做成组件就又
+ * 回到「同一类型被复用」的老问题上了）。
+ */
+
+/** 三个产物面板共用的 props */
+interface PaneProps {
   artifact?: ImportTaskArtifact;
+  /** 正在生成这一份产物 */
   generating: boolean;
-  /** 流式生成中已经收到的增量文本，边到边显示 */
+  /** 流式生成中已经收到的增量文本 */
   streamText: string;
+  /** 增量推完、后端在清洗落库的那一两秒 */
+  finalizing: boolean;
+  /** 正文已经收完（闭合标记到了）—— 加载态该收掉了 */
+  streamComplete: boolean;
   error: string | null;
   /** 生成前的模型 / 思考深度选择器，由主弹窗注入 */
   options: React.ReactNode;
   onGenerate: () => void;
-}) {
-  const meta = TAB_META[kind];
+}
 
-  if (generating) {
-    return (
-      <div className="space-y-3">
-        <p className="flex items-center gap-2 text-sm text-slate-500 dark:text-stone-400">
-          <Loader2 className="h-4 w-4 animate-spin text-brand-500 dark:text-brand-400" aria-hidden />
-          正在生成{meta.title}…
-          {!streamText && (
-            <span className="text-[13px] text-slate-400 dark:text-stone-500">
-              需要通读整篇正文，通常几十秒
-            </span>
-          )}
-        </p>
-        {/* 增量到达就渲染：Mermaid 要等整段语法完整才能画，所以流式期间只露源码 */}
-        {streamText && (
-          <pre className="max-h-[26rem] overflow-auto whitespace-pre-wrap break-words rounded-xl border border-brand-100/70 bg-white/60 p-4 font-mono text-[13px] leading-[1.8] text-slate-700 dark:border-white/10 dark:bg-black/20 dark:text-stone-300">
-            {streamText}
-          </pre>
-        )}
-      </div>
-    );
-  }
+/** 加载中那一行；正文收完（streamComplete）就不再显示 —— 后面的等待没有意义 */
+function statusLineOf(meta: (typeof TAB_META)[keyof typeof TAB_META], p: PaneProps) {
+  if (!p.generating || p.streamComplete) return null;
+  return (
+    <p className="flex items-center gap-2 text-sm text-slate-500 dark:text-stone-400">
+      <Loader2 className="h-4 w-4 animate-spin text-brand-500 dark:text-brand-400" aria-hidden />
+      {p.finalizing ? "正在整理成文…" : `正在生成${meta.title}…`}
+      {!p.streamText && !p.finalizing && (
+        <span className="text-[13px] text-slate-400 dark:text-stone-500">
+          需要通读整篇正文，通常几十秒
+        </span>
+      )}
+    </p>
+  );
+}
 
-  if (error) {
-    return (
-      <div className="space-y-3">
-        <Notice tone="red" title={`${meta.title}生成失败`} detail={error} />
-        <div className="flex justify-center">
-          <Button type="button" variant="outline" size="sm" onClick={onGenerate}>
-            重新生成
-          </Button>
-        </div>
-      </div>
-    );
-  }
-
-  if (artifact?.status === "built" && artifact.content) {
-    return kind === "summary" ? (
-      // 复用 RAG 对话那套 Markdown 样式（含表格、代码块、链接），
-      // 避免知识总结和问答里的排版各走一套、越长越不一致
-      <div className="rag-markdown text-[15px] leading-[1.85] text-slate-700 dark:text-stone-200">
-        <ReactMarkdown remarkPlugins={[remarkGfm]}>{artifact.content}</ReactMarkdown>
-      </div>
-    ) : (
-      <MermaidView code={artifact.content} />
-    );
-  }
-
-  // 还没生成过：给一个明确的入口，并说明「只生成一次」
+/** 还没生成过的空状态 */
+function emptyStateOf(
+  meta: (typeof TAB_META)[keyof typeof TAB_META],
+  p: PaneProps,
+) {
   return (
     <div className="flex flex-col items-center justify-center gap-3 py-14 text-center">
       <span
@@ -343,14 +456,113 @@ function ArtifactPane({
       <p className="text-[15px] font-medium text-slate-700 dark:text-stone-200">
         还没有生成{meta.title}
       </p>
-      {options}
-      <Button type="button" className="mt-1" onClick={onGenerate}>
+      {p.options}
+      <Button type="button" className="mt-1" onClick={p.onGenerate}>
         <Sparkles className="mr-1.5 h-4 w-4" aria-hidden />
         生成{meta.title}
       </Button>
     </div>
   );
 }
+
+/** 生成失败 */
+function errorOf(
+  meta: (typeof TAB_META)[keyof typeof TAB_META],
+  p: PaneProps,
+  withRetry: boolean,
+) {
+  return (
+    <div className="space-y-3">
+      <Notice tone="red" title={`${meta.title}生成失败`} detail={p.error ?? ""} />
+      {withRetry && (
+        <div className="flex justify-center">
+          <Button type="button" variant="outline" size="sm" onClick={p.onGenerate}>
+            重新生成
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 知识总结：Markdown，边收边渲染（Markdown 对半截内容容错） */
+function SummaryPane(p: PaneProps) {
+  const meta = TAB_META.summary;
+  // 生成中直接用流式原文（Markdown 没有闭合标记，内容一直在长）
+  const body = p.generating ? p.streamText : p.artifact?.content ?? "";
+
+  return (
+    <div className="space-y-3">
+      {statusLineOf(meta, p)}
+      {p.error ? (
+        errorOf(meta, p, true)
+      ) : body ? (
+        // 生成中包一层边框，生成完去掉 —— 视觉上区分「正在长」和「已定稿」。
+        // 不设 max-h / overflow：让内容自然长高，由弹窗内容区统一滚动。
+        <div
+          className={cn(
+            "rag-markdown text-[15px] leading-[1.85] text-slate-700 dark:text-stone-200",
+            p.generating &&
+              "rounded-xl border border-brand-100/70 bg-white/60 p-4 dark:border-white/10 dark:bg-white/5",
+          )}
+        >
+          <ReactMarkdown remarkPlugins={[remarkGfm]}>{body}</ReactMarkdown>
+        </div>
+      ) : p.generating ? null : (
+        emptyStateOf(meta, p)
+      )}
+    </div>
+  );
+}
+
+/** 知识图解：新协议直出 SVG，历史存量走 Mermaid */
+function DiagramPane(p: PaneProps) {
+  const meta = TAB_META.diagram;
+  // 生成中从流式增量里抽 ```svg 块（```mermaid 是历史协议，闭合标记可能还没到）；
+  // 生成完直接用 artifact.content —— 后端清洗过，是纯 SVG / Mermaid 源码
+  const body = p.generating
+    ? extractSvg(p.streamText) || extractMermaid(p.streamText)
+    : p.artifact?.content ?? "";
+
+  return (
+    <div className="space-y-3">
+      {statusLineOf(meta, p)}
+      {p.error ? (
+        errorOf(meta, p, false)
+      ) : body ? (
+        isSvgDiagram(body) ? (
+          <SvgDiagramView code={body} />
+        ) : (
+          <MermaidView code={body} />
+        )
+      ) : p.generating ? null : (
+        emptyStateOf(meta, p)
+      )}
+    </div>
+  );
+}
+
+/** 思维导图：Markmap（Markdown 大纲，D3 架构） */
+function MindmapPane(p: PaneProps) {
+  const meta = TAB_META.mindmap;
+  // 生成中从流式增量里抽 <mindmap> 里的 Markdown 大纲；
+  // 生成完直接用 artifact.content
+  const body = p.generating ? extractMindmap(p.streamText) : p.artifact?.content ?? "";
+
+  return (
+    <div className="space-y-3">
+      {statusLineOf(meta, p)}
+      {p.error ? (
+        errorOf(meta, p, false)
+      ) : body ? (
+        <MindmapView markdown={body} />
+      ) : p.generating ? null : (
+        emptyStateOf(meta, p)
+      )}
+    </div>
+  );
+}
+
 
 /* ── 主弹窗 ─────────────────────────────────────────────────────────────────── */
 
@@ -371,6 +583,14 @@ export function KnowledgeDialog({
   const [artifacts, setArtifacts] = useState<
     Partial<Record<ImportTaskArtifactKind, ImportTaskArtifact>>
   >({});
+  /**
+   * 已经为哪个任务拉过产物了。
+   *
+   * 用途：区分「真的换了任务」和「effect 因为别的原因重跑」—— 只有前者才该
+   * 清空产物缓存。以前无条件 `setArtifacts({})`，一旦 effect 重跑就会把刚生成的
+   * 产物抹掉，界面闪回空状态（用户看到「生成了又没了，切几下才回来」）。
+   */
+  const loadedTaskIdRef = useRef<string | null>(null);
   const [generating, setGenerating] = useState<ImportTaskArtifactKind | null>(null);
   /** 流式生成中已收到的增量文本 */
   const [streamText, setStreamText] = useState("");
@@ -380,8 +600,72 @@ export function KnowledgeDialog({
   const [modelId, setModelId] = useState("");
   /** 思考深度；默认关闭 —— 这些产物不需要推理，开着只会让人干等 */
   const [thinking, setThinking] = useState<ThinkingValue>("off");
-  const [genError, setGenError] = useState<string | null>(null);
+  const [genError, setGenError] = useState<{
+    kind: ImportTaskArtifactKind;
+    message: string;
+  } | null>(null);
+  /** 模型增量推完了、还在清洗落库的那一两秒（后端 finalizing 事件） */
+  const [finalizing, setFinalizing] = useState(false);
+  /**
+   * 流式正文是否已经收完（协议规定的闭合标记出现了）。
+   *
+   * 图解 / 导图在闭合标记之后，模型常会再唠叨几句（「以上是思维导图…」）——
+   * 那部分被抽取函数忽略、不渲染，所以**画面早就完整了**。
+   * 用它把加载态提前收掉，别让用户对着已经画好的图继续等。
+   */
+  const [streamComplete, setStreamComplete] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  /** 内容区的滚动容器：流式生成时要把视口跟着内容往下带 */
+  const scrollRef = useRef<HTMLDivElement>(null);
+  /** 是否「贴着底部」。用户手动往上滚了就置 false，不再自动跟 —— 否则读到一半会被拽回去 */
+  const stickToBottomRef = useRef(true);
+
+  function handleScroll() {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    stickToBottomRef.current = distance < 48;
+  }
+
+  // 内容区 DOM 变化时自动贴底（前提是用户没有主动往上滚）。
+  //
+  // 用 MutationObserver 而不是 useEffect([streamText])：
+  // 知识图解和思维导图的实际 DOM 更新是**异步**的（Mermaid 防抖 250ms + render，
+  // Markmap 防抖 200ms + D3 布局），streamText 变的时候 DOM 还没变，
+  // 基于 streamText 的滚动会滚到旧高度。MutationObserver 直接监听 DOM 变化，
+  // 不管渲染延迟多久都能跟上。
+  //
+  // 依赖 generating：只在流式期间开启观察，避免平时白费性能；
+  // 同时保证 dialog 已打开、ref 已绑定（generating 一定晚于 dialog 打开）。
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !generating) return;
+    let raf = 0;
+    const tick = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        if (stickToBottomRef.current) {
+          el.scrollTop = el.scrollHeight;
+        }
+      });
+    };
+    const mo = new MutationObserver(tick);
+    mo.observe(el, { childList: true, subtree: true, characterData: true });
+    // 立即滚一次，防止 generating 刚变为 true 时有未跟上的内容
+    tick();
+    return () => {
+      mo.disconnect();
+      cancelAnimationFrame(raf);
+    };
+  }, [generating]);
+
+  // 重新打开 / 换页签时回到「贴底」的初始状态，并把视口拉回顶部
+  useEffect(() => {
+    stickToBottomRef.current = true;
+    const el = scrollRef.current;
+    if (el) el.scrollTop = 0;
+  }, [task, tab]);
 
   const open = task !== null;
 
@@ -390,15 +674,26 @@ export function KnowledgeDialog({
       setDetail(null);
       setError(null);
       setArtifacts({});
+      loadedTaskIdRef.current = null;   // 关掉后下次打开要重新拉一次
       setGenError(null);
       setGenerating(null);
       setCopied(false);
       return;
     }
     let alive = true;
+    // 只有真的换了任务才清空产物缓存；同一个任务重复进 effect（依赖变化、
+    // 父组件重渲染等）绝不能把已经生成的产物抹掉。
+    const isNewTask = loadedTaskIdRef.current !== task.task_id;
+    loadedTaskIdRef.current = task.task_id;
     setDetail(null);
     setError(null);
-    setArtifacts({});
+    if (isNewTask) {
+      if (process.env.NODE_ENV !== "production") {
+        // 诊断用：产物被清空时留个痕，便于定位「生成了又没了」
+        console.warn("[知识解读] 切换任务，清空产物缓存", task.task_id);
+      }
+      setArtifacts({});
+    }
     setGenError(null);
     setGenerating(null);
     setCopied(false);
@@ -414,9 +709,15 @@ export function KnowledgeDialog({
     getImportTaskResult(kbId, task.task_id)
       .then((res) => {
         if (!alive) return;
-        setDetail(res);
-        // 服务端已生成过的产物直接进本地缓存，页签上能立刻显示出来
-        setArtifacts(res.artifacts ?? {});
+          setDetail(res);
+          // 服务端已生成过的产物进本地缓存，页签上能立刻显示出来。
+          //
+          // **必须合并而不是覆盖**：这次请求是打开弹窗时发的，返回时可能已经过了
+          // 几十秒 —— 期间用户可能刚生成完一份产物（done 事件已经写进本地缓存）。
+          // 直接 setArtifacts(res.artifacts) 会拿「打开那一刻的旧快照」把刚生成的
+          // 结果盖掉，界面闪回空状态；刷新页面才又能看到（那时服务端已存好）。
+          // 本地已有的优先：它一定是本次会话里更新的。
+          setArtifacts((prev) => ({ ...(res.artifacts ?? {}), ...prev }));
       })
       .catch(() => {
         if (alive) setError("加载知识解读失败，请稍后重试");
@@ -431,17 +732,22 @@ export function KnowledgeDialog({
 
   const kind = ARTIFACT_OF[tab];
 
-  const handleGenerate = useCallback(async () => {
-    if (!task || !kind) return;
-    setGenerating(kind);
-    setGenError(null);
+  const handleGenerate = useCallback(async (artifactKind: ImportTaskArtifactKind) => {
+    if (!task) return;
+    setGenerating(artifactKind);
+    // 只清掉同一种产物的旧错误，保留其他产物的错误状态
+    setGenError((prev) => (prev?.kind === artifactKind ? null : prev));
     setStreamText("");
+    setFinalizing(false);
+    setStreamComplete(false);
     // 增量累积在局部变量里：setState 是异步的，onEvent 里读不到最新值
     let buffered = "";
+    // done/error 事件已经把 generating 清掉了就不用 finally 再来一次
+    let settled = false;
     try {
       await streamSSE(
         apiUrl(
-          `/knowledge/${kbId}/import-tasks/${task.task_id}/artifacts/${kind}/stream`,
+          `/knowledge/${kbId}/import-tasks/${task.task_id}/artifacts/${artifactKind}/stream`,
         ),
         {
           method: "POST",
@@ -451,38 +757,79 @@ export function KnowledgeDialog({
             ...(modelId ? { model_id: Number(modelId) } : {}),
             thinking,
           },
+          // 收到 done/error 即视为流结束，不等后端关闭连接——
+          // 否则 generating 状态要等连接物理关闭才清除，界面一直转圈
+          terminal: ["done", "error"],
         },
         {
           onEvent: (event, data) => {
             if (event === "delta") {
               buffered += String(data.text ?? "");
               setStreamText(buffered);
+              // 闭合标记一到，正文就完整了 —— 后面的唠叨不渲染，加载态可以收了
+              if (isStreamComplete(buffered, artifactKind)) {
+                setStreamComplete(true);
+                // 绿点同步点亮：页签圆点认的是 artifacts[kind].status==="built"，
+                // 若等 done 事件（模型收尾 + 清洗落库之后）才写，画面早已完整、
+                // 圆点却晚好几秒，看着像坏了。这里先写入闭合标记内的原文，
+                // done 到达时再用服务端清洗版覆盖（同一键，无冲突）
+                setArtifacts((prev) =>
+                  prev[artifactKind]?.status === "built"
+                    ? prev
+                    : {
+                        ...prev,
+                        [artifactKind]: {
+                          status: "built",
+                          content:
+                            artifactKind === "mindmap"
+                              ? extractMindmap(buffered)
+                              : artifactKind === "diagram"
+                                ? extractSvg(buffered) || extractMermaid(buffered)
+                                : buffered,
+                          model: prev[artifactKind]?.model ?? null,
+                        },
+                      },
+                );
+              }
             } else if (event === "done") {
               // 服务端返回的是清洗后的最终内容（剥了围栏、补齐了 Mermaid 指令头），
               // 不能拿流式拼接的原文当结果
               const content = String(data.content ?? buffered);
               setArtifacts((prev) => ({
                 ...prev,
-                [kind]: {
+                [artifactKind]: {
                   status: "built",
                   content,
                   model: (data.model as string | null) ?? null,
                 },
               }));
+              // 在同一个同步调用里清掉 generating，确保和 setArtifacts 在同一
+              // React 渲染批次——否则可能出现「产物已到位、转圈还在」的中间态
+              setGenerating(null);
+              setFinalizing(false);
+              settled = true;
+            } else if (event === "finalizing") {
+              // 增量推完了，后端在清洗 + 落库。换个说法，别让用户以为卡住。
+              setFinalizing(true);
             } else if (event === "error") {
-              setGenError(String(data.message ?? "生成失败，请稍后重试"));
+              setGenError({ kind: artifactKind, message: String(data.message ?? "生成失败，请稍后重试") });
             }
           },
-          onError: (err) => setGenError(err.message),
+          onError: (err) => setGenError({ kind: artifactKind, message: err.message }),
         },
       );
     } catch (err) {
-      setGenError(err instanceof Error ? err.message : "生成失败，请稍后重试");
+      setGenError({ kind: artifactKind, message: err instanceof Error ? err.message : "生成失败，请稍后重试" });
     } finally {
-      setGenerating(null);
+      // done 事件已经在同一批次里清掉了 generating —— 只有异常 / error 才需要 finally 兜底
+      if (!settled) {
+        setGenerating(null);
+      }
       setStreamText("");
+      setFinalizing(false);
+      setStreamComplete(false);
     }
-  }, [kbId, task, kind, modelId, thinking]);
+  }, [kbId, task, modelId, thinking]);
 
   /** 当前页签可复制的内容：概览取 summary，其余取产物正文 */
   const copyText = kind
@@ -572,7 +919,11 @@ export function KnowledgeDialog({
           </div>
         </DialogHeader>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+        <div
+          ref={scrollRef}
+          onScroll={handleScroll}
+          className="min-h-0 flex-1 overflow-y-auto px-6 py-5"
+        >
           {loading && (
             <p className="flex items-center justify-center gap-2 py-14 text-[15px] text-slate-500 dark:text-stone-400">
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
@@ -582,16 +933,24 @@ export function KnowledgeDialog({
           {error && <Notice tone="red" title={error} />}
           {detail && (
             <>
-              {tab === "overview" ? (
-                <OverviewContent detail={detail} />
-              ) : kind ? (
-                <ArtifactPane
-                  kind={kind}
-                  artifact={artifacts[kind]}
-                  generating={generating === kind}
-                  streamText={generating === kind ? streamText : ""}
-                  error={generating === null ? genError : null}
-                  options={
+              {tab === "overview" && <OverviewContent detail={detail} />}
+              {/* 三种产物面板始终保持挂载、靠 display:none 隐藏非活跃面板。
+               *  避免 MermaidView svg / Markmap 实例在切页签时被销毁重建，
+               *  否则切回来要重跑异步渲染，出现闪一下空状态的问题。 */}
+              {(["summary", "diagram", "mindmap"] as const).map((tabKey) => {
+                const ak = ARTIFACT_OF[tabKey]!;
+                const active = tab === tabKey;
+                const paneProps: PaneProps = {
+                  artifact: artifacts[ak],
+                  generating: generating === ak,
+                  streamText: generating === ak ? streamText : "",
+                  finalizing: generating === ak && finalizing,
+                  streamComplete: generating === ak && streamComplete,
+                  error:
+                    generating === null && genError?.kind === ak
+                      ? genError.message
+                      : null,
+                  options: (
                     <GenerationOptions
                       models={models}
                       modelId={modelId}
@@ -599,10 +958,24 @@ export function KnowledgeDialog({
                       thinking={thinking}
                       onThinkingChange={setThinking}
                     />
-                  }
-                  onGenerate={() => void handleGenerate()}
-                />
-              ) : null}
+                  ),
+                  onGenerate: () => void handleGenerate(ak),
+                };
+                const Pane =
+                  tabKey === "summary"
+                    ? SummaryPane
+                    : tabKey === "diagram"
+                      ? DiagramPane
+                      : MindmapPane;
+                return (
+                  <div
+                    key={tabKey}
+                    style={active ? undefined : { display: "none" }}
+                  >
+                    <Pane {...paneProps} />
+                  </div>
+                );
+              })}
             </>
           )}
         </div>

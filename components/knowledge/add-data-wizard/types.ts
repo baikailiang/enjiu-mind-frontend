@@ -141,6 +141,16 @@ export interface WizardFormData {
    * 默认关闭；开启后提交的 config 带上 enable_kg: true（键名与后端能力清单一致）。
    */
   enableKg: boolean;
+  /**
+   * 知识概览配置：开启后导入时用大模型生成知识概览（默认就走这条路），
+   * 并允许指定一个「深度思考」模型来做，不指定则用服务端默认记录。
+   * 提交时映射成 config 的 overview_model_id（键名与后端能力清单一致）。
+   */
+  enableOverview: boolean;
+  /** 知识概览用哪个深度思考模型（模型中心记录 id）；null 表示用服务端默认 */
+  overviewModelId: number | null;
+  /** 知识图谱抽取用哪个深度思考模型；null 表示用服务端默认 */
+  kgModelId: number | null;
   /** 本次上传的可见范围：PUBLIC_TENANT / SCOPE / PRIVATE，默认全校公开（旧行为） */
   visibility: string;
   /** visibility=SCOPE 时的范围组织 id */

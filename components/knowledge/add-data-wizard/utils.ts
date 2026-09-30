@@ -468,6 +468,28 @@ export function buildImportConfig(
     ) {
       config.enable_kg = true;
     }
+    // 知识概览：开关**总是**发（关掉时要明确告诉后端跳过，否则后端按
+    // 「不传=开启」处理，用户关了也没用）。
+    // 模型 id 则只在选了的时候发 —— 不选表示「用服务端默认记录」，
+    // 和 vlmModel 同一个约定：少一个键少一处歧义
+    if (allows("enable_overview", ["document", "image", "audio", "video"])) {
+      config.enable_overview = values.enableOverview;
+    }
+    if (
+      values.enableOverview &&
+      values.overviewModelId != null &&
+      allows("overview_model_id", ["document", "image", "audio", "video"])
+    ) {
+      config.overview_model_id = values.overviewModelId;
+    }
+    // 知识图谱用哪个模型抽取：和概览同一个约定，选了才发
+    if (
+      values.enableKg &&
+      values.kgModelId != null &&
+      allows("kg_model_id", ["document", "image", "audio", "video"])
+    ) {
+      config.kg_model_id = values.kgModelId;
+    }
     const advanced: Record<string, unknown> = {};
     if (allows("advanced.imageParse", ["document", "image"])) {
       advanced.imageParse = values.advanced.imageParse;

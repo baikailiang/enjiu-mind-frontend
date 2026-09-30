@@ -40,6 +40,33 @@ export function isValidNodeId(id: string): boolean {
   return /^[A-Za-z0-9_\-]{1,64}$/.test(id);
 }
 
+/** 允许带分支端点（sourceHandle）的节点类型 —— 与后端 dsl.py 的放行名单一致 */
+const BRANCH_NODE_TYPES: ReadonlySet<WorkflowNodeType> = new Set<WorkflowNodeType>([
+  "if_else",
+  "question_classifier",
+]);
+
+/**
+ * 某个节点的分支端点是否可用（对齐后端 dsl.py:283-292）。
+ *
+ * 后端对 if_else / question_classifier 的每条出边都要求 `sourceHandle` ∈
+ * { "else" } ∪ { `case-<id>` }。前端此前完全不校验，于是「分支节点上拖了一根
+ * 没选分支的线」「分支 case 改名后旧线还挂着 `case-旧名`」这类图能画出来、
+ * 能点保存，直到后端返回一句笼统的 400 才知道有问题 —— 而且错误信息里
+ * 只提到边 ID，用户很难把它对应到画布上那根线。
+ */
+function branchHandlesOf(node: WfNode): string[] {
+  const key = node.type === "if_else" ? "cases" : "classes";
+  const raw = (node.data as Record<string, unknown> | undefined)?.[key];
+  const list = Array.isArray(raw) ? raw : [];
+  const handles = new Set<string>(["else"]);
+  for (const item of list) {
+    const id = (item as { id?: unknown } | null | undefined)?.id;
+    if (id) handles.add(`case-${String(id)}`);
+  }
+  return [...handles].sort();
+}
+
 /** 轻量结构校验（提交后端前的前置反馈；权威校验在后端 parse_graph） */
 export function validateGraph(graph: GraphDSL): string[] {
   const errors: string[] = [];
@@ -53,8 +80,30 @@ export function validateGraph(graph: GraphDSL): string[] {
   const starts = graph.nodes.filter((n) => n.type === "start");
   if (starts.length > 1) errors.push("开始节点最多只能有一个");
   if (graph.nodes.length > 0 && starts.length === 0) errors.push("缺少开始节点");
+
+  const byId = new Map(graph.nodes.map((n) => [n.id, n]));
   for (const e of graph.edges) {
-    if (!ids.has(e.source) || !ids.has(e.target)) errors.push(`连线引用了不存在的节点：${e.source} → ${e.target}`);
+    if (!ids.has(e.source) || !ids.has(e.target)) {
+      errors.push(`连线引用了不存在的节点：${e.source} → ${e.target}`);
+      continue;
+    }
+    const src = byId.get(e.source)!;
+    const dst = byId.get(e.target)!;
+    // 以下规则逐条对应后端 dsl.py:275-293：后端会拒绝的图，这里必须先给出
+    // 同一条错误，否则用户只看到「保存失败」却不知道该动哪根线。
+    if (dst.type === "start") errors.push(`开始节点 ${e.target} 不能作为连线的目标`);
+    if (src.type === "end") errors.push(`结束节点 ${e.source} 不能作为连线的源`);
+    if (!BRANCH_NODE_TYPES.has(src.type)) {
+      if (e.sourceHandle != null) errors.push(`只有条件分支/分类节点可以使用分支连线（边 ${e.id}）`);
+      continue;
+    }
+    const valid = branchHandlesOf(src);
+    if (e.sourceHandle == null || !valid.includes(e.sourceHandle)) {
+      const label = src.type === "if_else" ? "条件分支节点" : "分类节点";
+      errors.push(
+        `${label} ${src.id} 的连线分支 ${e.sourceHandle ?? "（未选择）"} 不存在（可用：${valid.join("、")}）`,
+      );
+    }
   }
   if (detectCycle(graph)) errors.push("存在循环依赖，请检查连线");
   return errors;

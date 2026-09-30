@@ -204,13 +204,14 @@ export function Switch({
   );
 }
 
-export function IconButton({ onClick, title, children }: { onClick: () => void; title: string; children: React.ReactNode }) {
+export function IconButton({ onClick, title, children, disabled }: { onClick: () => void; title: string; children: React.ReactNode; disabled?: boolean }) {
   return (
     <button
       type="button"
       title={title}
       onClick={onClick}
-      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-red-500 dark:text-stone-500 dark:hover:bg-white/10 dark:hover:text-red-400"
+      disabled={disabled}
+      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-red-500 disabled:opacity-40 disabled:hover:bg-transparent dark:text-stone-500 dark:hover:bg-white/10 dark:hover:text-red-400 dark:disabled:hover:bg-transparent"
     >
       {children}
     </button>
@@ -378,33 +379,47 @@ export function NamedValueRow({
   );
 }
 
+/** 头部 Key/Value 里出现非 ASCII(如中文)时的检测:HTTP 头只支持 ASCII */
+const NON_ASCII = /[^\x00-\x7F]/;
+
 export function KeyValueRow({
   item,
   onChange,
   onRemove,
   sources,
   keyPlaceholder = "Key",
+  warnNonAscii = false,
 }: {
   item: { key: string; value: string };
   onChange: (next: { key: string; value: string }) => void;
   onRemove: () => void;
   sources: UpstreamVarSource[];
   keyPlaceholder?: string;
+  /** 请求头场景开启:Key/Value 含中文时行内提示(后端会拒绝,提前在界面上说清楚) */
+  warnNonAscii?: boolean;
 }) {
+  const hasNonAscii = warnNonAscii && (NON_ASCII.test(item.key) || NON_ASCII.test(item.value));
   return (
-    <div className="flex items-center gap-1.5">
-      <input
-        className={`${inputClass} w-28 shrink-0`}
-        value={item.key}
-        placeholder={keyPlaceholder}
-        onChange={(e) => onChange({ ...item, key: e.target.value })}
-      />
-      <div className="flex-1">
-        <VarRefInput value={item.value} onChange={(v) => onChange({ ...item, value: v })} sources={sources} />
+    <div>
+      <div className="flex items-center gap-1.5">
+        <input
+          className={`${inputClass} w-28 shrink-0`}
+          value={item.key}
+          placeholder={keyPlaceholder}
+          onChange={(e) => onChange({ ...item, key: e.target.value })}
+        />
+        <div className="flex-1">
+          <VarRefInput value={item.value} onChange={(v) => onChange({ ...item, value: v })} sources={sources} />
+        </div>
+        <IconButton onClick={onRemove} title="删除">
+          <X className="h-3.5 w-3.5" />
+        </IconButton>
       </div>
-      <IconButton onClick={onRemove} title="删除">
-        <X className="h-3.5 w-3.5" />
-      </IconButton>
+      {hasNonAscii && (
+        <p className="mt-1 text-[11px] leading-4 text-amber-600 dark:text-amber-400">
+          请求头不支持中文,请把中文内容放到查询参数或请求体里
+        </p>
+      )}
     </div>
   );
 }

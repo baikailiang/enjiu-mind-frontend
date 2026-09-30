@@ -162,9 +162,15 @@ export interface ImportTaskResultSummary {
   kg?: KgResultSummary | null;
 }
 
+/** 一条结构化知识点：主题 + 核心概念 + 论据（知识概览的组成块） */
+export interface KnowledgePointItem {
+  topic: string;
+  core_concept: string;
+  details: string[];
+}
+
 /** 结果详情接口（GET /knowledge/{kb}/import-tasks/{taskId}/result） */
-export interface ImportTaskResultDetail {
-  task_id: string;
+export interface ImportTaskResultDetail {  task_id: string;
   task_type: string;
   chunk_count: number | null;
   vector_count: number | null;
@@ -180,6 +186,8 @@ export interface ImportTaskResultDetail {
   warning: string | null;
   /** 知识概览（弹窗打开时实时取）。旧任务 / 未生成为空 */
   summary: string | null;
+  /** 结构化核心知识点：[{topic, core_concept, details}]；旧任务 / 未生成为空数组 */
+  key_points_structured: KnowledgePointItem[];
   /** built / failed / skipped；null 表示没跑过概览逻辑的旧任务 */
   summary_status: string | null;
   summary_error: string | null;

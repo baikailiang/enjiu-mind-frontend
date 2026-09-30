@@ -22,7 +22,9 @@ import {
   VarRefInput,
   useListHelper,
 } from "@/components/workflow/controls";
-import { CONDITION_OPERATORS, LLM_PROVIDERS, START_TRIGGER_OPTIONS, startDefaultVariables, startTriggerOf } from "@/components/workflow/constants";
+import { CONDITION_OPERATORS, START_TRIGGER_OPTIONS, startDefaultVariables, startTriggerOf } from "@/components/workflow/constants";
+import { LlmModelPicker } from "@/components/workflow/llm-model-picker";
+import { SubgraphEditor } from "@/components/workflow/subgraph-editor";
 import { globalVariablesOf, useWorkflowStore } from "@/components/workflow/store";
 import type {
   AggregatorData,
@@ -74,178 +76,6 @@ function ContinueOnError({ data, onChange }: { data: Record<string, unknown>; on
         onChange={(v) => onChange({ continue_on_error: v })}
         label="失败时继续执行下游节点"
       />
-    </div>
-  );
-}
-
-/** LLM 连接配置共享块（LLM/分类器/提取器复用） */
-function LlmConfigFields({ data, onChange, withTemperature }: {
-  data: Record<string, unknown>;
-  onChange: (patch: Record<string, unknown>) => void;
-  withTemperature?: boolean;
-}) {
-  return (
-    <div className="grid grid-cols-2 gap-2">
-      <div>
-        <Label>模型提供商</Label>
-        <Select value={String(data.provider || "qwen")} onChange={(provider) => onChange({ provider })} options={LLM_PROVIDERS} />
-      </div>
-      <div>
-        <Label>模型</Label>
-        <TextInput value={String(data.model || "")} onChange={(model) => onChange({ model })} placeholder="qwen-plus" mono />
-      </div>
-      <div>
-        <Label hint="留空用服务端环境变量">API Key</Label>
-        <SecretInput value={String(data.api_key || "")} onChange={(api_key) => onChange({ api_key })} />
-      </div>
-      <div>
-        <Label hint="留空用厂商默认">API Base</Label>
-        <TextInput value={String(data.api_base || "")} onChange={(api_base) => onChange({ api_base })} mono />
-      </div>
-      {withTemperature && (
-        <div>
-          <Label>温度 {String(data.temperature ?? 0)}</Label>
-          <input
-            type="range" min={0} max={2} step={0.1}
-            value={Number(data.temperature ?? 0)}
-            onChange={(e) => onChange({ temperature: Number(e.target.value) })}
-            className="w-full accent-brand-600 dark:accent-brand-500"
-          />
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** 模型中心目录缺失时的兜底标签（正常时用后端 /models/vendors 下发的 label） */
-const LLM_MODEL_TYPE_FALLBACK_LABELS: Record<string, string> = {
-  llm: "大语言模型",
-  vlm: "视觉模型",
-};
-
-/**
- * LLM 节点的「模型」选择：提供商与模型都从模型中心选，不再手填 API Key / API Base。
- *
- * 只列出模型中心里启用的深度理解模型（llm）与视觉模型（vlm）。选中后写入
- * provider（厂商）+ model（模型名）+ model_type（后端按它去模型中心解析凭据），
- * 并清空节点上可能残留的 api_key / api_base。
- */
-function LlmModelPicker({ data, onChange }: {
-  data: Record<string, unknown>;
-  onChange: (patch: Record<string, unknown>) => void;
-}) {
-  const [models, setModels] = useState<AiModel[]>([]);
-  const [typeLabels, setTypeLabels] = useState<Record<string, string>>({});
-  const [vendorLabels, setVendorLabels] = useState<Record<string, string>>({});
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
-  useEffect(() => {
-    let cancelled = false;
-    import("@/lib/api").then(async (api) => {
-      try {
-        const [list, catalog] = await Promise.all([api.listModels(), api.getModelCatalog()]);
-        if (cancelled) return;
-        setModels(list.items || []);
-        const types: Record<string, string> = {};
-        const vendors: Record<string, string> = {};
-        for (const t of catalog.model_types || []) {
-          types[t.value] = t.label;
-          for (const v of t.vendors || []) vendors[v.value] = v.label;
-        }
-        setTypeLabels(types);
-        setVendorLabels(vendors);
-      } catch (err) {
-        if (cancelled) return;
-        setLoadError(err instanceof api.ApiError ? err.message : "模型中心加载失败，请刷新重试");
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const usable = models.filter((m) => m.enabled && (m.model_type === "llm" || m.model_type === "vlm"));
-  const groups = (["llm", "vlm"] as const)
-    .map((type) => ({ type, items: usable.filter((m) => m.model_type === type) }))
-    .filter((g) => g.items.length > 0);
-
-  const provider = String(data.provider || "");
-  const model = String(data.model || "");
-  // 现有配置能在模型中心对上号才算已选；对不上（老工作流手填的配置）时提示重选
-  const current = usable.find(
-    (m) =>
-      m.vendor === provider &&
-      m.model_name === model &&
-      (!data.model_type || data.model_type === m.model_type),
-  );
-  const typeLabel = (t: string) => typeLabels[t] || LLM_MODEL_TYPE_FALLBACK_LABELS[t] || t;
-
-  if (loading) {
-    return <p className="text-xs text-slate-400 dark:text-stone-500">正在从模型中心加载可选模型…</p>;
-  }
-  if (loadError) {
-    return (
-      <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-400">
-        {loadError}
-      </p>
-    );
-  }
-  if (groups.length === 0) {
-    return (
-      <p className="rounded-xl border border-dashed border-slate-300 px-3 py-3 text-xs leading-5 text-slate-500 dark:border-white/15 dark:text-stone-400">
-        模型中心还没有可用的模型：请先在「模型中心」添加大语言模型或视觉模型，再回到这里选择。
-      </p>
-    );
-  }
-
-  return (
-    <div className="space-y-3">
-      {!current && (provider || model) && (
-        <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-400">
-          当前配置的模型（{provider || "未设置厂商"} · {model || "未设置模型"}）不在模型中心，请从下面重新选择。
-        </p>
-      )}
-      {groups.map((g) => (
-        <div key={g.type}>
-          <div className="mb-1.5 text-xs font-semibold text-slate-500 dark:text-stone-400">{typeLabel(g.type)}</div>
-          <div className="space-y-1.5">
-            {g.items.map((m) => {
-              const active = current?.id === m.id;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  title={`使用「${m.name}」`}
-                  onClick={() =>
-                    onChange({ provider: m.vendor, model: m.model_name, model_type: m.model_type, api_key: "", api_base: "" })
-                  }
-                  className={`flex w-full items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition ${
-                    active
-                      ? "border-brand-500 bg-brand-50 dark:border-brand-400/60 dark:bg-brand-500/15"
-                      : "border-slate-200 bg-white hover:border-brand-300 hover:bg-brand-50 dark:border-white/10 dark:bg-white/5 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15"
-                  }`}
-                >
-                  <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 ${active ? "border-brand-600 dark:border-brand-400" : "border-slate-300 dark:border-white/20"}`}>
-                    {active && <span className="h-2 w-2 rounded-full bg-brand-600 dark:bg-brand-400" />}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate text-sm text-slate-700 dark:text-stone-200">{m.name}</span>
-                  <span className="shrink-0 font-mono text-xs text-slate-400 dark:text-stone-500">{m.model_name}</span>
-                  {m.is_default && (
-                    <span className="shrink-0 rounded-full bg-brand-100 px-1.5 py-0.5 text-[11px] text-brand-700 dark:bg-brand-500/20 dark:text-brand-300">
-                      默认
-                    </span>
-                  )}
-                  <span className="shrink-0 text-xs text-slate-400 dark:text-stone-500">
-                    {vendorLabels[m.vendor] || m.vendor}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      ))}
     </div>
   );
 }
@@ -554,7 +384,7 @@ export function HttpPanel({ data, onChange, sources }: PanelProps) {
           <Label>Headers</Label>
           <div className="space-y-1.5">
             {headers.map((item, i) => (
-              <KeyValueRow key={i} item={item} onChange={(next) => hh.update(i, next)} onRemove={() => hh.remove(i)} sources={sources} />
+              <KeyValueRow key={i} item={item} onChange={(next) => hh.update(i, next)} onRemove={() => hh.remove(i)} sources={sources} warnNonAscii />
             ))}
           </div>
           <AddButton label="添加 Header" onClick={() => hh.add({ key: "", value: "" })} />
@@ -831,8 +661,6 @@ export function KnowledgePanel({ data, onChange, sources }: PanelProps) {
 
 // ---------------- 迭代 ----------------
 export function IterationPanel({ data, onChange, sources }: PanelProps) {
-  const sub = (data.subgraph as { nodes?: unknown[]; edges?: unknown[] }) || { nodes: [], edges: [] };
-  const subText = JSON.stringify(sub, null, 2);
   return (
     <div className="space-y-5">
       <Section title="迭代对象">
@@ -862,26 +690,13 @@ export function IterationPanel({ data, onChange, sources }: PanelProps) {
       </div>
       </Section>
       <Section title="子图">
-      <div>
-        <Label hint="子图需含自己的 start/end；start 声明 item/index 即可接收元素">
-          子图 DSL（JSON）— {(sub.nodes || []).length} 节点
-        </Label>
-        <TextArea
-          rows={10}
-          mono
-          value={subText}
-          onChange={(text) => {
-            try {
-              onChange({ subgraph: JSON.parse(text) });
-            } catch {
-              onChange({ subgraph: data.subgraph });
-            }
-          }}
-        />
-        <p className="mt-1 rounded-xl bg-cyan-50 px-3 py-2 text-xs leading-5 text-cyan-700 dark:bg-cyan-500/15 dark:text-cyan-400">
-          子图 start 节点声明输入变量 item（元素）与 index（序号）；end 节点的输出会按项聚合为 results 数组。
-        </p>
-      </div>
+      <SubgraphEditor
+        value={data.subgraph}
+        onChange={(subgraph) => onChange({ subgraph: subgraph as Record<string, unknown> })}
+      />
+      <p className="mt-2 rounded-xl bg-cyan-50 px-3 py-2 text-xs leading-5 text-cyan-700 dark:bg-cyan-500/15 dark:text-cyan-400">
+        每个数组元素依次经过这些步骤；end 的输出按项聚合为 results 数组。需要分支等复杂结构时切「JSON 模式」。
+      </p>
       </Section>
       <ContinueOnError data={data} onChange={onChange} />
     </div>
@@ -985,7 +800,7 @@ export function ClassifierPanel({ data, onChange, sources }: PanelProps) {
         <VarRefInput multiline rows={2} value={String(data.query || "")} onChange={(query) => onChange({ query })} sources={sources} mono />
       </div>
       <div>
-        <Label hint="每个分类生成一条独立分支连线">分类类别</Label>
+        <Label hint="每个分类生成一条独立分支连线；未命中走 else">分类类别</Label>
         <div className="space-y-2">
           {classes.map((c, i) => (
             <ClassifierCaseEditor
@@ -1001,11 +816,25 @@ export function ClassifierPanel({ data, onChange, sources }: PanelProps) {
           onClick={() => ch.add({ id: `cat_${Date.now().toString(36)}`, name: `类别 ${classes.length + 1}`, description: "" })}
         />
       </div>
-      <LlmConfigFields data={data} onChange={onChange} withTemperature />
-      <div className="w-1/2">
-        <Label>超时(s)</Label>
-        <TextInput type="number" value={String(data.timeout ?? 60)} onChange={(v) => onChange({ timeout: Number(v) || 60 })} />
-      </div>
+      <Section title="模型">
+        <LlmModelPicker data={data} onChange={onChange} />
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <div>
+            <Label>温度 {String(data.temperature ?? 0)}</Label>
+            <input
+              type="range" min={0} max={2} step={0.1}
+              value={Number(data.temperature ?? 0)}
+              onChange={(e) => onChange({ temperature: Number(e.target.value) })}
+              className="w-full accent-brand-600 dark:accent-brand-500"
+            />
+          </div>
+          <div>
+            <Label>超时(s)</Label>
+            <TextInput type="number" value={String(data.timeout ?? 60)} onChange={(v) => onChange({ timeout: Number(v) || 60 })} />
+          </div>
+        </div>
+      </Section>
+      <ContinueOnError data={data} onChange={onChange} />
     </div>
   );
 }
@@ -1070,7 +899,10 @@ export function ExtractorPanel({ data, onChange, sources }: PanelProps) {
         </div>
         <AddButton label="添加字段" onClick={() => fh.add({ name: "", type: "string", required: false })} />
       </div>
-      <LlmConfigFields data={data} onChange={onChange} />
+      <Section title="模型">
+        <LlmModelPicker data={data} onChange={onChange} />
+      </Section>
+      <ContinueOnError data={data} onChange={onChange} />
     </div>
   );
 }
@@ -1213,7 +1045,7 @@ export function ToolPanel({ data, onChange, sources }: PanelProps) {
         <Label>Headers</Label>
         <div className="space-y-1.5">
           {headers.map((item, i) => (
-            <KeyValueRow key={i} item={item} onChange={(next) => hh.update(i, next)} onRemove={() => hh.remove(i)} sources={sources} />
+            <KeyValueRow key={i} item={item} onChange={(next) => hh.update(i, next)} onRemove={() => hh.remove(i)} sources={sources} warnNonAscii />
           ))}
         </div>
         <AddButton label="添加 Header" onClick={() => hh.add({ key: "", value: "" })} />

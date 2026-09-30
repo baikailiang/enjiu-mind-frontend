@@ -66,6 +66,9 @@ export const wizardSchema = z
     overlapChars: z.number().min(0).max(200).default(50),
     // 知识图谱开关：默认关。开启时提交 enable_kg: true
     enableKg: z.boolean().default(false),
+    enableOverview: z.boolean().default(true),
+    overviewModelId: z.number().nullable().default(null),
+    kgModelId: z.number().nullable().default(null),
     // 可见范围：默认全校公开（升级前行为）；SCOPE 必须带 visibilityScopeId
     visibility: z.enum(["PUBLIC_TENANT", "SCOPE", "PRIVATE"]).default("PUBLIC_TENANT"),
     visibilityScopeId: z.number().nullable().default(null),
@@ -136,6 +139,9 @@ export const defaultValues: WizardFormData = {
   segmentLength: 512,
   overlapChars: 50,
   enableKg: false,
+  enableOverview: true,
+  overviewModelId: null,
+  kgModelId: null,
   visibility: "PUBLIC_TENANT",
   visibilityScopeId: null,
   visibilityScopeType: null,

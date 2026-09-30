@@ -22,7 +22,6 @@ import type {
   ModelType,
 } from "@/types/model";
 import { clearAuth } from "@/lib/auth";
-import { applyCatalogSupplements } from "@/lib/model-catalog-supplement";
 import { streamSSE } from "@/components/workflow/sse";
 
 const API_BASE_URL =
@@ -183,6 +182,63 @@ export function deleteKnowledgeBase(id: number): Promise<void> {  return request
     method: "DELETE",
     auth: true,
   });
+}
+
+// ── 知识库成员管理 ────────────────────────────────────────────────────────
+//
+// 后端这三条接口早就有了（endpoints/knowledge.py），但前端一直没接 ——
+// 等于「能力存在、界面没有」。这里先把调用层补齐。
+
+/** 知识库成员。role 取 editor / viewer（后端 KB_ROLE_VALUES 定义） */
+export interface KbMember {
+  user_id: number;
+  username: string;
+  role: string;
+}
+
+/** 知识库成员角色。与后端 models/tenant.py 的 KB_ROLE_* 一致 */
+export const KB_ROLE_EDITOR = "editor";
+export const KB_ROLE_VIEWER = "viewer";
+
+export function listKbMembers(kbId: number): Promise<KbMember[]> {
+  return request<KbMember[]>(`/knowledge/${kbId}/members`, { auth: true });
+}
+
+/** 添加或更新成员角色（同一个用户重复提交就是改角色，后端是 upsert） */
+export function addKbMember(
+  kbId: number,
+  data: { user_id: number; role: string }
+): Promise<KbMember> {
+  return request<KbMember>(`/knowledge/${kbId}/members`, {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+}
+
+export function removeKbMember(kbId: number, userId: number): Promise<void> {
+  return request<void>(`/knowledge/${kbId}/members/${userId}`, {
+    method: "DELETE",
+    auth: true,
+  });
+}
+
+/**
+ * 租户成员列表 —— 给「添加知识库成员」时的选人下拉用。
+ *
+ * 注意：候选范围是**本租户成员**，不是全体用户。跨租户的人后端也会拒
+ * （add_kb_member 里有 tenant_id 校验），所以前端只列同租户的即可。
+ */
+export interface TenantMember {
+  id: number;
+  user_id: number;
+  username: string;
+  role: string;
+}
+
+export function listTenantMembers(): Promise<TenantMember[]> {
+  return request<TenantMember[]>("/workflows/tenant/members", { auth: true });
 }
 
 export interface SkippedImportFile {
@@ -604,17 +660,17 @@ export function fetchUrlPageSnapshot(
 
 /**
  * 厂商目录：三类用途各自可选的云厂商、接口地址与推荐模型。
- * 前端的厂商下拉与「选完厂商自动填地址」全部依赖它，不在前端另抄一份。
  *
- * applyCatalogSupplements 是后端目录补齐前的临时兜底（只追加目录里没有的模型名，
- * 撞名以目录为准；另把用途名换成产品口径「深度思考」「视觉理解」），挂在这里而不是
- * 各页面里，是为了让所有取目录的地方看到同一份清单和同一套叫法。
- * 后端补齐后把它和 lib/model-catalog-supplement.ts 一起删掉。
+ * **完全以后端为唯一来源**：厂商、模型候选、接口地址模板、用途显示名
+ * （「深度思考」「视觉理解」）、厂商显示名（「火山引擎」）全部由后端下发，
+ * 前端不再有任何补充或覆盖清单。
+ *
+ * 曾经有过一层 `lib/model-catalog-supplement.ts` 做兜底（补后端还没有的模型、
+ * 覆盖换代的模型名、改显示名），现在那些都已经落到后端 `model_catalog.py`，
+ * 那一层已删除。以后要加模型 / 改显示名，改后端目录即可。
  */
 export function getModelCatalog(): Promise<ModelCatalog> {
-  return request<ModelCatalog>("/models/vendors", { auth: true }).then(
-    applyCatalogSupplements,
-  );
+  return request<ModelCatalog>("/models/vendors", { auth: true });
 }
 
 export function listModels(modelType?: ModelType): Promise<AiModelListResponse> {
@@ -803,6 +859,9 @@ export interface OrgContextInfo {
   user_id: number;
   tenant_id: number;
   is_superuser: boolean;
+  /** 用户在本组织成员表里的角色（owner/admin/member）；null=未加入成员表。
+   *  设置页据此决定「组织管理」分区是否对组织管理员开放 */
+  tenant_role: string | null;
   org_scopes: number[];
   visibility_choices: { value: string; label: string }[];
 }
@@ -813,6 +872,8 @@ export interface OrgUnitInfo {
   unit_type: string;
   name: string;
   parent_id: number | null;
+  /** 直接归属的成员数（不含下级组织）。组织树上的徽标用它 */
+  member_count: number;
 }
 
 /** 当前用户的钥匙包（租户 / 组织 / 可见范围候选） */
@@ -824,3 +885,291 @@ export function getOrgContext(): Promise<OrgContextInfo> {
 export function listOrgUnits(): Promise<OrgUnitInfo[]> {
   return request<OrgUnitInfo[]>("/org/units", { auth: true });
 }
+
+// ── 组织管理 ──────────────────────────────────────────────────────────────
+//
+// 后端这批接口都是**管理员专用**（get_current_superuser），
+// 非超管调用会拿到 403。界面侧据此决定要不要渲染入口。
+
+export interface OrgUnitMember {
+  user_id: number;
+  username: string;
+}
+
+export function createOrgUnit(data: {
+  unit_type: string;
+  name: string;
+  parent_id?: number | null;
+}): Promise<OrgUnitInfo> {
+  return request<OrgUnitInfo>("/org/units", {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+}
+
+/** 某组织下**直接归属**的成员（不含下级组织） */
+export function listOrgUnitMembers(unitId: number): Promise<OrgUnitMember[]> {
+  return request<OrgUnitMember[]>(`/org/units/${unitId}/members`, { auth: true });
+}
+
+export function assignOrgMember(data: {
+  user_id: number;
+  org_unit_id: number;
+}): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>("/org/members", {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+}
+
+export function removeOrgMember(userId: number, orgUnitId: number): Promise<void> {
+  return request<void>(`/org/members?user_id=${userId}&org_unit_id=${orgUnitId}`, {
+    method: "DELETE",
+    auth: true,
+  });
+}
+
+/** 一条权限变更记录 */
+export interface PermissionAuditEntry {
+  id: number;
+  actor_id: number;
+  /** 操作者用户名（后端已 join，用户被删时回落成「用户 <id>」） */
+  actor_name: string;
+  /** grant / revoke / create_role / delete_role */
+  action: string;
+  /** 被操作对象，如 "kb:7:user:3" */
+  target: string;
+  detail: Record<string, unknown>;
+  created_at: string | null;
+}
+
+export interface PermissionAuditPage {
+  items: PermissionAuditEntry[];
+  total: number;
+}
+
+/** 权限变更记录（管理员）。最新的在前 */
+export function listPermissionAudit(params?: {
+  action?: string;
+  actorId?: number;
+  /** 按对象模糊匹配，如 "user:3" */
+  target?: string;
+  /** 起始时间，YYYY-MM-DD 或 ISO8601 */
+  since?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<PermissionAuditPage> {
+  const qs = new URLSearchParams();
+  if (params?.action) qs.set("action", params.action);
+  if (params?.actorId != null) qs.set("actor_id", String(params.actorId));
+  if (params?.target) qs.set("target", params.target);
+  if (params?.since) qs.set("since", params.since);
+  qs.set("limit", String(params?.limit ?? 50));
+  qs.set("offset", String(params?.offset ?? 0));
+  return request<PermissionAuditPage>(`/org/permission-audit?${qs}`, { auth: true });
+}
+
+/** 角色（内置 + 本租户自定义）。权限变更/成员管理共用一份候选 */
+export interface OrgRole {
+  id: number;
+  code: string;
+  name: string;
+  description: string;
+  is_builtin: boolean;
+  permissions: string[];
+  /** 有多少条授权在用这个角色。>0 时删不掉 */
+  usage_count: number;
+}
+
+/** 角色列表。给「知识库成员」的角色下拉用 —— 支持自定义角色 */
+export function listRoles(): Promise<OrgRole[]> {
+  return request<OrgRole[]>("/org/roles", { auth: true });
+}
+
+/** 权限目录里的一条 */
+export interface PermissionDef {
+  code: string;
+  /** 资源类型：kb / document / model / workflow */
+  resource: string;
+  /** 动作：read / write / manage / delete */
+  action: string;
+  description: string;
+}
+
+/** 权限目录 —— 角色管理界面做「权限勾选矩阵」的数据源 */
+export function listPermissions(): Promise<PermissionDef[]> {
+  return request<PermissionDef[]>("/org/permissions", { auth: true });
+}
+
+/** 创建自定义角色（管理员） */
+export function createRole(data: {
+  code: string;
+  name: string;
+  description?: string;
+  permissions: string[];
+}): Promise<OrgRole> {
+  return request<OrgRole>("/org/roles", {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+}
+
+/** 删除自定义角色（管理员）。还有授权在用时会返回 409 */
+export function deleteRole(roleId: number): Promise<void> {
+  return request<void>(`/org/roles/${roleId}`, { method: "DELETE", auth: true });
+}
+
+/**
+ * 编辑自定义角色（管理员）。
+ *
+ * `permissions` 是**整份覆盖**而不是增量 —— 勾选矩阵提交的就是完整集合，
+ * 增量语义反而容易和「取消勾选」混淆。内置角色会被后端拒绝（400）。
+ */
+export function updateRole(
+  roleId: number,
+  data: { name?: string; description?: string; permissions?: string[] }
+): Promise<OrgRole> {
+  return request<OrgRole>(`/org/roles/${roleId}`, {
+    method: "PATCH",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+}
+
+// ── 用户管理（管理员） ────────────────────────────────────────────────────────
+//
+// 这是「成员从哪来」这条链路的起点。项目里没有自注册入口，`users` 表最初
+// 只有初始化脚本建的 admin 一个人 —— 不先在这里建人，组织和知识库的选人
+// 下拉就永远是空的。
+
+export interface TenantInfo {
+  id: number;
+  name: string;
+  /** 默认租户（存量数据归属）。新建用户时默认选它 */
+  is_default?: boolean;
+}
+
+/** 租户列表（管理员）。用户管理里的「归属租户」下拉用它 */
+export function listTenants(): Promise<TenantInfo[]> {
+  return request<TenantInfo[]>("/org/tenants", { auth: true });
+}
+
+/** 新建组织（平台运营，仅超管）。一所学校 / 一家企业一个组织 */
+export function createTenant(name: string): Promise<TenantInfo> {
+  return request<TenantInfo>("/org/tenants", {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+}
+
+/**
+ * 平台用户（管理员视角）。
+ *
+ * `tenant_name` / `tenant_role` 是后端 join 出来的，不是 users 表的列。
+ * `tenant_role` 为 null 表示这人**不在 `wf_tenant_members` 里** ——
+ * 也就是组织和知识库的选人下拉里看不到他。界面必须把这件事显式标出来，
+ * 否则用户只会觉得「下拉框坏了」。
+ */
+export interface AdminUser {
+  id: number;
+  username: string;
+  is_active: boolean;
+  is_superuser: boolean;
+  /** 归属租户。null = 未分配（后端读取侧会兜底成默认租户） */
+  tenant_id: number | null;
+  tenant_name: string | null;
+  /** 在 wf_tenant_members 里的角色；null = 不在租户成员表里 */
+  tenant_role: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export function listUsers(params?: {
+  q?: string;
+  skip?: number;
+  limit?: number;
+}): Promise<AdminUser[]> {
+  const qs = new URLSearchParams();
+  if (params?.q) qs.set("q", params.q);
+  qs.set("skip", String(params?.skip ?? 0));
+  qs.set("limit", String(params?.limit ?? 100));
+  return request<AdminUser[]>(`/users?${qs}`, { auth: true });
+}
+
+/**
+ * 新建用户（管理员）。
+ *
+ * 给了 `tenantId` 就会同时写 `users.tenant_id` 和 `wf_tenant_members` ——
+ * 后端保证的，前端不用管两套记录的事。
+ */
+export function createUser(data: {
+  username: string;
+  password: string;
+  is_active?: boolean;
+  is_superuser?: boolean;
+  tenant_id?: number | null;
+  tenant_role?: "admin" | "member";
+}): Promise<AdminUser> {
+  return request<AdminUser>("/users", {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+}
+
+/**
+ * 修改用户（管理员）：启用/停用、设为/取消超管、改归属租户、重置密码。
+ *
+ * 后端只把**真正变化的字段**写审计，所以重复提交相同值不会污染记录。
+ * 另外后端会拒绝「停用自己」和「取消自己的超管」—— 防自锁。
+ */
+export function updateUser(
+  userId: number,
+  data: {
+    password?: string;
+    is_active?: boolean;
+    is_superuser?: boolean;
+    tenant_id?: number | null;
+  }
+): Promise<AdminUser> {
+  return request<AdminUser>(`/users/${userId}`, {
+    method: "PATCH",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+}
+
+/**
+ * 某个用户的组织归属与知识库授权（管理员）。
+ *
+ * 给「用户详情抽屉」用：这三块信息原本散在组织管理、知识库成员、审计三个页面，
+ * 合成一个请求既省往返，也避免抽屉出现「一半加载好了、一半还在转」。
+ */
+export interface UserAccess {
+  orgs: { id: number; name: string; unit_type: string }[];
+  kb_grants: { kb_id: number; name: string; role: string }[];
+  /** 自己建的库。owner 不在 kb_members 里登记，所以单独列 */
+  owned_kbs: { kb_id: number; name: string }[];
+  recent_audit: {
+    id: number;
+    action: string;
+    detail: Record<string, unknown>;
+    created_at: string | null;
+  }[];
+}
+
+export function getUserAccess(userId: number): Promise<UserAccess> {
+  return request<UserAccess>(`/users/${userId}/access`, { auth: true });
+}
+
