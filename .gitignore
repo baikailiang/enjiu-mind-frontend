@@ -40,3 +40,4 @@ next-env.d.ts
 
 # 上传
 public/uploads/
+tsconfig.tsbuildinfo.stale
