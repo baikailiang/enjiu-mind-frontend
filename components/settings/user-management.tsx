@@ -131,7 +131,6 @@ export function UserManagement() {
   const [showPassword, setShowPassword] = useState(true);
   const [newTenant, setNewTenant] = useState<string>(NO_TENANT);
   const [newTenantRole, setNewTenantRole] = useState<string>("member");
-  const [newSuperuser, setNewSuperuser] = useState(false);
 
   /** 重置密码 */
   const [resetTarget, setResetTarget] = useState<AdminUser | null>(null);
@@ -301,7 +300,6 @@ export function UserManagement() {
         password: newPassword,
         tenant_id: tenantId,
         tenant_role: tenantId == null ? undefined : (newTenantRole as "admin" | "member"),
-        is_superuser: isPlatform ? newSuperuser : false,
       });
       toast.success(
         isPlatform
@@ -310,7 +308,6 @@ export function UserManagement() {
       );
       setNewUsername("");
       setNewPassword("");
-      setNewSuperuser(false);
       setNewTenantRole("member");
       setCreateOpen(false);
       await reload();
@@ -579,21 +576,6 @@ export function UserManagement() {
                             label={`${u.username} 的更多操作`}
                             items={[
                               { label: "查看详情", onSelect: () => void openDetail(u) },
-                              ...(isPlatform
-                                ? [
-                                    {
-                                      label: u.is_superuser ? "取消超级管理员" : "设为超级管理员",
-                                      onSelect: () =>
-                                        void patchUser(
-                                          u,
-                                          { is_superuser: !u.is_superuser },
-                                          u.is_superuser
-                                            ? `已取消「${u.username}」的超级管理员`
-                                            : `已把「${u.username}」设为超级管理员`,
-                                        ),
-                                    },
-                                  ]
-                                : []),
                               { label: "重置密码", onSelect: () => setResetTarget(u) },
                               ...(isPlatform && tenants.length > 1
                                 ? [
@@ -785,23 +767,6 @@ export function UserManagement() {
               >
                 重置密码
               </Button>
-              {isPlatform ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={busy}
-                  onClick={() =>
-                    void patchUser(
-                      detail,
-                      { is_superuser: !detail.is_superuser },
-                      detail.is_superuser ? "已取消超级管理员" : "已设为超级管理员",
-                    )
-                  }
-                >
-                  {detail.is_superuser ? "取消超管" : "设为超管"}
-                </Button>
-              ) : null}
             </div>
 
             <SheetSection title="基本信息">
@@ -1011,21 +976,8 @@ export function UserManagement() {
                 </Select>
               </div>
             </div>
-            {isPlatform ? (
-              <label className="flex cursor-pointer items-center gap-2 text-[14px] text-slate-600 dark:text-stone-300">
-                <input
-                  type="checkbox"
-                  checked={newSuperuser}
-                  onChange={(e) => setNewSuperuser(e.target.checked)}
-                  className="h-4 w-4 accent-brand-600"
-                />
-                设为超级管理员（全平台权限，慎给）
-              </label>
-            ) : null}
             <p className="text-[12.5px] leading-relaxed text-slate-500 dark:text-stone-400">
-              {isPlatform
-                ? "选了组织就会同时写「所属组织」和「成员名单」—— 只写一边会出现「界面选不到人」或「选到了却被后端拒绝」。"
-                : "新成员会自动加入你所在的组织，建好即可被选为知识库 / 组织架构成员。"}
+              成员建好即可被选为知识库 / 组织架构成员。
             </p>
           </div>
           <DialogFooter className="mt-5">
