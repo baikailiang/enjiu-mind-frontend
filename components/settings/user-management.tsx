@@ -194,8 +194,7 @@ export function UserManagement() {
       if (kw && !u.username.toLowerCase().includes(kw)) return false;
       if (statusFilter === "active" && !u.is_active) return false;
       if (statusFilter === "disabled" && u.is_active) return false;
-      if (tenantFilter === "none" && u.tenant_id != null) return false;
-      if (tenantFilter !== ALL && tenantFilter !== "none" && String(u.tenant_id) !== tenantFilter) {
+      if (tenantFilter !== ALL && String(u.tenant_id) !== tenantFilter) {
         return false;
       }
       return true;
@@ -403,7 +402,6 @@ export function UserManagement() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value={ALL}>全部组织</SelectItem>
-                <SelectItem value="none">未加入组织</SelectItem>
                 {tenants.map((t) => (
                   <SelectItem key={t.id} value={String(t.id)}>
                     {t.name}
