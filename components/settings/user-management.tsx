@@ -515,19 +515,11 @@ export function UserManagement() {
                             className="flex w-full min-w-0 items-center gap-2.5 text-left"
                           >
                             <UserAvatar name={u.username} id={u.id} />
-                            {/* 名字与 #id 排成一行：这一格本来是两行，行高被它撑到
-                                60px，其余单行单元格按行高居中后比名字低约 9px，
-                                看起来「数据没跟名字对齐」。并成一行后全行落在
-                                同一条基线上，行高也回到头像高度。 */}
-                            <span className="flex min-w-0 flex-1 items-baseline gap-2">
-                              <span className="truncate text-[14px] font-medium text-slate-700 dark:text-stone-200">
-                                {u.username}
+                            {u.is_superuser ? (
+                              <span className="shrink-0 text-[12.5px] text-slate-500 dark:text-stone-400">
+                                超级管理员
                               </span>
-                              <span className="shrink-0 text-[12.5px] tabular-nums text-slate-500 dark:text-stone-400">
-                                #{u.id}
-                                {u.is_superuser ? " · 超级管理员" : ""}
-                              </span>
-                            </span>
+                            ) : null}
                           </button>
                         </td>
                         {isPlatform && tenants.length > 1 ? (
@@ -620,10 +612,11 @@ export function UserManagement() {
                           <span className="block truncate text-[14px] font-medium text-slate-700 dark:text-stone-200">
                             {u.username}
                           </span>
-                          <span className="block text-[12.5px] tabular-nums text-slate-500 dark:text-stone-400">
-                            #{u.id}
-                            {u.is_superuser ? " · 超级管理员" : ""}
-                          </span>
+                          {u.is_superuser ? (
+                            <span className="block text-[12.5px] text-slate-500 dark:text-stone-400">
+                              超级管理员
+                            </span>
+                          ) : null}
                         </span>
                       </span>
                       <span className="mt-2 flex flex-wrap items-center gap-1.5">
