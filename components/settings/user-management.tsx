@@ -515,11 +515,16 @@ export function UserManagement() {
                             className="flex w-full min-w-0 items-center gap-2.5 text-left"
                           >
                             <UserAvatar name={u.username} id={u.id} />
-                            {u.is_superuser ? (
-                              <span className="shrink-0 text-[12.5px] text-slate-500 dark:text-stone-400">
-                                超级管理员
+                            <span className="flex min-w-0 flex-1 items-baseline gap-2">
+                              <span className="truncate text-[14px] font-medium text-slate-700 dark:text-stone-200">
+                                {u.username}
                               </span>
-                            ) : null}
+                              {u.is_superuser ? (
+                                <span className="shrink-0 text-[12.5px] text-slate-500 dark:text-stone-400">
+                                  超级管理员
+                                </span>
+                              ) : null}
+                            </span>
                           </button>
                         </td>
                         {isPlatform && tenants.length > 1 ? (
@@ -722,7 +727,7 @@ export function UserManagement() {
           )
         }
         subtitle={
-          detail ? `#${detail.id} · 创建于 ${detail.created_at?.slice(0, 10) ?? "—"}` : undefined
+          detail ? `创建于 ${detail.created_at?.slice(0, 10) ?? "—"}` : undefined
         }
         headerExtra={
           detail ? (
