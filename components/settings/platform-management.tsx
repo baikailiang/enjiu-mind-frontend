@@ -39,6 +39,7 @@ export function PlatformManagement() {
   const [busy, setBusy] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState("");
+  const [newDescription, setNewDescription] = useState("");
 
   const reload = useCallback(async () => {
     setLoading(true);
@@ -60,10 +61,11 @@ export function PlatformManagement() {
     if (!name) return;
     setBusy(true);
     try {
-      await createTenant(name);
+      await createTenant(name, newDescription.trim());
       toast.success(`已创建组织「${name}」`);
       setCreateOpen(false);
       setNewName("");
+      setNewDescription("");
       await reload();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "创建失败");
@@ -125,7 +127,11 @@ export function PlatformManagement() {
                       </span>
                     </td>
                     <td className={tdClass}>
-                      {t.is_default ? "存量数据与未分配用户自动归属这里" : "—"}
+                      {t.description
+                        ? t.description
+                        : t.is_default
+                          ? "存量数据与未分配用户自动归属这里"
+                          : "—"}
                     </td>
                   </tr>
                 ))}
@@ -146,15 +152,27 @@ export function PlatformManagement() {
             <DialogTitle>新建组织</DialogTitle>
             <DialogDescription>创建后不可删除，请确认名称无误。</DialogDescription>
           </DialogHeader>
-          <div className="mt-2">
-            <Label htmlFor="pt-name">组织名称</Label>
-            <Input
-              id="pt-name"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="如：XX 职业技术学院"
-              className="mt-2 h-10"
-            />
+          <div className="mt-2 flex flex-col gap-3">
+            <div>
+              <Label htmlFor="pt-name">组织名称</Label>
+              <Input
+                id="pt-name"
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="如：XX 职业技术学院"
+                className="mt-2 h-10"
+              />
+            </div>
+            <div>
+              <Label htmlFor="pt-desc">备注</Label>
+              <Input
+                id="pt-desc"
+                value={newDescription}
+                onChange={(e) => setNewDescription(e.target.value)}
+                placeholder="组织的用途或归属说明（可选）"
+                className="mt-2 h-10"
+              />
+            </div>
           </div>
           <DialogFooter className="mt-5">
             <Button type="button" variant="outline" onClick={() => setCreateOpen(false)} disabled={busy}>

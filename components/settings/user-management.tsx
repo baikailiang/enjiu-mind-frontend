@@ -127,6 +127,8 @@ export function UserManagement() {
   const [createOpen, setCreateOpen] = useState(false);
   const [newUsername, setNewUsername] = useState("");
   const [newPassword, setNewPassword] = useState("");
+  /** 初始密码默认明文显示（管理员要当面把密码转告给成员），可切换隐藏 */
+  const [showPassword, setShowPassword] = useState(true);
   const [newTenant, setNewTenant] = useState<string>(NO_TENANT);
   const [newTenantRole, setNewTenantRole] = useState<string>("member");
   const [newSuperuser, setNewSuperuser] = useState(false);
@@ -291,24 +293,19 @@ export function UserManagement() {
     if (!username || newPassword.length < 6) return;
     setBusy(true);
     try {
-      // 组织管理员模式：归属强制自己所在组织（后端 require_org_admin 也会强制，
-      // 这里先收敛表单值，避免界面显示与最终结果不一致）
-      const tenantId = isPlatform
-        ? newTenant === NO_TENANT
-          ? null
-          : Number(newTenant)
-        : null;
+      // 每个成员都必须归属组织：平台超管按表单选择，组织管理员强制本组织
+      // （后端 require_org_admin 也会强制，这里先收敛表单值避免界面与结果不一致）
+      const tenantId = isPlatform ? Number(newTenant) : null;
       await createUser({
         username,
         password: newPassword,
         tenant_id: tenantId,
-        // 只有真给了组织才需要角色；没给组织时后端会忽略它
         tenant_role: tenantId == null ? undefined : (newTenantRole as "admin" | "member"),
         is_superuser: isPlatform ? newSuperuser : false,
       });
       toast.success(
         isPlatform
-          ? `已创建成员「${username}」${tenantId == null ? "（未加入组织）" : "并加入组织"}`
+          ? `已创建成员「${username}」`
           : `已邀请「${username}」加入本组织`,
       );
       setNewUsername("");
@@ -345,16 +342,12 @@ export function UserManagement() {
 
   async function handleChangeTenant() {
     if (!tenantTarget) return;
-    const next = tenantPick === NO_TENANT ? null : Number(tenantPick);
-    const label = next == null ? "移出组织" : tenants.find((t) => t.id === next)?.name ?? `#${next}`;
+    const next = Number(tenantPick);
+    const label = tenants.find((t) => t.id === next)?.name ?? `#${next}`;
     setBusy(true);
     try {
       await updateUser(tenantTarget.id, { tenant_id: next });
-      toast.success(
-        next == null
-          ? `已把「${tenantTarget.username}」移出组织`
-          : `已把「${tenantTarget.username}」的所属组织改为「${label}」`,
-      );
+      toast.success(`已把「${tenantTarget.username}」的所属组织改为「${label}」`);
       setTenantTarget(null);
       await reload();
       if (detail?.id === tenantTarget.id) await openDetail({ ...tenantTarget, tenant_id: next });
@@ -959,14 +952,26 @@ export function UserManagement() {
             </div>
             <div>
               <Label htmlFor="nu-pwd">初始密码</Label>
-              <Input
-                id="nu-pwd"
-                type="password"
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="至少 6 位"
-                className="mt-2 h-10"
-              />
+              <div className="relative mt-2">
+                <Input
+                  id="nu-pwd"
+                  type={showPassword ? "text" : "password"}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="至少 6 位"
+                  autoComplete="new-password"
+                  className="h-10 pr-10"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? "隐藏密码" : "显示密码"}
+                  title={showPassword ? "隐藏密码" : "显示密码"}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[12.5px] text-brand-600 hover:underline dark:text-brand-300"
+                >
+                  {showPassword ? "隐藏" : "显示"}
+                </button>
+              </div>
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {isPlatform && tenants.length > 0 ? (
@@ -977,7 +982,8 @@ export function UserManagement() {
                       <SelectValue placeholder="所属组织" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value={NO_TENANT}>不指定</SelectItem>
+                      {/* 每个成员都必须有组织归属（权限判定与选人下拉都以它为准），
+                          所以不提供「不指定」选项 */}
                       {tenants.map((t) => (
                         <SelectItem key={t.id} value={String(t.id)}>
                           {t.name}
@@ -1093,7 +1099,6 @@ export function UserManagement() {
               <SelectValue placeholder="选择组织" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value={NO_TENANT}>移出组织（不归属任何组织）</SelectItem>
               {tenants.map((t) => (
                 <SelectItem key={t.id} value={String(t.id)}>
                   {t.name}
@@ -1136,7 +1141,6 @@ export function UserManagement() {
               <SelectValue placeholder="选择组织" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value={NO_TENANT}>移出组织（不归属任何组织）</SelectItem>
               {tenants.map((t) => (
                 <SelectItem key={t.id} value={String(t.id)}>
                   {t.name}
@@ -1159,7 +1163,7 @@ export function UserManagement() {
               onClick={() => {
                 setBatchTenantOpen(false);
                 void batchPatch(
-                  { tenant_id: batchTenant === NO_TENANT ? null : Number(batchTenant) },
+                  { tenant_id: Number(batchTenant) },
                   "已批量分配组织",
                 );
               }}

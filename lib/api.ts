@@ -1052,7 +1052,9 @@ export function updateRole(
 export interface TenantInfo {
   id: number;
   name: string;
-  /** 默认租户（存量数据归属）。新建用户时默认选它 */
+  /** 备注：组织的用途 / 归属说明 */
+  description?: string;
+  /** 默认组织（存量数据归属）。新建成员时默认选它 */
   is_default?: boolean;
 }
 
@@ -1062,12 +1064,12 @@ export function listTenants(): Promise<TenantInfo[]> {
 }
 
 /** 新建组织（平台运营，仅超管）。一所学校 / 一家企业一个组织 */
-export function createTenant(name: string): Promise<TenantInfo> {
+export function createTenant(name: string, description: string): Promise<TenantInfo> {
   return request<TenantInfo>("/org/tenants", {
     method: "POST",
     auth: true,
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name }),
+    body: JSON.stringify({ name, description }),
   });
 }
 
