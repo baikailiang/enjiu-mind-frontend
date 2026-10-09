@@ -238,7 +238,9 @@ export interface TenantMember {
 }
 
 export function listTenantMembers(): Promise<TenantMember[]> {
-  return request<TenantMember[]>("/workflows/tenant/members", { auth: true });
+  // 数据源是组织体系(tenant_members,成员管理建人时写入),不是工作流模块的
+  // 工作空间表 —— 选人候选(组织架构/知识库成员)读错表会漏掉新建的成员
+  return request<TenantMember[]>("/org/tenant-members", { auth: true });
 }
 
 export interface SkippedImportFile {
@@ -909,6 +911,11 @@ export function createOrgUnit(data: {
   });
 }
 
+/** 删除一个部门。后端会拒绝有子部门或有直接成员的删除（409）。 */
+export function deleteOrgUnit(unitId: number): Promise<void> {
+  return request<void>(`/org/units/${unitId}`, { method: "DELETE", auth: true });
+}
+
 /** 某组织下**直接归属**的成员（不含下级组织） */
 export function listOrgUnitMembers(unitId: number): Promise<OrgUnitMember[]> {
   return request<OrgUnitMember[]>(`/org/units/${unitId}/members`, { auth: true });
@@ -1073,6 +1080,11 @@ export function createTenant(name: string, description: string): Promise<TenantI
   });
 }
 
+/** 删除组织（平台运营，仅超管）。组织必须没有任何成员、知识库、部门、工作流、导入任务。 */
+export function deleteTenant(tenantId: number): Promise<void> {
+  return request<void>(`/org/tenants/${tenantId}`, { method: "DELETE", auth: true });
+}
+
 /**
  * 平台用户（管理员视角）。
  *
@@ -1150,6 +1162,11 @@ export function updateUser(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
   });
+}
+
+/** 从系统物理移除一个成员（不是停用）。后端会清掉该成员的所有归属。 */
+export function deleteUser(userId: number): Promise<void> {
+  return request<void>(`/users/${userId}`, { method: "DELETE", auth: true });
 }
 
 /**
