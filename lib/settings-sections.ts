@@ -40,7 +40,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { key: "appearance", label: "外观", icon: Palette, visibility: "everyone" },
   { key: "users", label: "成员", icon: Users, visibility: "orgAdmin" },
   { key: "orgs", label: "组织架构", icon: Building2, visibility: "orgAdmin" },
-  { key: "roles", label: "角色", icon: ShieldCheck, visibility: "orgAdmin" },
+  { key: "roles", label: "知识库角色", icon: ShieldCheck, visibility: "orgAdmin" },
   { key: "audit", label: "审计", icon: History, visibility: "orgAdmin" },
   { key: "platform", label: "平台运营", icon: Globe2, visibility: "platform" },
 ];
