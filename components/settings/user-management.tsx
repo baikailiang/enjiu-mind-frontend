@@ -15,6 +15,7 @@ import { toast } from "sonner";
 
 import {
   createUser,
+  deleteUser,
   getUserAccess,
   listTenants,
   listUsers,
@@ -53,8 +54,6 @@ import {
   Sheet,
   SheetField,
   SheetSection,
-  StatStrip,
-  StatTile,
   StatusDot,
   UserAvatar,
   tableClass,
@@ -142,6 +141,9 @@ export function UserManagement() {
   const [batchTenantOpen, setBatchTenantOpen] = useState(false);
   const [batchTenant, setBatchTenant] = useState<string>(NO_TENANT);
 
+  /** 删除成员确认 */
+  const [deleteTarget, setDeleteTarget] = useState<AdminUser | null>(null);
+
   const reload = useCallback(async () => {
     setLoading(true);
     try {
@@ -178,15 +180,6 @@ export function UserManagement() {
       return fallback ? String(fallback.id) : NO_TENANT;
     });
   }, [tenants]);
-
-  const stats = useMemo(() => {
-    const active = users.filter((u) => u.is_active).length;
-    const superusers = users.filter((u) => u.is_superuser).length;
-    // 「未加入组织」把两种异常合并计数：没有组织归属，或有归属但不在成员名单。
-    // 两者在选人下拉里的表现是一样的（都看不到），所以合并成同一个指标
-    const orphan = users.filter((u) => u.tenant_id == null || u.tenant_role == null).length;
-    return { total: users.length, active, superusers, orphan };
-  }, [users]);
 
   const filtered = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
@@ -298,7 +291,10 @@ export function UserManagement() {
         username,
         password: newPassword,
         tenant_id: tenantId,
-        tenant_role: tenantId == null ? undefined : (newTenantRole as "admin" | "member"),
+        tenant_role:
+          tenantId == null
+            ? undefined
+            : (isPlatform ? newTenantRole : "member") as "admin" | "member",
       });
       toast.success(
         isPlatform
@@ -354,24 +350,29 @@ export function UserManagement() {
     }
   }
 
+  async function handleDeleteUser() {
+    if (!deleteTarget) return;
+    setBusy(true);
+    try {
+      await deleteUser(deleteTarget.id);
+      toast.success(`已删除成员「${deleteTarget.username}」`);
+      setDeleteTarget(null);
+      // 如果删的是详情抽屉里的人，关掉抽屉
+      if (detail?.id === deleteTarget.id) setDetail(null);
+      await reload();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "删除失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const createValid = USERNAME_RE.test(newUsername.trim()) && newPassword.length >= 6;
 
   return (
     <div className="flex flex-col gap-4">
-      {/* ① 指标条：先给结论 */}
-      <StatStrip>
-        <StatTile label="成员总数" value={stats.total} />
-        <StatTile label="已启用" value={stats.active} />
-        <StatTile label="超级管理员" value={stats.superusers} />
-        <StatTile
-          label={isPlatform ? "未加入组织" : "未加入成员名单"}
-          value={stats.orphan}
-          tone={stats.orphan > 0 ? "warn" : "normal"}
-        />
-      </StatStrip>
-
       <Panel>
-        {/* ② 工具栏：搜索筛选靠左，主操作靠右 */}
+        {/* 工具栏：搜索筛选靠左，主操作靠右 */}
         <PanelToolbar>
           <div className="relative min-w-0 flex-1 sm:max-w-56">
             <Search
@@ -492,12 +493,14 @@ export function UserManagement() {
                     return (
                       <tr
                         key={u.id}
+                        onClick={() => void openDetail(u)}
                         className={cn(
                           trClass,
+                          "cursor-pointer",
                           selected.has(u.id) && "bg-brand-50/50 dark:bg-brand-500/10",
                         )}
                       >
-                        <td className={tdClass}>
+                        <td className={tdClass} onClick={(e) => e.stopPropagation()}>
                           <span className="flex items-center">
                             <input
                               type="checkbox"
@@ -511,7 +514,6 @@ export function UserManagement() {
                         <td className={tdClass}>
                           <button
                             type="button"
-                            onClick={() => void openDetail(u)}
                             className="flex w-full min-w-0 items-center gap-2.5 text-left"
                           >
                             <UserAvatar name={u.username} id={u.id} />
@@ -545,7 +547,7 @@ export function UserManagement() {
                             <span className="text-slate-300 dark:text-stone-600">—</span>
                           )}
                         </td>
-                        <td className={tdClass}>
+                        <td className={tdClass} onClick={(e) => e.stopPropagation()}>
                           <button
                             type="button"
                             disabled={busy}
@@ -566,7 +568,7 @@ export function UserManagement() {
                         <td className={cn(tdClass, "whitespace-nowrap text-[12.5px] tabular-nums text-slate-500 dark:text-stone-400")}>
                           {u.updated_at ? u.updated_at.slice(0, 10) : "—"}
                         </td>
-                        <td className={tdClass}>
+                        <td className={tdClass} onClick={(e) => e.stopPropagation()}>
                           <RowMenu
                             label={`${u.username} 的更多操作`}
                             items={[
@@ -583,6 +585,11 @@ export function UserManagement() {
                                     },
                                   ]
                                 : []),
+                              {
+                                label: "删除成员",
+                                tone: "danger",
+                                onSelect: () => setDeleteTarget(u),
+                              },
                             ]}
                           />
                         </td>
@@ -664,6 +671,11 @@ export function UserManagement() {
                               },
                             ]
                           : []),
+                        {
+                          label: "删除成员",
+                          tone: "danger",
+                          onSelect: () => setDeleteTarget(u),
+                        },
                       ]}
                     />
                   </li>
@@ -815,10 +827,10 @@ export function UserManagement() {
               </p>
             ) : access ? (
               <>
-                <SheetSection title={`所属组织 · ${access.orgs.length}`}>
+                <SheetSection title={`所属部门 · ${access.orgs.length}`}>
                   {access.orgs.length === 0 ? (
-                    <p className="text-[14px] leading-relaxed text-slate-500 dark:text-stone-400">
-                      还没有加入任何组织。在「组织架构」分区里把他加进去。
+                    <p className="text-[12.5px] text-slate-500 dark:text-stone-400">
+                      还没有加入任何部门，到「组织架构」分区添加。
                     </p>
                   ) : (
                     <div className="flex flex-wrap gap-1.5">
@@ -835,7 +847,7 @@ export function UserManagement() {
                   title={`知识库授权 · ${access.kb_grants.length + access.owned_kbs.length}`}
                 >
                   {access.kb_grants.length === 0 && access.owned_kbs.length === 0 ? (
-                    <p className="text-[14px] leading-relaxed text-slate-500 dark:text-stone-400">
+                    <p className="text-[12.5px] text-slate-500 dark:text-stone-400">
                       还没有被授予任何知识库权限。
                     </p>
                   ) : (
@@ -864,8 +876,8 @@ export function UserManagement() {
 
                 <SheetSection title="最近操作">
                   {access.recent_audit.length === 0 ? (
-                    <p className="text-[14px] leading-relaxed text-slate-500 dark:text-stone-400">
-                      还没有针对该用户的操作记录。
+                    <p className="text-[12.5px] text-slate-500 dark:text-stone-400">
+                      还没有操作记录。
                     </p>
                   ) : (
                     <ul className="flex flex-col gap-2 text-[12.5px] text-slate-600 dark:text-stone-300">
@@ -957,19 +969,32 @@ export function UserManagement() {
               ) : null}
               <div>
                 <Label>组织角色</Label>
-                <Select
-                  value={newTenantRole}
-                  onValueChange={setNewTenantRole}
-                  disabled={isPlatform && newTenant === NO_TENANT}
-                >
-                  <SelectTrigger className="mt-2 h-10">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="member">成员</SelectItem>
-                    <SelectItem value="admin">管理员</SelectItem>
-                  </SelectContent>
-                </Select>
+                {/* 组织管理员建人只能给「成员」角色——「管理员」会让邀请者把自己
+                    的组织管出去，平台超管才有这个权限 */}
+                {isPlatform ? (
+                  <Select
+                    value={newTenantRole}
+                    onValueChange={setNewTenantRole}
+                    disabled={newTenant === NO_TENANT}
+                  >
+                    <SelectTrigger className="mt-2 h-10">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="member">成员</SelectItem>
+                      <SelectItem value="admin">管理员</SelectItem>
+                    </SelectContent>
+                  </Select>
+                ) : (
+                  <Select value="member" onValueChange={() => {}}>
+                    <SelectTrigger className="mt-2 h-10">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="member">成员</SelectItem>
+                    </SelectContent>
+                  </Select>
+                )}
               </div>
             </div>
             <p className="text-[12.5px] leading-relaxed text-slate-500 dark:text-stone-400">
@@ -1006,10 +1031,11 @@ export function UserManagement() {
             </DialogDescription>
           </DialogHeader>
           <Input
-            type="password"
+            type="text"
             value={resetPassword}
             onChange={(e) => setResetPassword(e.target.value)}
-            placeholder="新密码"
+            placeholder="新密码（至少 6 位）"
+            autoComplete="new-password"
             className="mt-3 h-10"
           />
           <DialogFooter className="mt-5">
@@ -1032,15 +1058,53 @@ export function UserManagement() {
         </DialogContent>
       </Dialog>
 
+      {/* ── 删除成员确认 ─────────────────────────────────────────────── */}
+      <Dialog
+        open={deleteTarget !== null}
+        onOpenChange={(next) => {
+          if (busy) return;
+          if (!next) setDeleteTarget(null);
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>删除成员</DialogTitle>
+            <DialogDescription>
+              确定要从系统里删除「{deleteTarget?.username}」吗？
+              <br />
+              <span className="text-red-500">
+                这不是停用账号，是物理移除 —— 该成员的所有组织 / 部门 / 知识库归属都会被清掉，且不可恢复。
+              </span>
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="mt-5">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setDeleteTarget(null)}
+              disabled={busy}
+            >
+              取消
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => void handleDeleteUser()}
+              disabled={busy}
+            >
+              {busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden /> : null}
+              确认删除
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* ── 更换所属组织（单人）────────────────────────────────────── */}
       <Dialog open={tenantTarget !== null} onOpenChange={(next) => !next && setTenantTarget(null)}>
         <DialogContent className="max-w-sm">
           <DialogHeader>
             <DialogTitle>更换所属组织</DialogTitle>
-            <DialogDescription>
-              把「{tenantTarget?.username}」改到别的组织。换组织会同时更新「所属组织」和
-              「成员名单」，旧组织的成员记录会被清掉。
-            </DialogDescription>
+            <DialogDescription>把「{tenantTarget?.username}」改到别的组织。</DialogDescription>
           </DialogHeader>
           <Select value={tenantPick} onValueChange={setTenantPick}>
             <SelectTrigger className="mt-3 h-10">
@@ -1081,7 +1145,6 @@ export function UserManagement() {
             </DialogTitle>
             <DialogDescription>
               把选中的 <b className="font-medium">{selected.size}</b> 个人改到同一个组织。
-              换组织会同时更新「所属组织」和「成员名单」，旧组织的成员记录会被清掉。
             </DialogDescription>
           </DialogHeader>
           <Select value={batchTenant} onValueChange={setBatchTenant}>

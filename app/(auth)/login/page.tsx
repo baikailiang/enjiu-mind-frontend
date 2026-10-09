@@ -7,6 +7,7 @@ import { Eye, EyeOff, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ApiError, login } from "@/lib/api";
 import { saveToken } from "@/lib/auth";
+import { resetOrgContext } from "@/lib/org-context";
 import { cn } from "@/lib/utils";
 
 interface FormErrors {
@@ -102,6 +103,9 @@ export default function LoginPage() {
     try {
       const data = await login(username.trim(), password);
       saveToken(data.access_token);
+      // 换账号登录必须清掉上一个账号的组织上下文缓存 —— 否则侧边栏会按
+      // 上一个账号的身份渲染（如普通管理员看到「平台运营」）
+      resetOrgContext();
       router.push("/dashboard");
       router.refresh();
     } catch (err) {
