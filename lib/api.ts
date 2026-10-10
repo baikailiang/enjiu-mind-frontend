@@ -10,6 +10,8 @@ import type {
   KnowledgeBaseListResponse,
   KnowledgeBaseStats,
   KnowledgeBaseUpdate,
+  ReindexResponse,
+  ReindexStatus,
   UrlPageListResponse,
   UrlSource,
 } from "@/types/knowledge";
@@ -21,7 +23,7 @@ import type {
   ModelCatalog,
   ModelType,
 } from "@/types/model";
-import { clearAuth } from "@/lib/auth";
+import { clearAuth, type AuthUser } from "@/lib/auth";
 import { streamSSE } from "@/components/workflow/sse";
 
 const API_BASE_URL =
@@ -90,6 +92,10 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     if (auth && res.status === 401 && typeof window !== "undefined") {
       clearAuth();
       window.location.href = "/login";
+      // 返回永远 pending 的 Promise 而不是 reject：页面马上要跳到 /login，
+      // 这时把错误抛给调用方只会变成「登录已过期」的 toast 在登录页上闪一下
+      // —— 换账号登录是正常操作，不该被当作错误提示
+      return new Promise<T>(() => {});
     }
     let message = `请求失败 (${res.status})`;
     try {
@@ -122,6 +128,16 @@ export function login(username: string, password: string): Promise<LoginResponse
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body,
   });
+}
+
+/**
+ * 当前登录用户信息（GET /auth/me）。
+ *
+ * 登录接口只回 token、不回用户信息，而侧边栏要展示「当前登录的是哪个账号」，
+ * 所以登录态之外单独取一次；对已经登录的用户也立即生效，不必重新登录。
+ */
+export function getCurrentUser(): Promise<AuthUser> {
+  return request<AuthUser>("/auth/me", { auth: true });
 }
 
 // ── 知识库 ────────────────────────────────────────────────────────────────────
@@ -184,6 +200,36 @@ export function deleteKnowledgeBase(id: number): Promise<void> {  return request
   });
 }
 
+/**
+ * 按知识库重建索引：用当前向量模型把该库的存量文档重新向量化一遍。
+ *
+ * 为什么需要：知识库可以随时改绑向量模型，而向量库里不记录向量出自哪个模型 ——
+ * 换模型后存量向量与新查询不在同一向量空间，检索会失效
+ * （同维度换模型时还是**静默**失效，最难发现）。
+ *
+ * ⚠️ 后端**整库一次性受理**（重建期间检索结果不完整，不能逐个文档慢慢来），
+ * 返回 202 与 batch_id，用 getReindexStatus 轮询进度。
+ * ⚠️ 音视频一期不支持：响应里的 skipped_media 必须在界面上明示，
+ * 否则用户会以为音视频也重建了。
+ */
+export function reindexKnowledgeBase(id: number): Promise<ReindexResponse> {
+  return request<ReindexResponse>(`/knowledge/${id}/reindex`, {
+    method: "POST",
+    auth: true,
+  });
+}
+
+/** 重建批次进度；与导入批次共用同一套汇总口径 */
+export function getReindexStatus(
+  id: number,
+  batchId: string
+): Promise<ReindexStatus> {
+  return request<ReindexStatus>(
+    `/knowledge/${id}/reindex/status?batch_id=${encodeURIComponent(batchId)}`,
+    { auth: true }
+  );
+}
+
 // ── 知识库成员管理 ────────────────────────────────────────────────────────
 //
 // 后端这三条接口早就有了（endpoints/knowledge.py），但前端一直没接 ——
@@ -235,12 +281,32 @@ export interface TenantMember {
   user_id: number;
   username: string;
   role: string;
+  /** 该成员在本组织的「模型角色」code；null/缺省 = 未显式指定 → 回落组织角色映射 */
+  org_role_code?: string | null;
 }
 
 export function listTenantMembers(): Promise<TenantMember[]> {
   // 数据源是组织体系(tenant_members,成员管理建人时写入),不是工作流模块的
   // 工作空间表 —— 选人候选(组织架构/知识库成员)读错表会漏掉新建的成员
   return request<TenantMember[]>("/org/tenant-members", { auth: true });
+}
+
+/**
+ * 给组织成员设置 / 清空「模型角色」。
+ *
+ * `orgRoleCode` 传 null 表示清空 —— 清空后该成员的模型权限回落组织角色映射
+ * （owner/admin 全量、member 只读），与历史行为一致。只能用 `scope='org'` 的角色。
+ */
+export function updateTenantMemberModelRole(
+  userId: number,
+  orgRoleCode: string | null,
+): Promise<void> {
+  return request<void>("/org/tenant-members", {
+    method: "PATCH",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ user_id: userId, org_role_code: orgRoleCode }),
+  });
 }
 
 export interface SkippedImportFile {
@@ -319,7 +385,8 @@ export function importKnowledge(
       if (xhr.status === 401 && typeof window !== "undefined") {
         clearAuth();
         window.location.href = "/login";
-        reject(new ApiError("登录已过期，请重新登录", 401));
+        // 同 request()：不 reject，让调用方的 catch 不会触发
+        // 「登录已过期」toast —— 换账号登录是正常操作不是错误
         return;
       }
       let message = `请求失败 (${xhr.status})`;
@@ -865,6 +932,9 @@ export interface OrgContextInfo {
    *  设置页据此决定「组织管理」分区是否对组织管理员开放 */
   tenant_role: string | null;
   org_scopes: number[];
+  /** 用户对模型中心持有的权限码：model.read/create/update/delete。
+   *  侧边栏「模型中心」菜单与模型页按钮据此显隐 */
+  model_permissions: string[];
   visibility_choices: { value: string; label: string }[];
 }
 
@@ -987,14 +1057,24 @@ export interface OrgRole {
   name: string;
   description: string;
   is_builtin: boolean;
+  /** 作用域：kb=知识库角色（只在知识库成员管理中分配）；org=模型角色（只在组织成员管理中分配） */
+  scope: "kb" | "org";
   permissions: string[];
   /** 有多少条授权在用这个角色。>0 时删不掉 */
   usage_count: number;
 }
 
-/** 角色列表。给「知识库成员」的角色下拉用 —— 支持自定义角色 */
-export function listRoles(): Promise<OrgRole[]> {
-  return request<OrgRole[]>("/org/roles", { auth: true });
+/**
+ * 角色列表。
+ *
+ * `scope` 过滤：`kb` 给「知识库成员」的角色下拉；`org` 给「组织成员」的模型角色下拉。
+ * 不传则返回全部（按域拆开后一般不再需要全量）。
+ */
+export function listRoles(scope?: "kb" | "org"): Promise<OrgRole[]> {
+  const qs = new URLSearchParams();
+  if (scope) qs.set("scope", scope);
+  const suffix = qs.toString() ? `?${qs}` : "";
+  return request<OrgRole[]>(`/org/roles${suffix}`, { auth: true });
 }
 
 /** 权限目录里的一条 */
@@ -1007,16 +1087,20 @@ export interface PermissionDef {
   description: string;
 }
 
-/** 权限目录 —— 角色管理界面做「权限勾选矩阵」的数据源 */
-export function listPermissions(): Promise<PermissionDef[]> {
-  return request<PermissionDef[]>("/org/permissions", { auth: true });
+/** 权限目录 —— 角色管理界面做「权限勾选矩阵」的数据源。按 scope 过滤到对应域 */
+export function listPermissions(scope?: "kb" | "org"): Promise<PermissionDef[]> {
+  const qs = new URLSearchParams();
+  if (scope) qs.set("scope", scope);
+  const suffix = qs.toString() ? `?${qs}` : "";
+  return request<PermissionDef[]>(`/org/permissions${suffix}`, { auth: true });
 }
 
-/** 创建自定义角色（管理员） */
+/** 创建自定义角色（管理员）。`scope` 必带，取当前页签的域 */
 export function createRole(data: {
   code: string;
   name: string;
   description?: string;
+  scope: "kb" | "org";
   permissions: string[];
 }): Promise<OrgRole> {
   return request<OrgRole>("/org/roles", {
@@ -1037,6 +1121,8 @@ export function deleteRole(roleId: number): Promise<void> {
  *
  * `permissions` 是**整份覆盖**而不是增量 —— 勾选矩阵提交的就是完整集合，
  * 增量语义反而容易和「取消勾选」混淆。内置角色会被后端拒绝（400）。
+ *
+ * 编辑**不允许改 `scope`**（域由角色创建时确定），所以这里不带该字段。
  */
 export function updateRole(
   roleId: number,
@@ -1103,6 +1189,8 @@ export interface AdminUser {
   tenant_name: string | null;
   /** 在 wf_tenant_members 里的角色；null = 不在租户成员表里 */
   tenant_role: string | null;
+  /** 「模型角色」code（scope=org）；null/缺省 = 未指定 → 回落组织角色映射 */
+  org_role_code?: string | null;
   created_at: string;
   updated_at: string;
 }

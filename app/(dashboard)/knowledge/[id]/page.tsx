@@ -5,10 +5,12 @@ import { useParams, useRouter } from "next/navigation";
 import {
   ArrowLeft,
   BookOpen,
+  Boxes,
   CalendarDays,
   Clock,
   FileText,
   Plus,
+  RefreshCw,
   Users,
 } from "lucide-react";
 import dynamic from "next/dynamic";
@@ -17,9 +19,20 @@ import { ImportTaskList } from "@/components/knowledge/import-task-list";
 import { KbMemberDialog } from "@/components/knowledge/kb-member-dialog";
 import { UrlSourcePanel } from "@/components/knowledge/url-source-panel";
 import { formatFileSize } from "@/components/knowledge/add-data-wizard/utils";
-import { getKnowledgeBase, getKnowledgeBaseDocStats } from "@/lib/api";
+import {
+  ApiError,
+  getKnowledgeBase,
+  getKnowledgeBaseDocStats,
+  getReindexStatus,
+  listModels,
+  reindexKnowledgeBase,
+} from "@/lib/api";
 import { getCachedKnowledgeBase, setCachedKnowledgeBase } from "@/lib/kb-cache";
-import type { KnowledgeBase, KnowledgeBaseDocStats } from "@/types/knowledge";
+import type {
+  KnowledgeBase,
+  KnowledgeBaseDocStats,
+  ReindexStatus,
+} from "@/types/knowledge";
 
 const AddDataWizard = dynamic(
   () => import("@/components/knowledge/add-data-wizard").then((mod) => mod.AddDataWizard),
@@ -53,6 +66,18 @@ export default function KnowledgeDetailPage() {
   const [taskRefreshKey, setTaskRefreshKey] = useState(0);
   /** 在途任务存在时自增，驱动统计轮询 */
   const [statsTick, setStatsTick] = useState(0);
+  /** 本次重建批次（发起后才有，用于轮询进度） */
+  const [reindex, setReindex] = useState<{
+    batchId: string;
+    total: number;
+    skippedMedia: number;
+  } | null>(null);
+  const [reindexStatus, setReindexStatus] = useState<ReindexStatus | null>(null);
+  const [reindexError, setReindexError] = useState<string | null>(null);
+  const [reindexStarting, setReindexStarting] = useState(false);
+  /** 向量模型显示名（按 KB 的 embedding_model_id 从模型中心查回来；
+      查不到 = 模型被禁用/删除，页头显示「已移除」） */
+  const [embeddingModelName, setEmbeddingModelName] = useState<string | null>(null);
 
   const id = Number(params.id);
 
@@ -82,6 +107,24 @@ export default function KnowledgeDetailPage() {
       .finally(() => setLoading(false));
   }, [id]);
 
+  // 向量模型名：KB 数据带的是 id,页头要展示名字得查一次模型中心。
+  // 只在拿到 KB 后查(要读它的 embedding_model_id),失败静默——
+  // 展示「已移除」比整个页头报错好
+  useEffect(() => {
+    if (!kb?.embedding_model_id) return;
+    let alive = true;
+    listModels("embedding")
+      .then((res) => {
+        if (!alive) return;
+        const match = res.items.find((m) => m.id === kb.embedding_model_id);
+        setEmbeddingModelName(match ? match.name : null);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [kb?.embedding_model_id]);
+
   // 统计随导入进度变化：提交后立刻拉一次，之后由 statsTick 轮询直到没有在途任务。
   // 不能只依赖 taskRefreshKey——那只在提交的瞬间触发，解析完成是 worker 那边的事，
   // 页面收不到通知，数字就会一直停在提交时的样子。
@@ -105,6 +148,60 @@ export default function KnowledgeDetailPage() {
     const timer = setInterval(() => setStatsTick((t) => t + 1), STATS_POLL_INTERVAL);
     return () => clearInterval(timer);
   }, [hasPendingImport]);
+
+  // 重建批次：轮询到终态为止。重建期间该库检索结果不完整，
+  // 界面上必须一直挂着进度，别让用户以为「点了没反应」。
+  useEffect(() => {
+    if (!reindex) return;
+    let stale = false;
+    const poll = () => {
+      getReindexStatus(id, reindex.batchId)
+        .then((s) => {
+          if (!stale) setReindexStatus(s);
+        })
+        .catch(() => {
+          /* 轮询失败不打扰用户，下一轮继续 */
+        });
+    };
+    poll();
+    const timer = setInterval(poll, STATS_POLL_INTERVAL);
+    return () => {
+      stale = true;
+      clearInterval(timer);
+    };
+  }, [id, reindex]);
+
+  const reindexRunning =
+    reindex !== null &&
+    reindexStatus !== null &&
+    (reindexStatus.status === "pending" || reindexStatus.status === "processing");
+
+  // 跑完刷新一次任务列表：重建任务与导入任务在同一张表里，列表要能立刻反映结果
+  useEffect(() => {
+    if (reindex && reindexStatus && !reindexRunning) {
+      setTaskRefreshKey((k) => k + 1);
+    }
+  }, [reindex, reindexStatus, reindexRunning]);
+
+  async function handleStartReindex() {
+    setReindexStarting(true);
+    setReindexError(null);
+    try {
+      const res = await reindexKnowledgeBase(id);
+      setReindex({
+        batchId: res.batch_id,
+        total: res.total,
+        skippedMedia: res.skipped_media,
+      });
+      setReindexStatus(null);
+    } catch (err) {
+      setReindexError(
+        err instanceof ApiError ? err.message : "发起重建失败，请稍后重试"
+      );
+    } finally {
+      setReindexStarting(false);
+    }
+  }
 
   if (loading) {
     return <DetailSkeleton />;
@@ -149,6 +246,17 @@ export default function KnowledgeDetailPage() {
             <ArrowLeft className="h-4 w-4" />
           </Button>
           <h1 className="min-w-0 truncate text-xl font-bold text-brand-800 dark:text-brand-200">{kb.name}</h1>
+          {/* 向量模型标签：建库时选了哪个、当前用哪个，这里一眼可见 ——
+              不展示的话用户以为「选了没保存」(它确实保存了,只是页头原来什么都不显示) */}
+          {kb.embedding_model_id ? (
+            <span
+              title="本库使用的向量模型（换模型后需重建索引）"
+              className="hidden shrink-0 items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600 dark:bg-white/10 dark:text-stone-300 sm:inline-flex"
+            >
+              <Boxes className="h-3.5 w-3.5 text-slate-400 dark:text-stone-500" aria-hidden />
+              {embeddingModelName ?? "向量模型已移除"}
+            </span>
+          ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {/* 成员管理：后端接口早就有了，这里补上入口。
@@ -165,12 +273,76 @@ export default function KnowledgeDetailPage() {
               成员管理
             </Button>
           )}
+          {/* 重建索引：换过向量模型后用它把存量文档按新模型重算一遍。
+              只有库管理权限可见 —— 与后端 can_manage_row 的判定一致 */}
+          {kb.can_manage && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={reindexStarting || reindexRunning}
+              onClick={handleStartReindex}
+            >
+              <RefreshCw className="mr-1.5 h-4 w-4" />
+              {reindexRunning ? "重建中…" : "重建索引"}
+            </Button>
+          )}
           <Button type="button" size="sm" onClick={() => setWizardOpen(true)}>
             <Plus className="mr-1.5 h-4 w-4" />
             导入知识
           </Button>
         </div>
       </div>
+
+      {/* 重建索引进度：重建期间该库的检索结果不完整，必须让用户看得见 */}
+      {reindex && (
+        <div className="mb-6 space-y-1.5 rounded-xl border border-amber-300/70 bg-amber-50/70 p-4 text-xs leading-relaxed text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+          <p className="text-sm font-medium">
+            {reindexRunning
+              ? `正在重建索引…${reindexStatus ? ` ${reindexStatus.progress}%` : ""}`
+              : reindexStatus?.status === "failed"
+                ? "重建索引已结束，但有失败的任务"
+                : "重建索引已完成"}
+          </p>
+          {reindexStatus && (
+            <p>
+              进度 {reindexStatus.success_tasks} / {reindexStatus.total_tasks}
+              {reindexStatus.failed_tasks > 0
+                ? `，失败 ${reindexStatus.failed_tasks} 个（可在下方任务列表查看原因）`
+                : ""}
+            </p>
+          )}
+          {reindexRunning && (
+            <p>重建期间该知识库的检索结果不完整，全部完成后自动恢复。</p>
+          )}
+          {reindex.skippedMedia > 0 && (
+            <p>
+              有 {reindex.skippedMedia} 个音视频文件未纳入重建：音视频资料需重新上传或等待二期支持。
+            </p>
+          )}
+          {reindexStatus?.error_message && (
+            <p className="text-red-600 dark:text-red-400">
+              {reindexStatus.error_message}
+            </p>
+          )}
+          {reindexError && (
+            <p className="text-red-600 dark:text-red-400">{reindexError}</p>
+          )}
+          {!reindexRunning && (
+            <button
+              type="button"
+              className="underline underline-offset-2"
+              onClick={() => {
+                setReindex(null);
+                setReindexStatus(null);
+                setReindexError(null);
+              }}
+            >
+              收起
+            </button>
+          )}
+        </div>
+      )}
 
       {/* 统计卡片。四列要到 xl 才铺开：日期时间值比原来的纯年月日长得多，
           过早挤成四列会把标签压成一字一行。 */}
@@ -231,6 +403,7 @@ export default function KnowledgeDetailPage() {
       <KbMemberDialog
         kbId={Number(id)}
         kbName={kb.name}
+        ownerId={kb.owner_id}
         open={memberOpen}
         onOpenChange={setMemberOpen}
         canManage={Boolean(kb.can_manage)}
