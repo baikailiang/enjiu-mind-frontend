@@ -41,6 +41,7 @@ import {
   getKnowledgeBaseStats,
   listKnowledgeBases,
   listModels,
+  reindexKnowledgeBase,
   updateKnowledgeBase,
 } from "@/lib/api";
 import {
@@ -113,6 +114,15 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
   const [error, setError] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pending, startTransition] = useTransition();
+  // 改绑向量模型后「需要重建索引」的确认提示。停在这里让用户自己决定：
+  // 不重建的话新旧向量不在同一空间、检索会失效（同维度换模型时是**静默**失效）。
+  const [reindexPrompt, setReindexPrompt] = useState<{
+    kbId: number;
+    running: boolean;
+    done: boolean;
+    skippedMedia: number;
+    error: string | null;
+  } | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
 
@@ -127,6 +137,7 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
     setEmbeddingModels([]);
     setError(null);
     setPickerOpen(false);
+    setReindexPrompt(null);
     setTimeout(() => nameRef.current?.focus(), 50);
   }, [open, kb]);
 
@@ -169,6 +180,27 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
     }
   }, [pickerOpen]);
 
+  /** 立即重建：后端整库一次性受理，进度到知识库详情页看 */
+  async function handleReindex() {
+    if (!reindexPrompt) return;
+    setReindexPrompt({ ...reindexPrompt, running: true, error: null });
+    try {
+      const res = await reindexKnowledgeBase(reindexPrompt.kbId);
+      setReindexPrompt({
+        ...reindexPrompt,
+        running: false,
+        done: true,
+        skippedMedia: res.skipped_media,
+      });
+    } catch (err) {
+      setReindexPrompt({
+        ...reindexPrompt,
+        running: false,
+        error: err instanceof ApiError ? err.message : "重建失败，请稍后重试",
+      });
+    }
+  }
+
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const trimmedName = name.trim();
@@ -202,6 +234,19 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
             embedding_model_id: embeddingModelId,
           });
           onSaved(updated);
+          // 换了向量模型且库内已有文档：不重建的话新旧向量不在同一空间，
+          // 检索会失效（同维度换模型时还是静默失效）。停在这里让用户决定 ——
+          // 既不替他做主「偷偷重建」，也不默默关掉弹窗让他以为没事。
+          if (updated.needs_reindex) {
+            setReindexPrompt({
+              kbId: updated.id,
+              running: false,
+              done: false,
+              skippedMedia: 0,
+              error: null,
+            });
+            return;
+          }
         } else {
           const payload: KnowledgeBaseCreate = {
             name: trimmedName,
@@ -231,10 +276,69 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
           <DialogTitle>{isEdit ? "编辑知识库" : "创建知识库"}</DialogTitle>
           <DialogDescription>
             {isEdit
-              ? "修改名称、描述、图标和向量模型。已导入的文档不受影响。"
+              ? "修改名称、描述、图标和向量模型。换向量模型后需要重建索引，否则已有文档的检索会失效。"
               : "填写基本信息后即可创建，文档可在知识库内上传。"}
           </DialogDescription>
         </DialogHeader>
+
+        {reindexPrompt && (
+          <div className="space-y-2 rounded-xl border border-amber-300/70 bg-amber-50/70 p-3 text-xs leading-relaxed text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+            <p className="text-sm font-medium">
+              {reindexPrompt.done ? "已开始重建索引" : "向量模型已切换，需要重建索引"}
+            </p>
+            {reindexPrompt.done ? (
+              <p>
+                已受理，正在后台重新向量化，可到知识库详情页查看进度。
+                {reindexPrompt.skippedMedia > 0
+                  ? ` 有 ${reindexPrompt.skippedMedia} 个音视频文件未纳入：音视频资料需重新上传或等待二期支持。`
+                  : ""}
+              </p>
+            ) : (
+              <>
+                <p>
+                  不重建的话，已有文档的向量与新模型不在同一空间，
+                  <span className="font-medium">检索会失效</span>
+                  （同类模型之间切换时甚至不会报错）。
+                </p>
+                <p>
+                  重建按<span className="font-medium">整库一次性</span>执行，
+                  期间该知识库的检索结果不完整，完成后自动恢复。
+                </p>
+                <p>音视频资料需重新上传或等待二期支持 —— 本次重建不包含它们。</p>
+              </>
+            )}
+            {reindexPrompt.error && (
+              <p className="text-red-600 dark:text-red-400">{reindexPrompt.error}</p>
+            )}
+            <div className="flex gap-2 pt-1">
+              {reindexPrompt.done ? (
+                <Button type="button" size="sm" onClick={() => onOpenChange(false)}>
+                  完成
+                </Button>
+              ) : (
+                <>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={reindexPrompt.running}
+                    onClick={handleReindex}
+                  >
+                    {reindexPrompt.running ? "正在受理…" : "立即重建"}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={reindexPrompt.running}
+                    onClick={() => onOpenChange(false)}
+                  >
+                    稍后
+                  </Button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-1.5">
@@ -326,7 +430,12 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
             </Label>
             <Select
               value={embeddingModelId === null ? undefined : String(embeddingModelId)}
-              onValueChange={(v) => setEmbeddingModelId(Number(v))}
+              onValueChange={(v) => {
+                // Radix 偶发回调空值，Number("") 会把状态打成 0 ——
+                // 0 是 falsy，会让「选中的模型」在保存时整个丢失、下拉显示空白
+                if (!v) return;
+                setEmbeddingModelId(Number(v));
+              }}
             >
               <SelectTrigger id="kb-embedding" className="h-10 w-full text-sm">
                 <SelectValue placeholder="请选择向量模型" />
