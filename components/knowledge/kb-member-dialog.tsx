@@ -16,6 +16,7 @@ import {
   type TenantMember,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { ConfirmDialog } from "@/components/settings/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -58,15 +59,60 @@ const BUILTIN_ROLE_LABEL: Record<string, string> = {
   [KB_ROLE_VIEWER]: "只读",
 };
 
+/** 角色码 → 对应的 badge 颜色类，与 role-management 页保持一致 */
+const ROLE_BADGE_COLOR: Record<string, string> = {
+  owner: "bg-brand-100 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300",
+  editor: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300",
+  viewer: "bg-slate-100 text-slate-600 dark:bg-white/10 dark:text-stone-300",
+};
+
+/** 角色码 → 描述文案颜色（弱化一档） */
+const ROLE_DESC_COLOR: Record<string, string> = {
+  owner: "text-brand-600 dark:text-brand-300",
+  editor: "text-emerald-600 dark:text-emerald-300",
+  viewer: "text-slate-500 dark:text-stone-400",
+};
+
+/**
+ * 「添加成员」下拉的可选候选人。
+ *
+ * 两类人要排除：
+ * - **已经是成员的** —— 重复添加没意义（改角色走列表里的那个下拉）；
+ * - **知识库创建者** —— 他对库有全部权限（`has_kb_permission` 里 owner_id 一票通过），
+ *   再给他配一个「只读」角色既自相矛盾、又能被自己移除。后端也会拒绝（400）。
+ *
+ * 抽成导出的纯函数是为了能直接单测这层过滤，不必去驱动 Radix Select 展开。
+ */
+export function addableCandidates(
+  candidates: TenantMember[],
+  members: KbMember[],
+  ownerId?: number | null,
+): TenantMember[] {
+  const memberIds = new Set(members.map((m) => m.user_id));
+  return candidates.filter(
+    (c) => !memberIds.has(c.user_id) && (ownerId == null || c.user_id !== ownerId),
+  );
+}
+
 export function KbMemberDialog({
   kbId,
   kbName,
+  ownerId,
   open,
   onOpenChange,
   canManage,
 }: {
   kbId: number;
   kbName: string;
+  /**
+   * 知识库创建者（`knowledge_bases.owner_id`）。
+   *
+   * 创建者对库有**全部权限**，是权限体系里的既成事实，不该再作为「成员」被
+   * 显式授权 —— 否则会出现「给创建者配一个只读角色」这种自相矛盾的状态，
+   * 而且他能随时把自己移除。所以选人下拉里必须把他排除掉。
+   * 存量库这个字段可能是空的（建库时还没写 owner），那就不排除任何人。
+   */
+  ownerId?: number | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** 当前用户有没有这个库的管理权（决定能不能改成员） */
@@ -82,6 +128,8 @@ export function KbMemberDialog({
   /** 「添加成员」那一行的两个选择 */
   const [pickUserId, setPickUserId] = useState<string>("");
   const [pickRole, setPickRole] = useState<string>(KB_ROLE_EDITOR);
+  /** 待确认移除的成员：非空即打开确认弹窗（替代原生 window.confirm） */
+  const [removeTarget, setRemoveTarget] = useState<KbMember | null>(null);
 
   const reload = useCallback(async () => {
     setLoading(true);
@@ -90,7 +138,8 @@ export function KbMemberDialog({
       const [rows, tenant, roleRows] = await Promise.all([
         listKbMembers(kbId),
         listTenantMembers().catch(() => [] as TenantMember[]),
-        listRoles().catch(() => [] as OrgRole[]),
+        // 只看知识库域的角色：模型角色不出现在知识库成员管理里
+        listRoles("kb").catch(() => [] as OrgRole[]),
       ]);
       setMembers(rows);
       setCandidates(tenant);
@@ -116,9 +165,9 @@ export function KbMemberDialog({
   const roleOptions: OrgRole[] = roles.length > 0
     ? roles
     : [
-        { id: 0, code: KB_ROLE_EDITOR, name: BUILTIN_ROLE_LABEL[KB_ROLE_EDITOR],
+        { id: 0, code: KB_ROLE_EDITOR, name: BUILTIN_ROLE_LABEL[KB_ROLE_EDITOR], scope: "kb",
           description: "可上传文档、修改抓取配置、触发同步", is_builtin: true, permissions: [], usage_count: 0 },
-        { id: 0, code: KB_ROLE_VIEWER, name: BUILTIN_ROLE_LABEL[KB_ROLE_VIEWER],
+        { id: 0, code: KB_ROLE_VIEWER, name: BUILTIN_ROLE_LABEL[KB_ROLE_VIEWER], scope: "kb",
           description: "只能查看，不能改动内容", is_builtin: true, permissions: [], usage_count: 0 },
       ];
 
@@ -130,8 +179,7 @@ export function KbMemberDialog({
   }
 
   /** 已经是成员的人不再出现在「添加」下拉里 */
-  const memberIds = new Set(members.map((m) => m.user_id));
-  const addable = candidates.filter((c) => !memberIds.has(c.user_id));
+  const addable = addableCandidates(candidates, members, ownerId);
 
   async function handleAdd() {
     if (!pickUserId) return;
@@ -161,15 +209,23 @@ export function KbMemberDialog({
     }
   }
 
-  async function handleRemove(userId: number, username: string) {
-    // 移除是不可逆的，问一句再动手
-    if (!window.confirm(`确定把「${username}」移出这个知识库？`)) return;
+  /** 点垃圾桶：只开确认弹窗，不动接口 */
+  function askRemove(member: KbMember) {
+    setRemoveTarget(member);
+  }
+
+  /** 确认弹窗里点「移出」：这时才真正调接口 */
+  async function confirmRemove() {
+    if (!removeTarget) return;
     setBusy(true);
     setError(null);
     try {
-      await removeKbMember(kbId, userId);
+      await removeKbMember(kbId, removeTarget.user_id);
+      setRemoveTarget(null);
       await reload();
     } catch (err) {
+      // 失败也收起确认框：错误提示显示在成员弹窗顶部，留着会被它盖住
+      setRemoveTarget(null);
       setError(err instanceof Error ? err.message : "移除失败");
     } finally {
       setBusy(false);
@@ -245,7 +301,11 @@ export function KbMemberDialog({
                   添加
                 </Button>
               </div>
-              <p className="text-[11px] leading-relaxed text-slate-500 dark:text-stone-400">
+              <p className={cn(
+                "text-[11px] leading-relaxed",
+                ROLE_DESC_COLOR[pickRole]
+                  ?? "text-violet-600 dark:text-violet-300",
+              )}>
                 {roleOptions.find((r) => r.code === pickRole)?.description ?? ""}
               </p>
             </div>
@@ -303,9 +363,8 @@ export function KbMemberDialog({
                         <span
                           className={cn(
                             "rounded-full px-2 py-0.5 text-[11px] font-medium",
-                            m.role === KB_ROLE_EDITOR
-                              ? "bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300"
-                              : "bg-slate-100 text-slate-600 dark:bg-white/10 dark:text-stone-300",
+                            ROLE_BADGE_COLOR[m.role]
+                              ?? "bg-violet-50 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300",
                           )}
                         >
                           {roleLabel(m.role)}
@@ -315,7 +374,7 @@ export function KbMemberDialog({
                         <button
                           type="button"
                           disabled={busy}
-                          onClick={() => void handleRemove(m.user_id, m.username)}
+                          onClick={() => askRemove(m)}
                           aria-label={`移除 ${m.username}`}
                           className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600 disabled:opacity-40 dark:text-stone-500 dark:hover:bg-red-500/15 dark:hover:text-red-400"
                         >
@@ -330,6 +389,21 @@ export function KbMemberDialog({
           </div>
         </div>
       </DialogContent>
+
+      {/* 移除成员的确认：项目统一的 ConfirmDialog，不再弹原生 window.confirm。
+          放在 DialogContent 之外、Dialog 之内 —— Radix 的 Dialog Root 只是个
+          context provider，允许放任意子节点；两个弹窗各自 Portal 到 body，
+          互不嵌套，焦点与「点外部关闭」不会互相串。 */}
+      <ConfirmDialog
+        open={removeTarget !== null}
+        onOpenChange={(next) => !next && setRemoveTarget(null)}
+        title={`把「${removeTarget?.username ?? ""}」移出知识库？`}
+        description="移除后该成员将失去对本知识库的访问权限，需要时可以重新添加。"
+        confirmText="移出"
+        destructive
+        busy={busy}
+        onConfirm={() => void confirmRemove()}
+      />
     </Dialog>
   );
 }

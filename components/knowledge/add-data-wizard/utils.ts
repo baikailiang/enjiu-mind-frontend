@@ -408,10 +408,60 @@ export function buildImportConfig(
   const hasVideo = values.files.some((file) => file.type === "video");
   const hasTextContent = hasDocument || hasImage;
   const hasMedia = hasAudio || hasVideo;
+  // 「有没有文件」与「有没有文档 / 图片正文」是两回事：音视频经 ASR 转写后同样有
+  // Markdown 正文，只是不走 text_chunker 那套分块参数。凡是「只要有文件就成立」
+  // 的配置都必须按这个判断，不能按 hasTextContent。
+  const hasFiles = values.files.length > 0;
   const config: Record<string, unknown> = {};
 
   const allows = (key: string, modalities: WizardModality[]) =>
     capabilityAllows(capabilities ?? null, key, modalities);
+
+  // 知识图谱与知识概览：对**所有文件模态**都生效 —— 文档正文、图片 OCR、
+  // 音视频 ASR 转写文本（深度视频模式还含画面描述）、问答对文档正文都能被抽取，
+  // 后端 `_build_knowledge_graph` 也明确不排除音视频。
+  //
+  // 这两项原先写在 `if (hasTextContent)`（= 文档或图片）里，于是「只传音视频」
+  // 时整段被跳过：用户明明勾了知识图谱，enable_kg 却不进 payload，后端
+  // `_kg_requested()` 读到空值就不建图，音视频的转写文本完全没参与抽取。
+  //
+  // 放在问答对文档的早返回**之前**，是因为问答对文档同样产出 Markdown 正文，
+  // 原先也被这个早返回一并跳过了。
+  //
+  // 只对「有文件」的来源发：这几个键不在 URL 白名单里（见后端
+  // `import_capabilities.reject_unconsumed_keys`），纯链接导入带上会被 400 拒掉。
+  if (hasFiles) {
+    // 知识图谱：默认关不发键（旧后端能力清单里没有它，发了会被拒）；
+    // 用户勾选且后端能力清单确认支持时才带上 enable_kg: true
+    if (
+      values.enableKg &&
+      allows("enable_kg", ["document", "image", "audio", "video"])
+    ) {
+      config.enable_kg = true;
+    }
+    // 知识概览：开关**总是**发（关掉时要明确告诉后端跳过，否则后端按
+    // 「不传=开启」处理，用户关了也没用）。
+    // 模型 id 则只在选了的时候发 —— 不选表示「用服务端默认记录」，
+    // 和 vlmModel 同一个约定：少一个键少一处歧义
+    if (allows("enable_overview", ["document", "image", "audio", "video"])) {
+      config.enable_overview = values.enableOverview;
+    }
+    if (
+      values.enableOverview &&
+      values.overviewModelId != null &&
+      allows("overview_model_id", ["document", "image", "audio", "video"])
+    ) {
+      config.overview_model_id = values.overviewModelId;
+    }
+    // 知识图谱用哪个模型抽取：和概览同一个约定，选了才发
+    if (
+      values.enableKg &&
+      values.kgModelId != null &&
+      allows("kg_model_id", ["document", "image", "audio", "video"])
+    ) {
+      config.kg_model_id = values.kgModelId;
+    }
+  }
 
   if (contentFormat === "qa") {
     // 问答对文档：一组问答就是一块，分块策略与媒体处理都不参与——
@@ -459,37 +509,7 @@ export function buildImportConfig(
         config[key] = values[key];
       }
     }
-    // 知识图谱：默认关不发键（旧后端能力清单里没有它，发了会被拒）；
-    // 用户勾选且后端能力清单确认支持时才带上 enable_kg: true。
-    // 文档正文 / 图片 OCR / 音视频转写文本均可参与，四种模态都发
-    if (
-      values.enableKg &&
-      allows("enable_kg", ["document", "image", "audio", "video"])
-    ) {
-      config.enable_kg = true;
-    }
-    // 知识概览：开关**总是**发（关掉时要明确告诉后端跳过，否则后端按
-    // 「不传=开启」处理，用户关了也没用）。
-    // 模型 id 则只在选了的时候发 —— 不选表示「用服务端默认记录」，
-    // 和 vlmModel 同一个约定：少一个键少一处歧义
-    if (allows("enable_overview", ["document", "image", "audio", "video"])) {
-      config.enable_overview = values.enableOverview;
-    }
-    if (
-      values.enableOverview &&
-      values.overviewModelId != null &&
-      allows("overview_model_id", ["document", "image", "audio", "video"])
-    ) {
-      config.overview_model_id = values.overviewModelId;
-    }
-    // 知识图谱用哪个模型抽取：和概览同一个约定，选了才发
-    if (
-      values.enableKg &&
-      values.kgModelId != null &&
-      allows("kg_model_id", ["document", "image", "audio", "video"])
-    ) {
-      config.kg_model_id = values.kgModelId;
-    }
+    // 知识图谱 / 知识概览不在这里：它们对所有文件模态都生效，见上面的 hasFiles 分支
     const advanced: Record<string, unknown> = {};
     if (allows("advanced.imageParse", ["document", "image"])) {
       advanced.imageParse = values.advanced.imageParse;

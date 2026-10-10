@@ -17,10 +17,13 @@ import {
   createUser,
   deleteUser,
   getUserAccess,
+  listRoles,
   listTenants,
   listUsers,
+  updateTenantMemberModelRole,
   updateUser,
   type AdminUser,
+  type OrgRole,
   type TenantInfo,
   type UserAccess,
 } from "@/lib/api";
@@ -71,6 +74,8 @@ const TENANT_ROLE_LABEL: Record<string, string> = {
 
 /** 下拉里表示「不指定组织」的哨兵值。Radix 的 Select 不接受空字符串 */
 const NO_TENANT = "__none__";
+/** 模型角色下拉里表示「不指定（按组织角色回落）」的哨兵值 */
+const NO_MODEL_ROLE = "__none__";
 /** 筛选下拉里表示「全部」的哨兵值 */
 const ALL = "__all__";
 
@@ -141,6 +146,11 @@ export function UserManagement() {
   const [batchTenantOpen, setBatchTenantOpen] = useState(false);
   const [batchTenant, setBatchTenant] = useState<string>(NO_TENANT);
 
+  /** 「模型角色」（scope=org 的角色候选）—— 给组织成员设/清模型权限 */
+  const [orgRoles, setOrgRoles] = useState<OrgRole[]>([]);
+  const [modelRoleTarget, setModelRoleTarget] = useState<AdminUser | null>(null);
+  const [modelRolePick, setModelRolePick] = useState<string>(NO_MODEL_ROLE);
+
   /** 删除成员确认 */
   const [deleteTarget, setDeleteTarget] = useState<AdminUser | null>(null);
 
@@ -149,12 +159,15 @@ export function UserManagement() {
     try {
       // 组织列表仅平台超管可拉（组织管理员调用只会得到 403），
       // 单组织部署下组织管理员也不需要它 —— 归属控件本就隐藏
-      const [userRows, tenantRows] = await Promise.all([
+      const [userRows, tenantRows, roleRows] = await Promise.all([
         listUsers({ limit: 200 }),
         isPlatform ? listTenants().catch(() => [] as TenantInfo[]) : Promise.resolve([] as TenantInfo[]),
+        // 模型角色候选：只要 org 域的角色
+        listRoles("org").catch(() => [] as OrgRole[]),
       ]);
       setUsers(userRows);
       setTenants(tenantRows);
+      setOrgRoles(roleRows);
       // 选中的用户可能已经被删，清掉不存在的选择，避免批量操作打在空气上
       setSelected((prev) => {
         const alive = new Set(userRows.map((u) => u.id));
@@ -345,6 +358,42 @@ export function UserManagement() {
       if (detail?.id === tenantTarget.id) await openDetail({ ...tenantTarget, tenant_id: next });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "更换组织失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** 模型角色 code → 显示名；认不出就原样显示 code，未指定给一句人话 */
+  function modelRoleLabel(code: string | null | undefined): string {
+    if (!code) return "未指定（按组织角色）";
+    return orgRoles.find((r) => r.code === code)?.name ?? code;
+  }
+
+  /** 打开「设置模型角色」对话框，回填成员当前值 */
+  function openModelRole(user: AdminUser) {
+    setModelRolePick(user.org_role_code ?? NO_MODEL_ROLE);
+    setModelRoleTarget(user);
+  }
+
+  /** 设置 / 清空模型角色。清空 = 传 null，回落组织角色映射 */
+  async function handleSetModelRole() {
+    if (!modelRoleTarget) return;
+    const targetId = modelRoleTarget.id;
+    const next = modelRolePick === NO_MODEL_ROLE ? null : modelRolePick;
+    setBusy(true);
+    try {
+      await updateTenantMemberModelRole(targetId, next);
+      toast.success(
+        next
+          ? `已把「${modelRoleTarget.username}」的模型角色设为「${modelRoleLabel(next)}」`
+          : `已清空「${modelRoleTarget.username}」的模型角色`,
+      );
+      setModelRoleTarget(null);
+      await reload();
+      // 抽屉开着时同步更新，不然详情还显示旧值
+      setDetail((cur) => (cur && cur.id === targetId ? { ...cur, org_role_code: next } : cur));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "设置模型角色失败");
     } finally {
       setBusy(false);
     }
@@ -574,6 +623,11 @@ export function UserManagement() {
                             items={[
                               { label: "查看详情", onSelect: () => void openDetail(u) },
                               { label: "重置密码", onSelect: () => setResetTarget(u) },
+                              {
+                                label: "设置模型角色",
+                                disabled: u.tenant_role == null,
+                                onSelect: () => openModelRole(u),
+                              },
                               ...(isPlatform && tenants.length > 1
                                 ? [
                                     {
@@ -660,6 +714,11 @@ export function UserManagement() {
                             ),
                         },
                         { label: "重置密码", onSelect: () => setResetTarget(u) },
+                        {
+                          label: "设置模型角色",
+                          disabled: u.tenant_role == null,
+                          onSelect: () => openModelRole(u),
+                        },
                         ...(isPlatform && tenants.length > 1
                           ? [
                               {
@@ -812,6 +871,19 @@ export function UserManagement() {
                   {detail.tenant_role
                     ? (TENANT_ROLE_LABEL[detail.tenant_role] ?? detail.tenant_role)
                     : "—"}
+                </SheetField>
+                <SheetField label="模型角色">
+                  <span className="inline-flex flex-wrap items-center gap-2">
+                    <span>{modelRoleLabel(detail.org_role_code)}</span>
+                    <button
+                      type="button"
+                      disabled={busy || detail.tenant_role == null}
+                      onClick={() => openModelRole(detail)}
+                      className="text-[12.5px] text-brand-600 hover:underline disabled:cursor-not-allowed disabled:text-slate-400 disabled:no-underline dark:text-brand-300 dark:disabled:text-stone-500"
+                    >
+                      设置
+                    </button>
+                  </span>
                 </SheetField>
                 <SheetField label="超级管理员">{detail.is_superuser ? "是" : "否"}</SheetField>
                 <SheetField label="最近更新">
@@ -1179,6 +1251,56 @@ export function UserManagement() {
                 );
               }}
             >
+              确定
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── 设置模型角色 ───────────────────────────────────────────── */}
+      <Dialog
+        open={modelRoleTarget !== null}
+        onOpenChange={(next) => !busy && next === false && setModelRoleTarget(null)}
+      >
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <ShieldCheck className="h-4 w-4" aria-hidden />
+              设置模型角色
+            </DialogTitle>
+            <DialogDescription>
+              给「{modelRoleTarget?.username}」指定模型权限。"模型角色"只影响模型，不影响知识库。
+            </DialogDescription>
+          </DialogHeader>
+          <Select value={modelRolePick} onValueChange={setModelRolePick}>
+            <SelectTrigger className="mt-3 h-10">
+              <SelectValue placeholder="选择模型角色" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={NO_MODEL_ROLE}>未指定（按组织角色）</SelectItem>
+              {orgRoles.map((r) => (
+                <SelectItem key={r.code} value={r.code}>
+                  {r.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <p className="mt-2 text-[12.5px] leading-relaxed text-slate-500 dark:text-stone-400">
+            {modelRolePick === NO_MODEL_ROLE
+              ? "清空后回落到组织角色映射：所有者/管理员全量，成员只读。"
+              : (orgRoles.find((r) => r.code === modelRolePick)?.description || "—")}
+          </p>
+          <DialogFooter className="mt-5">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setModelRoleTarget(null)}
+              disabled={busy}
+            >
+              取消
+            </Button>
+            <Button type="button" onClick={() => void handleSetModelRole()} disabled={busy}>
+              {busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden /> : null}
               确定
             </Button>
           </DialogFooter>

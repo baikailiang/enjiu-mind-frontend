@@ -86,6 +86,7 @@ describe("模型中心表单 · 手填模型名入口", () => {
           editing={editingOf(type)}
           isFirstOfType
           existing={[]}
+          isSuperuser={false}
           onSaved={() => undefined}
         />,
       );

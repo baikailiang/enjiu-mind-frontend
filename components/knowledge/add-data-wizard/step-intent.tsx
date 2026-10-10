@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getModelCatalog, listModels } from "@/lib/api";
+import { cachedOrgContext, loadOrgContext } from "@/lib/org-context";
 import type { AiModel, ModelTypeCatalog, VendorOption } from "@/types/model";
 import { ModelDialog } from "@/components/models/model-dialog";
 import { Button } from "@/components/ui/button";
@@ -143,7 +144,18 @@ function ThinkingModelSelect({
       <SelectContent>
         {models.map((m) => (
           <SelectItem key={m.id} value={String(m.id)}>
-            {m.name}
+            <span className="flex items-center gap-2">
+              <span className="truncate">{m.name}</span>
+              {/* 平台级模型不是本组织配的：标出来用户才知道密钥归平台管 */}
+              {m.scope === "platform" && (
+                <span
+                  title="平台级：全平台所有组织共用，只有平台超级管理员能修改"
+                  className="shrink-0 rounded bg-amber-50 px-1 text-[11px] text-amber-700 dark:bg-amber-500/15 dark:text-amber-300"
+                >
+                  平台共享
+                </span>
+              )}
+            </span>
           </SelectItem>
         ))}
       </SelectContent>
@@ -252,6 +264,14 @@ function VisionModelSelect({
               <SelectItem key={model.id} value={String(model.id)}>
                 <span className="flex items-center gap-2">
                   <span className="truncate">{itemLabel(model)}</span>
+                  {model.scope === "platform" && (
+                    <span
+                      title="平台级：全平台所有组织共用，只有平台超级管理员能修改"
+                      className="shrink-0 rounded bg-amber-50 px-1 text-[11px] text-amber-700 dark:bg-amber-500/15 dark:text-amber-300"
+                    >
+                      平台共享
+                    </span>
+                  )}
                   {model.is_default && (
                     <span className="shrink-0 rounded bg-brand-100 px-1 text-[11px] text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">
                       默认
@@ -275,6 +295,28 @@ export function StepIntent({ control, setValue }: StepIntentProps) {
   const enableOverview = useWatch({ control, name: "enableOverview" });
   const overviewModelId = useWatch({ control, name: "overviewModelId" });
   const kgModelId = useWatch({ control, name: "kgModelId" });
+
+  /**
+   * 当前登录者是不是平台超管。只为一件事：模型弹窗里「共享给全平台」那个开关
+   * 只对超管渲染（后端也会拒，不给入口是为了让用户不必先点一次再看「你没权限」）。
+   *
+   * 走 org-context 的缓存：钥匙包在进入控制台时已经拉过一次，这里通常只是读
+   * 内存/本地缓存；缓存缺失时会补一次请求（`loadOrgContext` 自带 in-flight 去重）。
+   * 拿不到就按「不是超管」处理 —— 少渲染一个开关，比多渲染一个点不动/会被 403 的
+   * 开关安全。
+   */
+  const [isSuperuser, setIsSuperuser] = useState(() =>
+    Boolean(cachedOrgContext()?.is_superuser),
+  );
+  useEffect(() => {
+    let alive = true;
+    void loadOrgContext().then((ctx) => {
+      if (alive) setIsSuperuser(Boolean(ctx?.is_superuser));
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   /** 深度思考模型的候选（模型中心 llm 类型）。raw 是整份列表——「新增」弹窗拿它
       挡重复登记；选择器用的是其中启用的部分（overviewModels）。
@@ -335,8 +377,6 @@ export function StepIntent({ control, setValue }: StepIntentProps) {
     setValue(field as Parameters<UseFormSetValue<WizardFormData>>[0], value as never);
 
   /** 开关开着却没选视觉模型时的字段错误（规则在 schema.ts 的 superRefine 里） */
-  // 知识图谱的能力门控：从「索引分块」搬过来时一并带过来
-  const capEnableKg = useCapability("enable_kg", ["document", "image", "audio", "video"]);
   const { errors } = useFormState({ control });
   const modelError = errors.advanced?.vlmModel?.message;
 
@@ -511,6 +551,12 @@ export function StepIntent({ control, setValue }: StepIntentProps) {
   );
   const hasAudio = files.some((file) => file.type === "audio");
   const hasVideo = files.some((file) => file.type === "video");
+  /**
+   * 本批有没有文件。知识图谱 / 知识概览只对「有文件」的批次出现 ——
+   * 纯链接导入走的是 URL 配置链路，后端不认那两个键（见下方区块的说明）。
+   * 判定口径必须与提交侧 `buildImportConfig` 的 hasFiles 一致。
+   */
+  const hasFiles = files.length > 0;
 
   /**
    * 画面理解的总开关，直接绑在 imageParse 数组的有无上，不另立一个字段：
@@ -1023,168 +1069,174 @@ export function StepIntent({ control, setValue }: StepIntentProps) {
       </AnimatePresence>
 
       {/* 知识图谱与知识概览：结构相同（开关 + 深度思考模型）的两个轻量项，
-          并排成双列省纵向空间；它们对任何模态都有意义，不像上面按内容出现。
-          各自保留原有的色系——图谱 emerald、概览 sky，和「视觉」的 brand、
-          「媒体」的 violet 区分开 */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <section className="glass-panel relative overflow-hidden">
-          <span
-            aria-hidden
-            className="absolute inset-y-0 left-0 w-1 rounded-l-2xl bg-emerald-500/70 dark:bg-emerald-400/40"
-          />
-          <header className="flex items-center gap-3 px-5 py-4">
-            <span
-              className={cn(
-                "flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors duration-200",
-                enableKg
-                  ? "bg-emerald-600 text-white shadow-sm dark:bg-emerald-500"
-                  : "bg-emerald-100 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400",
-              )}
-            >
-              <Network className="h-5 w-5" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-[15px] font-semibold text-slate-800 dark:text-stone-100">
-                  知识图谱
-                </h3>
-                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400">
-                  全部文件
-                </span>
-              </div>
-              <p className="mt-0.5 text-xs text-slate-500 dark:text-stone-400">
-                抽取实体与关系，构建可关联的知识网络
-              </p>
-            </div>
-            <Switch
-              id="enable-kg"
-              checked={enableKg}
-              onCheckedChange={(checked) => setValue("enableKg", checked)}
-            />
-          </header>
-          <AnimatePresence initial={false}>
-            {enableKg && (
-              <motion.div key="kg-model" {...rowFade} className="overflow-hidden">
-                <div className="mx-5 mb-4 space-y-2 rounded-xl border border-emerald-200/70 bg-emerald-50/60 px-3.5 py-3 dark:border-emerald-500/30 dark:bg-emerald-500/12">
-                  <div className="flex items-center justify-between gap-3">
-                    <Label className="shrink-0 text-sm text-slate-600 dark:text-stone-300">深度思考模型</Label>
-                    {/* min-w-0：允许这一组在行内被压缩，宽度不足时由选择器收缩消化，
-                        「新增」按钮保持在框内 */}
-                    <div className="flex min-w-0 items-center gap-2">
-                      <ThinkingModelSelect
-                        models={overviewModels}
-                        value={kgModelId}
-                        onChange={(id) => setValue("kgModelId", id)}
-                        selectId="kg-model"
-                      />
-                      {/* 与视觉模型同一个入口：模型中心里还没有可选的深度思考模型时，
-                          不用跳出向导，就地补一条 */}
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="shrink-0"
-                        onClick={() => {
-                          setNewLlmModelTarget("kg");
-                          setNewLlmModelOpen(true);
-                        }}
-                        disabled={!llmTypeCatalog}
-                        title={llmTypeCatalog ? "在模型中心新增一个深度思考模型" : "厂商目录还没加载好"}
-                      >
-                        <Plus className="mr-1 h-3.5 w-3.5" />
-                        新增
-                      </Button>
-                    </div>
-                  </div>
-                  {llmModelsLoaded && overviewModels.length === 0 && (
-                    <p className="text-xs text-slate-500 dark:text-stone-400">
-                      模型中心里还没有可选的深度思考模型。点「新增」填一家厂商与密钥，存好回到这里就能选。
-                    </p>
-                  )}
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </section>
+          并排成双列省纵向空间。各自保留原有的色系——图谱 emerald、概览 sky，
+          和「视觉」的 brand、「媒体」的 violet 区分开。
 
-        <section className="glass-panel relative overflow-hidden">
-          <span
-            aria-hidden
-            className="absolute inset-y-0 left-0 w-1 rounded-l-2xl bg-sky-500/70 dark:bg-sky-400/40"
-          />
-          <header className="flex items-center gap-3 px-5 py-4">
+          只对「有文件」的批次出现。后端 URL 配置链路不认 enable_kg /
+          enable_overview —— 它们不在 URL 白名单里，纯链接导入时带上会被
+          400 拒掉；把开关留在界面上等于骗用户。这里的口径与提交侧
+          （utils.ts 的 hasFiles）严格一致：界面上看得到的，提交时一定发得出去。 */}
+      {hasFiles && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <section className="glass-panel relative overflow-hidden">
             <span
-              className={cn(
-                "flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors duration-200",
-                enableOverview
-                  ? "bg-sky-600 text-white shadow-sm dark:bg-sky-500"
-                  : "bg-sky-100 text-sky-600 dark:bg-sky-500/15 dark:text-sky-400",
-              )}
-            >
-              <FileSearch className="h-5 w-5" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-[15px] font-semibold text-slate-800 dark:text-stone-100">
-                  知识概览
-                </h3>
-                <span className="rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-700 dark:bg-sky-500/15 dark:text-sky-400">
-                  全部文件
-                </span>
-              </div>
-              <p className="mt-0.5 text-xs text-slate-500 dark:text-stone-400">
-                为整份材料生成结构化的内容摘要
-              </p>
-            </div>
-            <Switch
-              id="enable-overview"
-              checked={enableOverview}
-              onCheckedChange={(checked) => setValue("enableOverview", checked)}
+              aria-hidden
+              className="absolute inset-y-0 left-0 w-1 rounded-l-2xl bg-emerald-500/70 dark:bg-emerald-400/40"
             />
-          </header>
-          <AnimatePresence initial={false}>
-            {enableOverview && (
-              <motion.div key="overview-model" {...rowFade} className="overflow-hidden">
-                <div className="mx-5 mb-4 space-y-2 rounded-xl border border-sky-200/70 bg-sky-50/60 px-3.5 py-3 dark:border-sky-500/30 dark:bg-sky-500/12">
-                  <div className="flex items-center justify-between gap-3">
-                    <Label className="shrink-0 text-sm text-slate-600 dark:text-stone-300">深度思考模型</Label>
-                    {/* 同知识图谱：行宽不足时选择器收缩，按钮不挤出框 */}
-                    <div className="flex min-w-0 items-center gap-2">
-                      <ThinkingModelSelect
-                        models={overviewModels}
-                        value={overviewModelId}
-                        onChange={(id) => setValue("overviewModelId", id)}
-                        selectId="overview-model"
-                      />
-                      {/* 同知识图谱：就地新增，存好直接选上 */}
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="shrink-0"
-                        onClick={() => {
-                          setNewLlmModelTarget("overview");
-                          setNewLlmModelOpen(true);
-                        }}
-                        disabled={!llmTypeCatalog}
-                        title={llmTypeCatalog ? "在模型中心新增一个深度思考模型" : "厂商目录还没加载好"}
-                      >
-                        <Plus className="mr-1 h-3.5 w-3.5" />
-                        新增
-                      </Button>
-                    </div>
-                  </div>
-                  {llmModelsLoaded && overviewModels.length === 0 && (
-                    <p className="text-xs text-slate-500 dark:text-stone-400">
-                      模型中心里还没有可选的深度思考模型。点「新增」填一家厂商与密钥，存好回到这里就能选。
-                    </p>
-                  )}
+            <header className="flex items-center gap-3 px-5 py-4">
+              <span
+                className={cn(
+                  "flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors duration-200",
+                  enableKg
+                    ? "bg-emerald-600 text-white shadow-sm dark:bg-emerald-500"
+                    : "bg-emerald-100 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400",
+                )}
+              >
+                <Network className="h-5 w-5" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-[15px] font-semibold text-slate-800 dark:text-stone-100">
+                    知识图谱
+                  </h3>
+                  <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400">
+                    全部文件
+                  </span>
                 </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </section>
-      </div>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-stone-400">
+                  抽取实体与关系，构建可关联的知识网络
+                </p>
+              </div>
+              <Switch
+                id="enable-kg"
+                checked={enableKg}
+                onCheckedChange={(checked) => setValue("enableKg", checked)}
+              />
+            </header>
+            <AnimatePresence initial={false}>
+              {enableKg && (
+                <motion.div key="kg-model" {...rowFade} className="overflow-hidden">
+                  <div className="mx-5 mb-4 space-y-2 rounded-xl border border-emerald-200/70 bg-emerald-50/60 px-3.5 py-3 dark:border-emerald-500/30 dark:bg-emerald-500/12">
+                    <div className="flex items-center justify-between gap-3">
+                      <Label className="shrink-0 text-sm text-slate-600 dark:text-stone-300">深度思考模型</Label>
+                      {/* min-w-0：允许这一组在行内被压缩，宽度不足时由选择器收缩消化，
+                          「新增」按钮保持在框内 */}
+                      <div className="flex min-w-0 items-center gap-2">
+                        <ThinkingModelSelect
+                          models={overviewModels}
+                          value={kgModelId}
+                          onChange={(id) => setValue("kgModelId", id)}
+                          selectId="kg-model"
+                        />
+                        {/* 与视觉模型同一个入口：模型中心里还没有可选的深度思考模型时，
+                            不用跳出向导，就地补一条 */}
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="shrink-0"
+                          onClick={() => {
+                            setNewLlmModelTarget("kg");
+                            setNewLlmModelOpen(true);
+                          }}
+                          disabled={!llmTypeCatalog}
+                          title={llmTypeCatalog ? "在模型中心新增一个深度思考模型" : "厂商目录还没加载好"}
+                        >
+                          <Plus className="mr-1 h-3.5 w-3.5" />
+                          新增
+                        </Button>
+                      </div>
+                    </div>
+                    {llmModelsLoaded && overviewModels.length === 0 && (
+                      <p className="text-xs text-slate-500 dark:text-stone-400">
+                        模型中心里还没有可选的深度思考模型。点「新增」填一家厂商与密钥，存好回到这里就能选。
+                      </p>
+                    )}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </section>
+
+          <section className="glass-panel relative overflow-hidden">
+            <span
+              aria-hidden
+              className="absolute inset-y-0 left-0 w-1 rounded-l-2xl bg-sky-500/70 dark:bg-sky-400/40"
+            />
+            <header className="flex items-center gap-3 px-5 py-4">
+              <span
+                className={cn(
+                  "flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors duration-200",
+                  enableOverview
+                    ? "bg-sky-600 text-white shadow-sm dark:bg-sky-500"
+                    : "bg-sky-100 text-sky-600 dark:bg-sky-500/15 dark:text-sky-400",
+                )}
+              >
+                <FileSearch className="h-5 w-5" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-[15px] font-semibold text-slate-800 dark:text-stone-100">
+                    知识概览
+                  </h3>
+                  <span className="rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-700 dark:bg-sky-500/15 dark:text-sky-400">
+                    全部文件
+                  </span>
+                </div>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-stone-400">
+                  为整份材料生成结构化的内容摘要
+                </p>
+              </div>
+              <Switch
+                id="enable-overview"
+                checked={enableOverview}
+                onCheckedChange={(checked) => setValue("enableOverview", checked)}
+              />
+            </header>
+            <AnimatePresence initial={false}>
+              {enableOverview && (
+                <motion.div key="overview-model" {...rowFade} className="overflow-hidden">
+                  <div className="mx-5 mb-4 space-y-2 rounded-xl border border-sky-200/70 bg-sky-50/60 px-3.5 py-3 dark:border-sky-500/30 dark:bg-sky-500/12">
+                    <div className="flex items-center justify-between gap-3">
+                      <Label className="shrink-0 text-sm text-slate-600 dark:text-stone-300">深度思考模型</Label>
+                      {/* 同知识图谱：行宽不足时选择器收缩，按钮不挤出框 */}
+                      <div className="flex min-w-0 items-center gap-2">
+                        <ThinkingModelSelect
+                          models={overviewModels}
+                          value={overviewModelId}
+                          onChange={(id) => setValue("overviewModelId", id)}
+                          selectId="overview-model"
+                        />
+                        {/* 同知识图谱：就地新增，存好直接选上 */}
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="shrink-0"
+                          onClick={() => {
+                            setNewLlmModelTarget("overview");
+                            setNewLlmModelOpen(true);
+                          }}
+                          disabled={!llmTypeCatalog}
+                          title={llmTypeCatalog ? "在模型中心新增一个深度思考模型" : "厂商目录还没加载好"}
+                        >
+                          <Plus className="mr-1 h-3.5 w-3.5" />
+                          新增
+                        </Button>
+                      </div>
+                    </div>
+                    {llmModelsLoaded && overviewModels.length === 0 && (
+                      <p className="text-xs text-slate-500 dark:text-stone-400">
+                        模型中心里还没有可选的深度思考模型。点「新增」填一家厂商与密钥，存好回到这里就能选。
+                      </p>
+                    )}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </section>
+        </div>
+      )}
 
       {/* 模型中心里那个新增弹窗，直接嵌在这里用：一条视觉模型都没有时不用让用户
           跳出去再回来。它是自己的 Dialog，叠在向导之上，保存完由 onSaved 回调回来 */}
@@ -1196,6 +1248,7 @@ export function StepIntent({ control, setValue }: StepIntentProps) {
           editing={null}
           isFirstOfType={vlmModels.length === 0}
           existing={vlmModels}
+          isSuperuser={isSuperuser}
           onSaved={() => void handleVisionModelSaved()}
         />
       )}
@@ -1210,6 +1263,7 @@ export function StepIntent({ control, setValue }: StepIntentProps) {
           editing={null}
           isFirstOfType={llmModelsRaw.length === 0}
           existing={llmModelsRaw}
+          isSuperuser={isSuperuser}
           onSaved={() => void handleThinkingModelSaved()}
         />
       )}

@@ -179,7 +179,7 @@ export function EmptyState({
       ) : null}
       <p className="text-[15px] font-medium text-slate-700 dark:text-stone-200">{title}</p>
       {description ? (
-        <p className="max-w-sm text-[13px] leading-relaxed text-slate-500 dark:text-stone-400">
+        <p className="max-w-md text-balance text-[13px] leading-relaxed text-slate-500 dark:text-stone-400">
           {description}
         </p>
       ) : null}

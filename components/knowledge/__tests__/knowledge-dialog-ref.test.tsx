@@ -31,6 +31,8 @@ vi.mock("@/lib/api", async (importOriginal) => {
       artifacts: {},
     }),
     generateImportTaskArtifact: vi.fn(),
+    // 弹窗会拉一次「深度思考」模型清单（供产物选择），不限空会走真实 fetch
+    listModels: vi.fn().mockResolvedValue({ items: [] }),
   };
 });
 
@@ -87,7 +89,14 @@ describe("KnowledgeDialog 渲染", () => {
   it("打开时不产生 ref 警告", async () => {
     const root = createRoot(host);
     await act(async () => {
-      root.render(<KnowledgeDialog kbId={2} task={TASK} onOpenChange={() => undefined} />);
+      root.render(
+        <KnowledgeDialog
+          kbId={2}
+          task={TASK}
+          canWrite
+          onOpenChange={() => undefined}
+        />,
+      );
     });
 
     const refWarnings = errors.filter((e) => e.includes("cannot be given refs"));

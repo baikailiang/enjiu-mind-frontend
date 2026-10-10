@@ -241,8 +241,8 @@ export function StepIndexing({ control, setValue }: StepIndexingProps) {
   const capOverlapChars = useCapability("overlapChars", ["document", "image"]);
   const capTimeInterval = useCapability("timeInterval", ["audio", "video"]);
   const capOverlapTime = useCapability("overlapTime", ["audio", "video"]);
-  const capEnableKg = useCapability("enable_kg", ["document", "image", "audio", "video"]);
-  const enableKg = useWatch({ control, name: "enableKg" });
+  // 知识图谱 / 知识概览的开关不在这张卡上：它们与分块策略无关，
+  // 已经搬到「导入意图」那一步（step-intent），这里不再需要能力查询
 
   /** 文档 / 图片的候选策略卡。音视频固定按时间轴切，不参与这里的选择 */
   const docOptions = useMemo(

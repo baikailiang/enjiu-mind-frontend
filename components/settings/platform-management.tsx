@@ -1,10 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Globe2, Loader2, Plus } from "lucide-react";
+import { Globe2, Loader2, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
-import { createTenant, listTenants, type TenantInfo } from "@/lib/api";
+import { createTenant, deleteTenant, listTenants, type TenantInfo } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -40,6 +40,7 @@ export function PlatformManagement() {
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState("");
   const [newDescription, setNewDescription] = useState("");
+  const [deleteTarget, setDeleteTarget] = useState<TenantInfo | null>(null);
 
   const reload = useCallback(async () => {
     setLoading(true);
@@ -69,6 +70,21 @@ export function PlatformManagement() {
       await reload();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "创建失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteTenant() {
+    if (!deleteTarget) return;
+    setBusy(true);
+    try {
+      await deleteTenant(deleteTarget.id);
+      toast.success(`已删除组织「${deleteTarget.name}」`);
+      setDeleteTarget(null);
+      await reload();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "删除失败");
     } finally {
       setBusy(false);
     }
@@ -113,6 +129,9 @@ export function PlatformManagement() {
                 <tr>
                   <th className={thClass}>组织</th>
                   <th className={thClass}>备注</th>
+                  <th className={thClass}>
+                    <span className="sr-only">操作</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -133,6 +152,22 @@ export function PlatformManagement() {
                           ? "存量数据与未分配用户自动归属这里"
                           : "—"}
                     </td>
+                    <td className={tdClass}>
+                      <button
+                        type="button"
+                        disabled={busy || t.is_default}
+                        onClick={() => setDeleteTarget(t)}
+                        title={t.is_default ? "默认组织不能删除" : "删除组织"}
+                        className={
+                          t.is_default
+                            ? "inline-flex h-7 items-center gap-1 rounded-md px-2 text-[12px] text-slate-300 dark:text-stone-600"
+                            : "inline-flex h-7 items-center gap-1 rounded-md px-2 text-[12px] text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/15 dark:hover:text-red-400 disabled:opacity-40"
+                        }
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                        删除
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -141,8 +176,8 @@ export function PlatformManagement() {
         )}
       </Panel>
 
-      <p className="px-1 text-[13px] leading-relaxed text-slate-500 dark:text-stone-400">
-        新组织建好后，到「成员」分区把负责人归属到新组织（多组织时会出现归属选择），
+      <p className="rounded-lg border border-brand-200/60 bg-brand-50/50 px-3 py-2 text-[12.5px] leading-snug text-brand-700 dark:border-brand-500/25 dark:bg-brand-500/10 dark:text-brand-300">
+        💡 新组织建好后，到「成员」分区把负责人归属到新组织，
         并把他的组织角色设为管理员 —— 之后这个组织就由他自理，平台不再介入日常管理。
       </p>
 
@@ -181,6 +216,49 @@ export function PlatformManagement() {
             <Button type="button" onClick={() => void handleCreate()} disabled={!newName.trim() || busy}>
               {busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden /> : null}
               创建
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── 删除组织确认 ─────────────────────────────────────────────── */}
+      <Dialog
+        open={deleteTarget !== null}
+        onOpenChange={(next) => {
+          if (busy) return;
+          if (!next) setDeleteTarget(null);
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>删除组织「{deleteTarget?.name}」</DialogTitle>
+            <DialogDescription>
+              这是一个<strong className="font-medium">顶级实体</strong>，删除后该组织下的所有
+              数据隔离边界都将消失。
+              <br />
+              <span className="text-red-500">
+                后端会先检查：只要还有成员、知识库、部门、工作流或导入任务任何一项存在，
+                删除就会被拒绝 —— 先到对应分区清理干净再来。
+              </span>
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="mt-5">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setDeleteTarget(null)}
+              disabled={busy}
+            >
+              取消
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => void handleDeleteTenant()}
+              disabled={busy}
+            >
+              {busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden /> : null}
+              确认删除
             </Button>
           </DialogFooter>
         </DialogContent>

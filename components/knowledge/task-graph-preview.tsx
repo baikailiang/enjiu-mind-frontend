@@ -55,6 +55,21 @@ const LABEL_ORDER = [
   "CompetencyBaseline",
 ];
 
+/**
+ * 静态本体（标准 / 岗位 / 技能 / 概念）的标签。
+ *
+ * 任务级图谱接口除了本任务抽取出的实体，还会带上这些实体关系指向的本体节点
+ * （对齐桥梁的另一端），否则 RESOLVED_TO 会因为端点缺失被前端丢掉。
+ * 统计口径要把它们和「抽出来的实体」分开 —— 否则弹窗里的实体数会比
+ * 任务详情卡片上的 `kg.node_count` 多，看着像 bug。
+ */
+const ONTOLOGY_LABELS = new Set([
+  "IndustryStandard",
+  "JobRole",
+  "RequiredSkill",
+  "IndustrySkillConcept",
+]);
+
 /** 关系类型的中文名，画在连线中点 */
 const RELATION_LABELS: Record<string, string> = {
   HAS_COURSE: "开设课程",
@@ -70,7 +85,24 @@ const RELATION_LABELS: Record<string, string> = {
   CURRENT_COMPETENCY: "当前基线",
 };
 
-/** 分列布局：一列一个实体类别，列内按出现顺序排。列宽/行高按最长节点名留空间 */
+/**
+ * 分列布局的几何参数。
+ *
+ * 一列最多排 {@link MAX_ROWS_PER_COLUMN} 个，超了就折到右侧的子列 —— 这是必须的：
+ * 一份课程大纲动辄抽出几十个知识点，全堆在一列里会把整图拉成又高又窄的细条
+ * （实测 56 个知识点 → 单列高约 4700px），`fitView` 缩到 minZoom 仍然看不清，
+ * 用户打开只看到一条竖线。折成子列后宽高比回到正常区间，`fitView` 的缩放
+ * 从「被 minZoom 截断」变成「真的装得下」。
+ *
+ * 列宽 / 行高同时收紧了一点：节点越多，同样的画布下缩放越小，
+ * 尺寸小一些能换来更多可读字号。
+ */
+const MAX_ROWS_PER_COLUMN = 14;
+const COLUMN_WIDTH = 180;
+const ROW_HEIGHT = 54;
+const NODE_WIDTH = 168;
+
+/** 分列布局：一列一个实体类别，列内按出现顺序排；列太长则折成子列 */
 function layoutNodes(graph: TaskGraphResponse): Node[] {
   const columns = new Map<string, typeof graph.nodes>();
   for (const node of graph.nodes) {
@@ -84,15 +116,23 @@ function layoutNodes(graph: TaskGraphResponse): Node[] {
   ];
 
   const nodes: Node[] = [];
-  orderedLabels.forEach((label, columnIndex) => {
+  // 已经用掉的列数：每个类别占用 ceil(节点数 / 每列上限) 个子列，依次向右排
+  let usedColumns = 0;
+  orderedLabels.forEach((label) => {
     const list = columns.get(label) ?? [];
-    list.forEach((node, rowIndex) => {
+    const subColumns = Math.max(1, Math.ceil(list.length / MAX_ROWS_PER_COLUMN));
+    list.forEach((node, index) => {
+      const subColumn = Math.floor(index / MAX_ROWS_PER_COLUMN);
+      const row = index % MAX_ROWS_PER_COLUMN;
       nodes.push({
         id: node.uid,
-        position: { x: columnIndex * 260, y: rowIndex * 84 },
+        position: {
+          x: (usedColumns + subColumn) * COLUMN_WIDTH,
+          y: row * ROW_HEIGHT,
+        },
         data: {
           label: (
-            <div className="max-w-[190px] px-1 py-0.5 text-left">
+            <div className="px-1 py-0.5 text-left" style={{ maxWidth: NODE_WIDTH - 20 }}>
               <p className="truncate text-xs font-medium" title={node.name}>
                 {node.name}
               </p>
@@ -101,7 +141,7 @@ function layoutNodes(graph: TaskGraphResponse): Node[] {
           ),
         },
         style: {
-          width: 210,
+          width: NODE_WIDTH,
           borderRadius: 10,
           border: "1.5px solid",
           padding: "6px 8px",
@@ -110,6 +150,7 @@ function layoutNodes(graph: TaskGraphResponse): Node[] {
         className: LABEL_STYLES[label] ?? LABEL_STYLES.KnowledgePoint,
       });
     });
+    usedColumns += subColumns;
   });
   return nodes;
 }
@@ -155,6 +196,11 @@ export function TaskGraphPreviewDialog({
   }, [kbId, task]);
 
   const nodes = useMemo(() => (graph ? layoutNodes(graph) : []), [graph]);
+  /** 抽取出的实体数（不含接口补进来的静态本体节点，口径与任务详情卡片一致） */
+  const ownNodeCount = useMemo(
+    () => (graph ? graph.nodes.filter((n) => !ONTOLOGY_LABELS.has(n.label)).length : 0),
+    [graph]
+  );
   const edges = useMemo<Edge[]>(
     () =>
       (graph?.edges ?? []).map((edge, index) => ({
@@ -188,7 +234,12 @@ export function TaskGraphPreviewDialog({
               </span>
               {graph && (
                 <span className="text-xs text-slate-400 dark:text-stone-500">
-                  {graph.nodes.length} 个实体 · {graph.edges.length} 条关系
+                  {ownNodeCount} 个实体 · {graph.edges.length} 条关系
+                  {/* 接口为了不让对标关系缺端点，会额外带上本体节点 —— 单独说明，
+                      不然这里的实体数会比任务详情卡片上的 kg.node_count 多 */}
+                  {graph.nodes.length > ownNodeCount
+                    ? `（另含 ${graph.nodes.length - ownNodeCount} 个对标概念）`
+                    : ""}
                   {graph.kg?.model ? ` · 抽取模型 ${graph.kg.model}` : ""}
                 </span>
               )}

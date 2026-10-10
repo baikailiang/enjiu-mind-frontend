@@ -422,6 +422,14 @@ interface PaneProps {
   /** 生成前的模型 / 思考深度选择器，由主弹窗注入 */
   options: React.ReactNode;
   onGenerate: () => void;
+  /**
+   * 是否有该库的内容写权限（后端的 can_write）。
+   *
+   * 生成产物要花大模型 Token，属于**写**动作 —— 只读成员看不到「生成 / 重新生成」
+   * 按钮，只能看别人已经生成好的内容。后端对这两个端点也做了同样判定，
+   * 前端隐藏只是为了别让用户「点下去才 403」。
+   */
+  canWrite: boolean;
 }
 
 /** 加载中那一行；正文收完（streamComplete）就不再显示 —— 后面的等待没有意义 */
@@ -445,6 +453,26 @@ function emptyStateOf(
   meta: (typeof TAB_META)[keyof typeof TAB_META],
   p: PaneProps,
 ) {
+  // 只读成员：只说「还没有」，不给生成入口（连模型选择器一起藏掉，
+  // 否则摆着选不了、点不了，比不显示更让人困惑）
+  if (!p.canWrite) {
+    return (
+      <div className="flex flex-col items-center justify-center gap-3 py-14 text-center">
+        <span
+          className="flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 text-slate-400 dark:bg-white/10 dark:text-stone-500"
+          aria-hidden
+        >
+          {meta.icon}
+        </span>
+        <p className="text-[15px] font-medium text-slate-600 dark:text-stone-300">
+          还没有生成{meta.title}
+        </p>
+        <p className="text-sm text-slate-400 dark:text-stone-500">
+          你对该知识库只有查看权限，无法生成内容。
+        </p>
+      </div>
+    );
+  }
   return (
     <div className="flex flex-col items-center justify-center gap-3 py-14 text-center">
       <span
@@ -474,7 +502,8 @@ function errorOf(
   return (
     <div className="space-y-3">
       <Notice tone="red" title={`${meta.title}生成失败`} detail={p.error ?? ""} />
-      {withRetry && (
+      {/* 只读成员不给「重新生成」：他本来也没有生成权限，重试只会再吃一个 403 */}
+      {withRetry && p.canWrite && (
         <div className="flex justify-center">
           <Button type="button" variant="outline" size="sm" onClick={p.onGenerate}>
             重新生成
@@ -569,10 +598,13 @@ function MindmapPane(p: PaneProps) {
 export function KnowledgeDialog({
   kbId,
   task,
+  canWrite,
   onOpenChange,
 }: {
   kbId: number;
   task: ImportTask | null;
+  /** 该库的内容写权限（后端的 can_write）—— 决定产物能否生成 / 重新生成 */
+  canWrite: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const [detail, setDetail] = useState<ImportTaskResultDetail | null>(null);
@@ -960,6 +992,7 @@ export function KnowledgeDialog({
                     />
                   ),
                   onGenerate: () => void handleGenerate(ak),
+                  canWrite,
                 };
                 const Pane =
                   tabKey === "summary"

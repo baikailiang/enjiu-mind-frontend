@@ -24,6 +24,31 @@ export interface AiModel {
   enabled: boolean;
   remark: string;
   /**
+   * 归属：0 = 平台级（全平台共享）、其余 = 所属组织 ID。
+   *
+   * 平台级只有超管能维护，组织管理员看得到但改不了。
+   */
+  tenant_id: number;
+  /**
+   * 归属的语义化标签。
+   *
+   * - `"platform"` —— 平台级，全平台所有组织都能用
+   * - `"tenant"` —— 本组织私有
+   *
+   * 由后端算好，前端不要用 `tenant_id === 0` 自己再判一遍。
+   */
+  scope: "platform" | "tenant";
+  owner_id: number | null;
+  /** 组织内的可见性三档，取值与知识库一致 */
+  visibility: ModelVisibility | null;
+  scope_id: number | null;
+  /**
+   * 当前登录者能不能改 / 删这一条 —— **归属与权限码都算过**的结果。
+   *
+   * 前端据此渲染按钮即可，不必自己把「平台级只有超管能改」这条规则再实现一遍。
+   */
+  can_manage: boolean;
+  /**
    * 思考深度能力（只有 llm 类有）。
    *
    * - `adjustable: false` —— 任何档位都不会生效，界面应禁用整个选择器
@@ -38,6 +63,23 @@ export interface AiModel {
   created_at: string;
   updated_at: string;
 }
+
+/** 组织内的可见性三档。取值需与后端 `app/schemas/ai_model.py` 的 Visibility 一致 */
+export type ModelVisibility = "PUBLIC_TENANT" | "SCOPE" | "PRIVATE";
+
+export const MODEL_VISIBILITY_OPTIONS: ReadonlyArray<{
+  value: ModelVisibility;
+  label: string;
+  hint: string;
+}> = [
+  {
+    value: "PUBLIC_TENANT",
+    label: "本组织公开",
+    hint: "本组织的成员都能看到并使用",
+  },
+  { value: "SCOPE", label: "指定范围", hint: "只在指定的组织范围内可用" },
+  { value: "PRIVATE", label: "仅自己", hint: "只有你自己（和超管）能看到" },
+];
 
 export interface AiModelListResponse {
   items: AiModel[];
@@ -55,6 +97,13 @@ export interface AiModelCreate {
   enabled?: boolean;
   is_default?: boolean;
   remark?: string;
+  visibility?: ModelVisibility;
+  scope_id?: number;
+  /**
+   * 仅平台超管有效：`true` = 建成平台级（全平台所有组织共享），
+   * `false`（默认）= 本组织私有。普通组织管理员传了会被后端拒绝。
+   */
+  share_platform?: boolean;
 }
 
 /** 更新：只传要改的字段。api_key 不传表示保留原密钥 */
@@ -66,6 +115,8 @@ export interface AiModelUpdate {
   enabled?: boolean;
   is_default?: boolean;
   remark?: string;
+  visibility?: ModelVisibility;
+  scope_id?: number;
 }
 
 /** 厂商目录里的一个推荐模型 */

@@ -448,13 +448,28 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
                 )}
                 {embeddingModels.map((model) => (
                   <SelectItem key={model.id} value={String(model.id)}>
-                    {model.name}（{model.model_name}）
+                    <span className="flex flex-wrap items-baseline gap-x-2">
+                      <span>
+                        {model.name}（{model.model_name}）
+                      </span>
+                      {/* 平台级向量模型不是本组织配的：标出来用户才知道它的
+                          密钥归平台管，自己改不了（详见模型中心） */}
+                      {model.scope === "platform" && (
+                        <span
+                          title="平台级：全平台所有组织共用，只有平台超级管理员能修改"
+                          className="rounded-full bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-700 dark:bg-amber-500/15 dark:text-amber-300"
+                        >
+                          平台共享
+                        </span>
+                      )}
+                    </span>
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
             <p className="pt-1.5 text-xs leading-relaxed text-slate-400 dark:text-stone-500">
-              候选为模型中心登记的向量模型，其中标了默认的那个是预选项。
+              候选为模型中心登记的向量模型，其中标了默认的那个是预选项；标「平台共享」的是
+              全平台共用的模型。
             </p>
           </div>
 

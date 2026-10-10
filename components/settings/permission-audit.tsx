@@ -4,7 +4,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, History, Loader2, RefreshCw, Search } from "lucide-react";
 import { toast } from "sonner";
 
-import { listPermissionAudit, listUsers, type PermissionAuditEntry } from "@/lib/api";
+import {
+  listPermissionAudit,
+  listTenants,
+  listUsers,
+  type PermissionAuditEntry,
+  type TenantInfo,
+} from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -34,8 +40,12 @@ const ACTION_META: Record<string, { label: string; tone: ChipTone }> = {
   create_role: { label: "创建角色", tone: "sky" },
   update_role: { label: "修改角色", tone: "violet" },
   delete_role: { label: "删除角色", tone: "amber" },
-  create_user: { label: "创建用户", tone: "sky" },
-  update_user: { label: "修改用户", tone: "violet" },
+  create_user: { label: "创建成员", tone: "sky" },
+  update_user: { label: "修改成员", tone: "violet" },
+  delete_user: { label: "删除成员", tone: "amber" },
+  create_org_unit: { label: "新建部门", tone: "sky" },
+  update_org_unit: { label: "修改部门", tone: "violet" },
+  delete_org_unit: { label: "删除部门", tone: "amber" },
   seed: { label: "导入种子", tone: "gray" },
 };
 
@@ -61,6 +71,7 @@ const FIELD_LABEL: Record<string, string> = {
   is_active: "启用状态",
   is_superuser: "超管标记",
   tenant_id: "所属组织",
+  org_unit_ids: "所属部门",
 };
 
 /** 把 target 字符串讲成人话 */
@@ -70,12 +81,21 @@ function describeTarget(target: string): string {
   const role = target.match(/^role:(\d+)$/);
   if (role) return `角色 #${role[1]}`;
   const user = target.match(/^user:(\d+)$/);
-  if (user) return `用户 #${user[1]}`;
+  if (user) return `成员 #${user[1]}`;
+  const orgUnit = target.match(/^org_unit:(\d+)$/);
+  if (orgUnit) return `部门 #${orgUnit[1]}`;
   return target || "—";
 }
 
-/** detail 里值得展示的条目（其余忽略，避免把内部结构糊到界面上） */
-function describeDetail(detail: Record<string, unknown>): { label: string; value: string }[] {
+/** detail 里值得展示的条目（其余忽略，避免把内部结构糊到界面上）
+ *
+ * tenant_id 有三级兜底：后端在 detail 里同时塞 tenant_name（新记录），
+ * 没有（历史记录）就查已加载的 tenants 列表，最后兜底 `#${id}`。
+ */
+function describeDetail(
+  detail: Record<string, unknown>,
+  tenantsMap?: Map<number, string>,
+): { label: string; value: string }[] {
   const out: { label: string; value: string }[] = [];
   if (typeof detail.username === "string") out.push({ label: "用户", value: detail.username });
   if (typeof detail.code === "string") out.push({ label: "角色标识", value: detail.code });
@@ -88,15 +108,22 @@ function describeDetail(detail: Record<string, unknown>): { label: string; value
       value: detail.permissions.length ? detail.permissions.join("、") : "（已清空）",
     });
   }
-  // 改用户时后端只回字段名、不回值（其中可能有密码），所以这里只能列出改了哪些
   if (Array.isArray(detail.fields)) {
     out.push({
       label: "变更字段",
       value: detail.fields.map((f) => FIELD_LABEL[String(f)] ?? String(f)).join("、"),
     });
   }
-  if (typeof detail.tenant_id === "number") out.push({ label: "组织", value: `#${detail.tenant_id}` });
-  if (typeof detail._raw === "string") out.push({ label: "明细", value: "（无法解析）" });
+  // tenant_id：新记录 detail 里有 tenant_name；历史记录从 tenantsMap 查；都没有就兜底 #id
+  if (typeof detail.tenant_id === "number") {
+    const nameFromDetail = typeof detail.tenant_name === "string" ? detail.tenant_name : null;
+    const nameFromMap = tenantsMap?.get(detail.tenant_id);
+    const name = nameFromDetail ?? nameFromMap ?? `#${detail.tenant_id}`;
+    out.push({ label: "组织", value: name });
+  }
+  if (typeof detail.is_superuser === "boolean") {
+    out.push({ label: "超管", value: detail.is_superuser ? "是" : "否" });
+  }
   return out;
 }
 
@@ -133,9 +160,6 @@ function dayLabel(iso: string | null): string {
  * 1. **按天分组** —— 「上周三改了什么」是审计最常问的问题，平铺列表要一条条数日期；
  * 2. **筛选补齐** —— 动作、操作者、时间范围、对象搜索（原来只有动作）；
  * 3. **可展开明细** —— 点开看具体改了什么，不用再去猜。
- *
- * 明细里**只显示变化了哪些字段，不显示新旧值** —— 后端 admin_update 就是这么
- * 设计的（变更字段里可能有 password，落值等于把密码写进审计表）。
  */
 export function PermissionAuditList() {
   const [items, setItems] = useState<PermissionAuditEntry[]>([]);
@@ -151,6 +175,8 @@ export function PermissionAuditList() {
 
   /** 操作者下拉的候选。走用户列表，比从已加载的记录里猜要全 */
   const [actors, setActors] = useState<{ id: number; username: string }[]>([]);
+  /** 组织名映射 —— 审计 detail 里只存 tenant_id 时查名字 */
+  const [tenants, setTenants] = useState<TenantInfo[]>([]);
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
 
   // 搜索框防抖：每敲一个字就重查一次太浪费
@@ -200,7 +226,17 @@ export function PermissionAuditList() {
     listUsers({ limit: 200 })
       .then((rows) => setActors(rows.map((u) => ({ id: u.id, username: u.username }))))
       .catch(() => setActors([]));
+    listTenants()
+      .then((rows) => setTenants(rows))
+      .catch(() => setTenants([]));
   }, []);
+
+  /** tenant_id → 组织名，给 describeDetail 查名字用 */
+  const tenantsMap = useMemo(() => {
+    const m = new Map<number, string>();
+    tenants.forEach((t) => m.set(t.id, t.name));
+    return m;
+  }, [tenants]);
 
   /** 按天分组。数据本来就是倒序的，顺序扫一遍即可，不用排序 */
   const groups = useMemo(() => {
@@ -323,7 +359,7 @@ export function PermissionAuditList() {
               <ul>
                 {group.rows.map((item) => {
                   const meta = ACTION_META[item.action] ?? { label: item.action, tone: "gray" as ChipTone };
-                  const extras = describeDetail(item.detail);
+                  const extras = describeDetail(item.detail, tenantsMap);
                   const open = expanded.has(item.id);
                   return (
                     <li key={item.id} className="px-1">
@@ -346,25 +382,22 @@ export function PermissionAuditList() {
                           {/* 明细：只在展开时渲染，长列表不会因为隐藏内容变重 */}
                           {open ? (
                             extras.length ? (
-                              <div className="mt-2.5 rounded-lg border border-slate-100 bg-white/70 px-3 py-2.5 text-[12.5px] dark:border-white/10 dark:bg-white/[0.04]">
-                                <div className="mb-1.5 text-slate-500 dark:text-stone-400">变更明细</div>
-                                <dl className="flex flex-col gap-1">
+                              <div className="mt-2.5 rounded-lg border border-slate-100 bg-white/60 px-3 py-2 text-[12.5px] dark:border-white/10 dark:bg-white/[0.03]">
+                                <div className="mb-2 text-[11.5px] font-medium tracking-wide text-slate-400 dark:text-stone-500">
+                                  变更明细
+                                </div>
+                                <div className="flex flex-wrap gap-1.5">
                                   {extras.map((e) => (
-                                    <div key={e.label} className="flex gap-2">
-                                      <dt className="shrink-0 text-slate-500 dark:text-stone-400">
-                                        {e.label}
-                                      </dt>
-                                      <dd className="min-w-0 break-all text-slate-600 dark:text-stone-300">
-                                        {e.value}
-                                      </dd>
-                                    </div>
+                                    <span
+                                      key={e.label}
+                                      title={e.value}
+                                      className="rounded-full bg-slate-100 px-2 py-0.5 text-[11.5px] text-slate-600 dark:bg-white/10 dark:text-stone-300"
+                                    >
+                                      <span className="text-slate-400 dark:text-stone-500">{e.label}:</span>
+                                      <span className="ml-1 text-slate-700 dark:text-stone-200">{e.value}</span>
+                                    </span>
                                   ))}
-                                </dl>
-                                {Array.isArray(item.detail.fields) ? (
-                                  <p className="mt-2 text-[11.5px] leading-relaxed text-slate-500 dark:text-stone-400">
-                                    后端只记录变更了哪些字段、不记录新旧值 —— 变更字段里可能包含密码。
-                                  </p>
-                                ) : null}
+                                </div>
                               </div>
                             ) : (
                               <p className="mt-2 text-[12.5px] text-slate-500 dark:text-stone-400">
@@ -434,22 +467,30 @@ function describeAction(entry: PermissionAuditEntry): string {
   switch (entry.action) {
     case "grant":
       return kbUser
-        ? `给 用户 #${kbUser[2]} 授了 知识库 #${kbUser[1]} 的「${role ?? "成员"}」`
+        ? `给 成员 #${kbUser[2]} 授了 知识库 #${kbUser[1]} 的「${role ?? "成员"}」`
         : `授了 ${describeTarget(entry.target)}`;
     case "revoke":
       return kbUser
-        ? `撤销了 用户 #${kbUser[2]} 在 知识库 #${kbUser[1]} 的授权`
+        ? `撤销了 成员 #${kbUser[2]} 在 知识库 #${kbUser[1]} 的授权`
         : `撤销了 ${describeTarget(entry.target)}`;
     case "create_user":
-      return `创建了用户 ${userName ?? `#${shortId}`}`;
+      return `创建了成员 ${userName ?? `#${shortId}`}`;
     case "update_user":
-      return `修改了用户 ${userName ?? `#${shortId}`}`;
+      return `修改了成员 ${userName ?? `#${shortId}`}`;
+    case "delete_user":
+      return `删除了成员 ${userName ?? `#${shortId}`}`;
     case "create_role":
       return `创建了角色 #${shortId}`;
     case "update_role":
       return `修改了角色 #${shortId}`;
     case "delete_role":
       return `删除了角色 #${shortId}`;
+    case "create_org_unit":
+      return `新建了部门 ${userName ?? describeTarget(entry.target)}`;
+    case "update_org_unit":
+      return `修改了部门 ${userName ?? describeTarget(entry.target)}`;
+    case "delete_org_unit":
+      return `删除了部门 ${userName ?? describeTarget(entry.target)}`;
     default:
       return `操作了 ${describeTarget(entry.target)}`;
   }

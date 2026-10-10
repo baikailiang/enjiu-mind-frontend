@@ -25,6 +25,49 @@ export interface KnowledgeBase {
   owner_id?: number | null;
   visibility?: string | null;
   can_manage?: boolean;
+  /**
+   * 能否往库里写内容（上传文档 / 触发 URL 抓取）：owner / editor 成员 / 超管。
+   * **与 can_manage 不是一回事** —— editor 能写内容但不能管库。
+   * 详情页的「导入知识」入口看这个字段：只看 can_manage 会把 editor 的入口藏掉，
+   * 完全不看则会把 viewer 的入口放出来（点进去到提交才 403）。
+   */
+  can_write?: boolean;
+  /**
+   * 编辑知识库时由后端回填：改了向量模型且库内已有文档 → true。
+   * 前端据此提示「需要重建索引」—— 不重建的话新旧向量不在同一空间，
+   * 检索会失效（同维度换模型时是**静默**失效，最难发现）。
+   * 其它读取场景恒为 false：它是「本次操作的提示」，不是知识库的固有属性。
+   */
+  needs_reindex?: boolean;
+}
+
+/** 按知识库重建索引的受理结果（202） */
+export interface ReindexResponse {
+  /** 本次重建批次标识，用于轮询进度 */
+  batch_id: string;
+  /** 纳入重建的文档数（不含被跳过的音视频） */
+  total: number;
+  dispatched: number;
+  /**
+   * 因音视频需重新解析而跳过的数量。一期不支持音视频重建，
+   * 前端必须据此明示「音视频资料需重新上传或等待二期支持」，
+   * 否则用户会以为连音视频也重建过了。
+   */
+  skipped_media: number;
+}
+
+/** 重建批次进度（只声明前端用到的字段，口径与导入批次完全一致） */
+export interface ReindexStatus {
+  batch_id: string;
+  /** pending / processing / success / failed */
+  status: string;
+  progress: number;
+  total_tasks: number;
+  pending_tasks: number;
+  processing_tasks: number;
+  success_tasks: number;
+  failed_tasks: number;
+  error_message?: string | null;
 }
 
 export interface KnowledgeBaseCreate {

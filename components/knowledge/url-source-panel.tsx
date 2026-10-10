@@ -92,7 +92,14 @@ function snapshotFilename(page: UrlPage): string {
   return safe || `snapshot-${page.id}`;
 }
 
-export function UrlSourcePanel({ kbId }: { kbId: number }) {
+export function UrlSourcePanel({
+  kbId,
+  canWrite,
+}: {
+  kbId: number;
+  /** 该库的内容写权限（后端的 can_write）：只读成员不能改抓取配置 */
+  canWrite: boolean;
+}) {
   const [sources, setSources] = useState<UrlSource[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -203,15 +210,18 @@ export function UrlSourcePanel({ kbId }: { kbId: number }) {
                     {SYNC_STATUS_LABELS[source.sync_status] ?? source.sync_status}
                   </span>
 
-                  {/* 溯源快照开关：开启后的同步才保存原始 HTML，已有页面不回溯补存 */}
-                  <label className="hidden shrink-0 items-center gap-2 sm:flex">
-                    <span className="text-xs text-slate-500 dark:text-stone-400">溯源快照</span>
-                    <Switch
-                      checked={snapshotOn}
-                      disabled={togglingId === source.id}
-                      onCheckedChange={(v) => void handleToggleSnapshot(source, v)}
-                    />
-                  </label>
+                  {/* 溯源快照开关：开启后的同步才保存原始 HTML，已有页面不回溯补存。
+                      它是写动作（PATCH 抓取配置），只读成员连开关都不显示 */}
+                  {canWrite && (
+                    <label className="hidden shrink-0 items-center gap-2 sm:flex">
+                      <span className="text-xs text-slate-500 dark:text-stone-400">溯源快照</span>
+                      <Switch
+                        checked={snapshotOn}
+                        disabled={togglingId === source.id}
+                        onCheckedChange={(v) => void handleToggleSnapshot(source, v)}
+                      />
+                    </label>
+                  )}
 
                   <Button
                     type="button"

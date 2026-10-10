@@ -5,7 +5,6 @@ import { useParams, useRouter } from "next/navigation";
 import {
   ArrowLeft,
   BookOpen,
-  Boxes,
   CalendarDays,
   Clock,
   FileText,
@@ -24,7 +23,6 @@ import {
   getKnowledgeBase,
   getKnowledgeBaseDocStats,
   getReindexStatus,
-  listModels,
   reindexKnowledgeBase,
 } from "@/lib/api";
 import { getCachedKnowledgeBase, setCachedKnowledgeBase } from "@/lib/kb-cache";
@@ -75,9 +73,6 @@ export default function KnowledgeDetailPage() {
   const [reindexStatus, setReindexStatus] = useState<ReindexStatus | null>(null);
   const [reindexError, setReindexError] = useState<string | null>(null);
   const [reindexStarting, setReindexStarting] = useState(false);
-  /** 向量模型显示名（按 KB 的 embedding_model_id 从模型中心查回来；
-      查不到 = 模型被禁用/删除，页头显示「已移除」） */
-  const [embeddingModelName, setEmbeddingModelName] = useState<string | null>(null);
 
   const id = Number(params.id);
 
@@ -106,24 +101,6 @@ export default function KnowledgeDetailPage() {
       })
       .finally(() => setLoading(false));
   }, [id]);
-
-  // 向量模型名：KB 数据带的是 id,页头要展示名字得查一次模型中心。
-  // 只在拿到 KB 后查(要读它的 embedding_model_id),失败静默——
-  // 展示「已移除」比整个页头报错好
-  useEffect(() => {
-    if (!kb?.embedding_model_id) return;
-    let alive = true;
-    listModels("embedding")
-      .then((res) => {
-        if (!alive) return;
-        const match = res.items.find((m) => m.id === kb.embedding_model_id);
-        setEmbeddingModelName(match ? match.name : null);
-      })
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-    };
-  }, [kb?.embedding_model_id]);
 
   // 统计随导入进度变化：提交后立刻拉一次，之后由 statsTick 轮询直到没有在途任务。
   // 不能只依赖 taskRefreshKey——那只在提交的瞬间触发，解析完成是 worker 那边的事，
@@ -246,17 +223,6 @@ export default function KnowledgeDetailPage() {
             <ArrowLeft className="h-4 w-4" />
           </Button>
           <h1 className="min-w-0 truncate text-xl font-bold text-brand-800 dark:text-brand-200">{kb.name}</h1>
-          {/* 向量模型标签：建库时选了哪个、当前用哪个，这里一眼可见 ——
-              不展示的话用户以为「选了没保存」(它确实保存了,只是页头原来什么都不显示) */}
-          {kb.embedding_model_id ? (
-            <span
-              title="本库使用的向量模型（换模型后需重建索引）"
-              className="hidden shrink-0 items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600 dark:bg-white/10 dark:text-stone-300 sm:inline-flex"
-            >
-              <Boxes className="h-3.5 w-3.5 text-slate-400 dark:text-stone-500" aria-hidden />
-              {embeddingModelName ?? "向量模型已移除"}
-            </span>
-          ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {/* 成员管理：后端接口早就有了，这里补上入口。
@@ -274,7 +240,7 @@ export default function KnowledgeDetailPage() {
             </Button>
           )}
           {/* 重建索引：换过向量模型后用它把存量文档按新模型重算一遍。
-              只有库管理权限可见 —— 与后端 can_manage_row 的判定一致 */}
+              只有库管理权限可见 —— 与后端 can_manage_kb 的判定一致 */}
           {kb.can_manage && (
             <Button
               type="button"
@@ -287,10 +253,15 @@ export default function KnowledgeDetailPage() {
               {reindexRunning ? "重建中…" : "重建索引"}
             </Button>
           )}
-          <Button type="button" size="sm" onClick={() => setWizardOpen(true)}>
-            <Plus className="mr-1.5 h-4 w-4" />
-            导入知识
-          </Button>
+          {/* 导入知识：内容写入口，看 can_write 而不是 can_manage ——
+              editor 成员能上传但不管库，只看 can_manage 会把他的入口也藏掉；
+              而 viewer 只读，入口必须隐藏（否则点进去、填完表单才 403）。 */}
+          {kb.can_write && (
+            <Button type="button" size="sm" onClick={() => setWizardOpen(true)}>
+              <Plus className="mr-1.5 h-4 w-4" />
+              导入知识
+            </Button>
+          )}
         </div>
       </div>
 
@@ -381,14 +352,22 @@ export default function KnowledgeDetailPage() {
         />
       </div>
 
-      {/* 网页来源：同步状态、溯源快照开关与页面级快照查看/下载入口 */}
-      <UrlSourcePanel kbId={id} />
+      {/* 网页来源：同步状态、溯源快照开关与页面级快照查看/下载入口。
+          快照开关会 PATCH 抓取配置，所以把内容写权限透传下去 —— 只读成员
+          能看列表与快照，但改不了配置 */}
+      <UrlSourcePanel kbId={id} canWrite={Boolean(kb.can_write)} />
 
       <div className="glass-panel flex-1 p-4 sm:p-6">
         <ImportTaskList
           kbId={id}
           refreshKey={taskRefreshKey}
-          emptyState={<EmptyDataState onImport={() => setWizardOpen(true)} />}
+          canWrite={Boolean(kb.can_write)}
+          emptyState={
+            <EmptyDataState
+              onImport={() => setWizardOpen(true)}
+              canImport={Boolean(kb.can_write)}
+            />
+          }
           onTasksChanged={() => setStatsTick((t) => t + 1)}
         />
       </div>
@@ -471,7 +450,14 @@ function StatCard({
   );
 }
 
-function EmptyDataState({ onImport }: { onImport: () => void }) {
+function EmptyDataState({
+  onImport,
+  canImport,
+}: {
+  onImport: () => void;
+  /** 没有内容写权限（如 viewer）时不摆按钮，改为说明原因 */
+  canImport: boolean;
+}) {
   return (
     <div className="flex h-full flex-col items-center justify-center py-16 text-center">
       <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-200 to-brand-50 shadow-sm">
@@ -481,12 +467,18 @@ function EmptyDataState({ onImport }: { onImport: () => void }) {
       <p className="mt-1 w-full text-center text-sm text-slate-500 dark:text-stone-400">
         支持多种格式文档和音视频数据导入，让 AI 基于真实资料回答问题。
       </p>
-      <div className="mt-6">
-        <Button type="button" onClick={onImport}>
-          <Plus className="mr-1.5 h-4 w-4" />
-          导入知识
-        </Button>
-      </div>
+      {canImport ? (
+        <div className="mt-6">
+          <Button type="button" onClick={onImport}>
+            <Plus className="mr-1.5 h-4 w-4" />
+            导入知识
+          </Button>
+        </div>
+      ) : (
+        <p className="mt-6 text-xs text-slate-400 dark:text-stone-500">
+          你在本库是只读成员，导入知识需要「可编辑」及以上角色
+        </p>
+      )}
     </div>
   );
 }

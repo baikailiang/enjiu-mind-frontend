@@ -7,7 +7,6 @@ import {
   Cpu,
   Eye,
   HardDrive,
-  Layers,
   Pencil,
   Plus,
   Sparkles,
@@ -33,6 +32,7 @@ import {
   setDefaultModel,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { cachedOrgContext, loadOrgContext, type OrgContext } from "@/lib/org-context";
 import type {
   AiModel,
   ModelCatalog,
@@ -80,7 +80,7 @@ const LOCAL_VENDOR_LABEL = "本地部署";
  * 十几个，不会回到最早那种大卡片一屏三个的年代。
  *
  * 卡内三段，各答一个问题：
- * - 名称行——「叫什么 + 什么状态」（默认 / 已停用徽标跟在名称后）；
+ * - 名称行——「叫什么 + 归谁 + 什么状态」（归属 / 默认 / 已停用徽标跟在名称后）；
  * - 模型名胶囊——「调接口时传什么」。等宽 + 浅底是当代 UI 标「技术标识符」
  *   的通用写法（GitHub 的 code chip 那一路）；之前行列表里不用等宽，理由是
  *   它和同一串字符的无衬线写法上下并排、两种字族叠在一起显脏——胶囊化之后
@@ -99,6 +99,8 @@ function ModelCard({
   onEdit,
   onDelete,
   onSetDefault,
+  canUpdate,
+  canDelete,
   busy,
 }: {
   model: AiModel;
@@ -107,6 +109,10 @@ function ModelCard({
   onEdit: () => void;
   onDelete: () => void;
   onSetDefault: () => void;
+  /** 是否能改这一条：**权限码与归属都算过**（见 renderCard 的调用处） */
+  canUpdate: boolean;
+  /** 是否能删这一条 */
+  canDelete: boolean;
   busy: boolean;
 }) {
   const dimension =
@@ -123,8 +129,18 @@ function ModelCard({
         aria-hidden
       />
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* 名称 + 状态徽标 */}
+        {/* 名称 + 归属 + 状态徽标 */}
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          {/* 平台级徽标。它说的是「这条不是本组织配的」，是一件会影响判断的
+              事实（能不能改、密钥是谁的），所以放在名称这一行而不是折进备注 */}
+          {model.scope === "platform" && (
+            <span
+              title="平台级：全平台所有组织都能看到并使用，只有平台超级管理员能修改"
+              className="shrink-0 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:bg-amber-500/15 dark:text-amber-300"
+            >
+              平台共享
+            </span>
+          )}
           <span className="truncate text-sm font-medium text-slate-700 dark:text-stone-200">
             {model.name}
           </span>
@@ -150,7 +166,7 @@ function ModelCard({
             {model.remark && <span>{model.remark}</span>}
           </p>
           <div className="flex shrink-0 items-center gap-0.5">
-            {!model.is_default && model.enabled && (
+            {!model.is_default && model.enabled && canUpdate && (
               <button
                 type="button"
                 title="设为默认"
@@ -161,24 +177,28 @@ function ModelCard({
                 <Star className="h-3.5 w-3.5" />
               </button>
             )}
-            <button
-              type="button"
-              title="编辑"
-              disabled={busy}
-              onClick={onEdit}
-              className="rounded-md p-1.5 text-slate-400 transition-colors hover:bg-brand-100 hover:text-brand-700 disabled:opacity-50 dark:text-stone-500 dark:hover:bg-brand-500/15 dark:hover:text-brand-300"
-            >
-              <Pencil className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              title="删除"
-              disabled={busy}
-              onClick={onDelete}
-              className="rounded-md p-1.5 text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50 dark:text-stone-500 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
+            {canUpdate && (
+              <button
+                type="button"
+                title="编辑"
+                disabled={busy}
+                onClick={onEdit}
+                className="rounded-md p-1.5 text-slate-400 transition-colors hover:bg-brand-100 hover:text-brand-700 disabled:opacity-50 dark:text-stone-500 dark:hover:bg-brand-500/15 dark:hover:text-brand-300"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+              </button>
+            )}
+            {canDelete && (
+              <button
+                type="button"
+                title="删除"
+                disabled={busy}
+                onClick={onDelete}
+                className="rounded-md p-1.5 text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50 dark:text-stone-500 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -248,6 +268,35 @@ export default function ModelsPage() {
   const [editing, setEditing] = useState<AiModel | null>(null);
   const [pendingDelete, setPendingDelete] = useState<AiModel | null>(null);
 
+  /** 模型中心的权限门控：平台超管或持有 model.* 权限码才放行。
+   *  权限码由 /org/context 下发（判定轴是本组织角色：owner/admin 全量、
+   *  member 只读、未加入成员名单无权限）。用缓存同步起手，避免首帧闪一下 */
+  const [orgCtx, setOrgCtx] = useState<OrgContext | null>(() => cachedOrgContext());
+  const [ctxReady, setCtxReady] = useState(() => cachedOrgContext() !== null);
+  useEffect(() => {
+    let alive = true;
+    void loadOrgContext().then((ctx) => {
+      if (alive) {
+        setOrgCtx(ctx);
+        setCtxReady(true);
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const perms = useMemo(
+    () => new Set(orgCtx?.model_permissions ?? []),
+    [orgCtx]
+  );
+  const isSuper = Boolean(orgCtx?.is_superuser);
+  const canRead = isSuper || perms.has("model.read");
+  const canCreate = isSuper || perms.has("model.create");
+  const canUpdate = isSuper || perms.has("model.update");
+  const canDelete = isSuper || perms.has("model.delete");
+  const canWrite = canCreate || canUpdate;
+
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     try {
@@ -266,9 +315,10 @@ export default function ModelsPage() {
     }
   }, []);
 
+  // 没读权限就不发请求（省一次 403），等钥匙包就绪后再判定
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (canRead) void load();
+  }, [load, canRead]);
   const activeCatalog: ModelTypeCatalog | undefined = useMemo(
     () => catalog?.model_types.find((t) => t.value === activeType),
     [catalog, activeType]
@@ -357,12 +407,27 @@ export default function ModelsPage() {
     }
   }
 
+  /**
+   * 卡片上的按钮要过**两道**：
+   *
+   * 1. 权限码（`canUpdate` / `canDelete`，来自本组织角色）—— 你在这个组织里
+   *    有没有改模型的资格；
+   * 2. 归属（`model.can_manage`，后端按记录的 tenant_id 与超管身份算好）—— 这
+   *    一条**是不是你的**。平台级模型对所有组织可见（那是有意的），但只有超管
+   *    能改，组织管理员点上去只会拿到 403。
+   *
+   * 原先只看第 1 道，于是组织管理员对平台级模型也会看到一颗能点的编辑按钮。
+   * 后端那两道防线一直都在（改了也是 403 / 404），但把点不动的按钮亮给用户
+   * 是纯粹的误导。
+   */
   const renderCard = (model: AiModel) => (
     <ModelCard
       key={model.id}
       model={model}
       accent={TYPE_META[activeType].accent}
       busy={busyId === model.id}
+      canUpdate={canUpdate && model.can_manage}
+      canDelete={canDelete && model.can_manage}
       onEdit={() => {
         setEditing(model);
         setDialogOpen(true);
@@ -371,6 +436,31 @@ export default function ModelsPage() {
       onSetDefault={() => void handleSetDefault(model)}
     />
   );
+
+  // 钥匙包就绪但没读权限：整页显示占位，不发请求也不渲染列表
+  if (ctxReady && !canRead) {
+    return (
+      <div className="flex flex-col gap-6">
+        <div className="glass-panel flex items-center gap-3 p-4 sm:p-5">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 text-white shadow-warm ring-1 ring-inset ring-white/20">
+            <Cpu className="h-6 w-6" />
+          </span>
+          <h1 className="text-2xl font-bold tracking-tight text-brand-800 dark:text-brand-200">
+            模型中心
+          </h1>
+        </div>
+        <div className="glass-panel-dashed flex flex-col items-center justify-center px-6 py-14">
+          <Cpu className="mb-3 h-10 w-10 text-brand-300 dark:text-brand-200" />
+          <p className="text-sm font-medium text-slate-600 dark:text-stone-300">
+            你没有查看模型中心的权限
+          </p>
+          <p className="mt-1 text-xs text-slate-400 dark:text-stone-500">
+            请联系本组织管理员为你开通相应角色。
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -388,29 +478,25 @@ export default function ModelsPage() {
             <h1 className="text-2xl font-bold tracking-tight text-brand-800 dark:text-brand-200">
               模型中心
             </h1>
-            {/* 这句定位语做成带图标的胶囊徽标，而不是一行飘着的灰字：
-                它是整个模型中心的核心概念，值得一个视觉锚点 */}
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-brand-200/60 bg-white/70 px-3 py-1 text-xs font-medium text-slate-500 shadow-sm dark:border-brand-500/30 dark:bg-white/10 dark:text-stone-400">
-              <Layers className="h-3.5 w-3.5 text-brand-500 dark:text-brand-400" aria-hidden />
-              每类可配置多个模型
-            </span>
           </div>
-          <Button
-            onClick={() => {
-              setEditing(null);
-              setDialogOpen(true);
-            }}
-            disabled={!activeCatalog}
-          >
-            <Plus className="mr-1.5 h-4 w-4" />
-            {/* 窄屏只留「新增」：Button 是 whitespace-nowrap 的，缩不下去，
-                带上「向量模型」这一段整颗按钮有 146px，比侧栏挤剩的主区还宽。
-                外面再包一层 span，两段文字才不会被 Button 自带的 gap-2 拉开 */}
-            <span>
-              新增
-              <span className="hidden sm:inline">{activeCatalog?.label ?? "模型"}</span>
-            </span>
-          </Button>
+          {canCreate && (
+            <Button
+              onClick={() => {
+                setEditing(null);
+                setDialogOpen(true);
+              }}
+              disabled={!activeCatalog}
+            >
+              <Plus className="mr-1.5 h-4 w-4" />
+              {/* 窄屏只留「新增」：Button 是 whitespace-nowrap 的，缩不下去，
+                  带上「向量模型」这一段整颗按钮有 146px，比侧栏挤剩的主区还宽。
+                  外面再包一层 span，两段文字才不会被 Button 自带的 gap-2 拉开 */}
+              <span>
+                新增
+                <span className="hidden sm:inline">{activeCatalog?.label ?? "模型"}</span>
+              </span>
+            </Button>
+          )}
         </div>
 
         {/* 三类用途的 Tab。窄屏改成横向滚动而不是硬挤：单个 Tab 光图标 + 一个字 + 角标
@@ -501,26 +587,34 @@ export default function ModelsPage() {
           <p className="text-sm font-medium text-slate-600 dark:text-stone-300">
             还没有配置{activeCatalog?.label ?? "模型"}
           </p>
-          <Button
-            variant="outline"
-            className="mt-5"
-            onClick={() => {
-              setEditing(null);
-              setDialogOpen(true);
-            }}
-            disabled={!activeCatalog}
-          >
-            <Plus className="mr-1.5 h-4 w-4" />
-            {/* 同页头那颗按钮，窄屏收成「新增」，理由见上面 */}
-            <span>
-              新增
-              <span className="hidden sm:inline">{activeCatalog?.label ?? "模型"}</span>
-            </span>
-          </Button>
+          {/* 归属是这一页最容易踩错的一点（配完发现「别的组织也能用」）。
+              空状态是唯一一处能一句话说清的地方，所以写在这儿 */}
+          <p className="mt-1 max-w-md text-center text-xs text-slate-400 dark:text-stone-500">
+            新登记的模型默认只属于本组织，其他组织看不到、也用不到。
+            {isSuper && "需要全平台共用时，可以在新增时勾选「共享给全平台所有组织」。"}
+          </p>
+          {canCreate && (
+            <Button
+              variant="outline"
+              className="mt-5"
+              onClick={() => {
+                setEditing(null);
+                setDialogOpen(true);
+              }}
+              disabled={!activeCatalog}
+            >
+              <Plus className="mr-1.5 h-4 w-4" />
+              {/* 同页头那颗按钮，窄屏收成「新增」，理由见上面 */}
+              <span>
+                新增
+                <span className="hidden sm:inline">{activeCatalog?.label ?? "模型"}</span>
+              </span>
+            </Button>
+          )}
         </div>
       )}
       {/* 新增 / 编辑 */}
-      {activeCatalog && (
+      {activeCatalog && canWrite && (
         <ModelDialog
           open={dialogOpen}
           onOpenChange={setDialogOpen}
@@ -528,6 +622,7 @@ export default function ModelsPage() {
           editing={editing}
           isFirstOfType={visibleModels.length === 0}
           existing={visibleModels}
+          isSuperuser={isSuper}
           onSaved={() => void load(true)}
         />
       )}

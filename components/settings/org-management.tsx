@@ -6,10 +6,12 @@ import {
   ChevronDown,
   ChevronRight,
   GraduationCap,
+  Info,
   Layers,
   Loader2,
   Plus,
   School,
+  Trash2,
   Users,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -17,6 +19,7 @@ import { toast } from "sonner";
 import {
   assignOrgMember,
   createOrgUnit,
+  deleteOrgUnit,
   listOrgUnitMembers,
   listOrgUnits,
   listTenantMembers,
@@ -54,9 +57,10 @@ import {
   tdClass,
   thClass,
   trClass,
+  type ChipTone,
 } from "@/components/settings/section-ui";
 
-/** 组织类型的中文标签。后端 SCOPE_TYPE_VALUES 决定可选值 */
+/** 部门类型的中文标签。后端 SCOPE_TYPE_VALUES 决定可选值 */
 const UNIT_TYPE_LABEL: Record<string, string> = {
   college: "学院",
   department: "部门",
@@ -67,8 +71,19 @@ const UNIT_TYPE_LABEL: Record<string, string> = {
   project: "项目组",
 };
 
-/** 可选的组织类型。与后端 SCOPE_TYPE_VALUES 保持一致 */
-const UNIT_TYPES = ["college", "department", "class", "team"] as const;
+/** 每种单位类型对应的 Chip 色调，让类型一眼可辨 */
+const UNIT_TYPE_TONE: Record<string, ChipTone> = {
+  college: "sky",
+  department: "gray",
+  class: "amber",
+  team: "violet",
+  company: "green",
+  division: "brand",
+  project: "rose",
+};
+
+/** 可选的部门类型。与后端 SCOPE_TYPE_VALUES 保持一致。"部门"放在第一位是默认值 */
+const UNIT_TYPES = ["department", "college", "class", "team"] as const;
 
 const ROOT = "__root__";
 
@@ -102,9 +117,9 @@ function buildTree(units: OrgUnitInfo[]): TreeNode[] {
 }
 
 /**
- * 组织管理。
+ * 部门管理。
  *
- * **左树右面板**的主从布局。左侧是组织树（带成员数徽标），右侧是选中组织的成员。
+ * **左树右面板**的主从布局。左侧是部门树（带成员数徽标），右侧是选中部门的成员。
  *
  * 成员面板把「直接成员」和「继承自上级」**分开列**，这是这次重做的重点：
  * 后端 `_load_user_org_scopes` 会沿 parent 链向上追溯，所以把人加进「软件工程系」，
@@ -123,19 +138,22 @@ export function OrgManagement() {
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [keyword, setKeyword] = useState("");
 
-  /** 直接成员（按组织缓存，避免来回切换时重复请求） */
+  /** 直接成员（按部门缓存，避免来回切换时重复请求） */
   const [direct, setDirect] = useState<Record<number, OrgUnitMember[]>>({});
   const [membersBusy, setMembersBusy] = useState(false);
-  /** 继承自上级的成员：[{ 来源组织, 成员 }] */
+  /** 继承自上级的成员：[{ 来源部门, 成员 }] */
   const [inherited, setInherited] = useState<{ from: string; rows: OrgUnitMember[] }[]>([]);
 
-  /** 新建组织 */
+  /** 新建部门 */
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState("");
-  const [newType, setNewType] = useState<string>(UNIT_TYPES[1]);
+  const [newType, setNewType] = useState<string>(UNIT_TYPES[0]);
   const [newParent, setNewParent] = useState<string>(ROOT);
-  /** 点树节点的「＋」时预设的上级组织 */
+  /** 点树节点的「＋」时预设的上级部门 */
   const [createParentHint, setCreateParentHint] = useState<number | null>(null);
+
+  /** 删除部门确认弹窗 */
+  const [deleteTarget, setDeleteTarget] = useState<OrgUnitInfo | null>(null);
 
   /** 添加成员 */
   const [addPick, setAddPick] = useState<string>("");
@@ -163,7 +181,7 @@ export function OrgManagement() {
         return rows.find((u) => u.parent_id == null)?.id ?? rows[0]?.id ?? null;
       });
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "加载组织失败（需要管理员权限）");
+      toast.error(err instanceof Error ? err.message : "加载部门失败（需要管理员权限）");
     } finally {
       setLoading(false);
     }
@@ -204,7 +222,7 @@ export function OrgManagement() {
     [units, selectedId],
   );
 
-  /** 选中组织的祖先链（由近到远），用于算「继承自上级」 */
+  /** 选中部门的祖先链（由近到远），用于算「继承自上级」 */
   const ancestors = useMemo(() => {
     if (!selected) return [];
     const byId = new Map(units.map((u) => [u.id, u]));
@@ -226,7 +244,7 @@ export function OrgManagement() {
           ...chain.map((a) => listOrgUnitMembers(a.id)),
         ]);
         setDirect((prev) => ({ ...prev, [unitId]: self }));
-        // 直接成员优先 —— 同一个人既在本组织又在上级时，只算「直接」
+        // 直接成员优先 —— 同一个人既在本部门又在上级时，只算「直接」
         const seen = new Set(self.map((m) => m.user_id));
         const groups: { from: string; rows: OrgUnitMember[] }[] = [];
         chain.forEach((ancestor, i) => {
@@ -321,6 +339,25 @@ export function OrgManagement() {
     }
   }
 
+  async function handleDeleteOrgUnit() {
+    if (!deleteTarget) return;
+    setBusy(true);
+    try {
+      await deleteOrgUnit(deleteTarget.id);
+      toast.success(`已删除「${deleteTarget.name}」`);
+      setDeleteTarget(null);
+      // 如果删的是当前选中的部门，选中上级（或清空）
+      if (selectedId === deleteTarget.id) {
+        setSelectedId(deleteTarget.parent_id);
+      }
+      await reload();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "删除失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function renderNode(node: TreeNode): React.ReactNode {
     const hasChildren = node.children.length > 0;
     const isOpen = expanded.has(node.id);
@@ -377,7 +414,7 @@ export function OrgManagement() {
           <button
             type="button"
             aria-label={`在「${node.name}」下新建`}
-            title="新建下级组织"
+            title="新建下级部门"
             onClick={() => {
               setNewParent(String(node.id));
               setCreateParentHint(node.id);
@@ -386,6 +423,17 @@ export function OrgManagement() {
             className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-slate-300 opacity-0 transition-all hover:bg-white/80 hover:text-brand-600 focus-visible:opacity-100 group-hover:opacity-100 dark:text-stone-600 dark:hover:bg-white/10 dark:hover:text-brand-300"
           >
             <Plus className="h-3.5 w-3.5" aria-hidden />
+          </button>
+
+          {/* 悬停才出现的「删除」——放最后，避免误点 */}
+          <button
+            type="button"
+            aria-label={`删除「${node.name}」`}
+            title="删除部门"
+            onClick={() => setDeleteTarget(node)}
+            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-slate-300 opacity-0 transition-all hover:bg-red-50 hover:text-red-500 focus-visible:opacity-100 group-hover:opacity-100 dark:text-stone-600 dark:hover:bg-red-500/10 dark:hover:text-red-400"
+          >
+            <Trash2 className="h-3.5 w-3.5" aria-hidden />
           </button>
         </div>
 
@@ -396,13 +444,13 @@ export function OrgManagement() {
 
   return (
     <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
-      {/* ── 左：组织树 ─────────────────────────────────────────────── */}
+      {/* ── 左：部门树 ─────────────────────────────────────────────── */}
       <Panel className="lg:w-[300px] lg:shrink-0">
         <PanelToolbar>
           <Input
             value={keyword}
             onChange={(e) => setKeyword(e.target.value)}
-            placeholder="搜索组织"
+            placeholder="搜索部门"
             className="h-9 flex-1 text-[13px]"
           />
           <Button
@@ -413,7 +461,7 @@ export function OrgManagement() {
               setCreateParentHint(null);
               setCreateOpen(true);
             }}
-            aria-label="新建组织"
+            aria-label="新建部门"
           >
             <Plus className="h-4 w-4" aria-hidden />
           </Button>
@@ -428,8 +476,8 @@ export function OrgManagement() {
           <EmptyState
             className="m-3 border-0"
             icon={<Building2 className="h-6 w-6" aria-hidden />}
-            title="还没有组织"
-            description="组织用来划分可见范围：给一个组织授权后，它的成员自动可见。"
+            title="还没有部门"
+            description="部门用来划分可见范围：给一个部门授权后，它的成员自动可见。"
             action={
               <Button
                 type="button"
@@ -440,7 +488,7 @@ export function OrgManagement() {
                 }}
               >
                 <Plus className="mr-1.5 h-4 w-4" aria-hidden />
-                新建组织
+                新建部门
               </Button>
             }
           />
@@ -459,10 +507,12 @@ export function OrgManagement() {
                   <span className="truncate text-[15px] font-semibold text-slate-800 dark:text-stone-100">
                     {selected.name}
                   </span>
-                  <Chip tone="gray">{UNIT_TYPE_LABEL[selected.unit_type] ?? selected.unit_type}</Chip>
+                  <Chip tone={UNIT_TYPE_TONE[selected.unit_type] ?? "gray"}>
+                    {UNIT_TYPE_LABEL[selected.unit_type] ?? selected.unit_type}
+                  </Chip>
                 </div>
-                <div className="mt-1 text-[12.5px] text-slate-500 dark:text-stone-400">
-                  上级：{ancestors[0]?.name ?? "顶级组织"}
+                <div className="mt-1 text-[12px] text-slate-400 dark:text-stone-500">
+                  {ancestors[0] ? `上级：${ancestors[0].name}` : "顶级部门"}
                 </div>
               </div>
 
@@ -507,15 +557,19 @@ export function OrgManagement() {
                   <thead>
                     <tr>
                       <th className={thClass}>直接成员 · {directRows.length}</th>
-                      <th className={cn(thClass, "w-24")}>来源</th>
                       <th className={cn(thClass, "w-16")} />
                     </tr>
                   </thead>
                   <tbody>
                     {directRows.length === 0 ? (
                       <tr>
-                        <td className={cn(tdClass, "text-slate-500 dark:text-stone-400")} colSpan={3}>
-                          这个组织还没有直接成员。用右上角的选择器把人加进来。
+                        <td colSpan={2} className="px-3.5 py-5">
+                          <div className="flex items-center justify-center gap-2 text-[12.5px] text-slate-400 dark:text-stone-500">
+                            <Info className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                            <span>
+                              这个部门还没有直接成员，用右上角的选择器把人加进来。
+                            </span>
+                          </div>
                         </td>
                       </tr>
                     ) : (
@@ -528,9 +582,6 @@ export function OrgManagement() {
                                 {m.username}
                               </span>
                             </span>
-                          </td>
-                          <td className={tdClass}>
-                            <Chip tone="brand">本组织</Chip>
                           </td>
                           <td className={tdClass}>
                             <button
@@ -549,14 +600,13 @@ export function OrgManagement() {
                 </table>
 
                 {inherited.length > 0 ? (
-                  <div className="border-t border-slate-100/80 bg-slate-50/50 dark:border-white/10 dark:bg-white/[0.02]">
+                  <div className="border-t border-slate-100/80 dark:border-white/10">
                     <table className={tableClass}>
                       <thead>
                         <tr>
                           <th className={cn(thClass, "text-slate-400")}>
                             继承自上级 · {inheritedIds.size}
                           </th>
-                          <th className={cn(thClass, "w-28")}>来源</th>
                           <th className={cn(thClass, "w-16")} />
                         </tr>
                       </thead>
@@ -570,27 +620,22 @@ export function OrgManagement() {
                                   <span className="truncate text-[14px] text-slate-500 dark:text-stone-400">
                                     {m.username}
                                   </span>
+                                  <span className="shrink-0 text-[12px] text-slate-400 dark:text-stone-500">
+                                    · 来自 {group.from}
+                                  </span>
                                 </span>
                               </td>
                               <td className={tdClass}>
-                                <Chip tone="gray">{group.from}</Chip>
-                              </td>
-                              <td className={tdClass}>
-                                <span
-                                  className="text-[12.5px] text-slate-300 dark:text-stone-600"
-                                  title="成员来自上级组织，要去上级那里移除"
-                                >
-                                  只读
-                                </span>
+                                <Chip tone="gray">只读</Chip>
                               </td>
                             </tr>
                           )),
                         )}
                       </tbody>
                     </table>
-                    <p className="px-3.5 py-2.5 text-[12.5px] leading-relaxed text-slate-500 dark:text-stone-400">
-                      上级组织的成员自动持有下级的权限（后端沿上级链追溯）。
-                      要移除他们，请到对应上级组织里操作。
+                    <p className="mx-3.5 my-2 flex items-center gap-1.5 rounded-lg border border-amber-200/60 bg-amber-50/70 px-2.5 py-1.5 text-[12px] leading-snug text-amber-700 dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-300">
+                      <Info className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                      上级成员自动继承权限，需到上级部门移除。
                     </p>
                   </div>
                 ) : null}
@@ -602,14 +647,55 @@ export function OrgManagement() {
             <EmptyState
               className="m-3 border-0"
               icon={<Layers className="h-6 w-6" aria-hidden />}
-              title="先选一个组织"
-              description="左边选一个组织，这里会显示它的成员，以及从上级继承来的成员。"
+              title="先选一个部门"
+              description="左边选一个部门，这里会显示它的成员，以及从上级继承来的成员。"
             />
           </Panel>
         )}
       </div>
 
-      {/* ── 新建组织 ───────────────────────────────────────────────── */}
+      {/* ── 删除确认 ───────────────────────────────────────────────── */}
+      <Dialog
+        open={deleteTarget !== null}
+        onOpenChange={(next) => {
+          if (busy) return;
+          if (!next) setDeleteTarget(null);
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>删除部门</DialogTitle>
+            <DialogDescription>
+              确定要删除「{deleteTarget?.name}」吗？
+              <br />
+              <span className="text-red-500">
+                该部门必须没有下级部门、没有直接成员才能删除。
+              </span>
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="mt-5">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setDeleteTarget(null)}
+              disabled={busy}
+            >
+              取消
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => void handleDeleteOrgUnit()}
+              disabled={busy}
+            >
+              {busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden /> : null}
+              删除
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── 新建部门 ───────────────────────────────────────────────── */}
       <Dialog
         open={createOpen}
         onOpenChange={(next) => {
@@ -620,10 +706,7 @@ export function OrgManagement() {
       >
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>新建组织</DialogTitle>
-            <DialogDescription>
-              组织用来划分可见范围：给一个组织授权后，它的成员自动可见，下级组织也继承。
-            </DialogDescription>
+            <DialogTitle>新建部门</DialogTitle>
           </DialogHeader>
           <div className="flex flex-col gap-3">
             <div>
@@ -653,13 +736,13 @@ export function OrgManagement() {
                 </Select>
               </div>
               <div>
-                <Label>上级组织</Label>
+                <Label>上级部门</Label>
                 <Select value={newParent} onValueChange={setNewParent}>
                   <SelectTrigger className="mt-2 h-10">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value={ROOT}>顶级</SelectItem>
+                    <SelectItem value={ROOT}>无上级（顶级部门）</SelectItem>
                     {units.map((u) => (
                       <SelectItem key={u.id} value={String(u.id)}>
                         {u.name}
@@ -672,7 +755,7 @@ export function OrgManagement() {
             {createParentHint != null ? (
               <p className="text-[12.5px] text-slate-500 dark:text-stone-400">
                 已在「{units.find((u) => u.id === createParentHint)?.name}」下新建，
-                其成员会自动继承该组织的权限。
+                其成员会自动继承该部门的权限。
               </p>
             ) : null}
           </div>

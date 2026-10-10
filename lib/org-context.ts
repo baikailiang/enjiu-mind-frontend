@@ -66,6 +66,7 @@ export function loadOrgContext(): Promise<OrgContext | null> {
 /** 供登录切换后清掉缓存 */
 export function resetOrgContext(): void {
   cached = null;
+  inflight = null;
   if (typeof window !== "undefined") {
     try {
       window.localStorage.removeItem(STORAGE_KEY);

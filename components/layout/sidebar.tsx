@@ -13,17 +13,19 @@ import {
   LogOut,
   MessagesSquare,
   Settings,
+  User,
   Workflow,
   Wrench,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import { cn } from "@/lib/utils";
-import { clearAuth } from "@/lib/auth";
+import { clearAuth, type AuthUser } from "@/lib/auth";
 import { useRouter } from "next/navigation";
 import { SidebarThemeToggle } from "@/components/theme/theme-toggle";
 import { cachedOrgContext, loadOrgContext } from "@/lib/org-context";
 import { SETTINGS_SECTIONS, sectionVisibleFor, settingsHref } from "@/lib/settings-sections";
+import { getCurrentUser } from "@/lib/api";
 
 interface NavItem {
   label: string;
@@ -132,12 +134,39 @@ export function Sidebar({
   const router = useRouter();
   const [collapsed, setCollapsed] = useState(false);
 
+  /** 当前登录账号：登录接口只回 token 不回用户信息，这里单独问一次 /auth/me。
+   *  放在 effect 里异步取（服务端渲染拿不到登录态，避免首帧不一致） */
+  const [user, setUser] = useState<AuthUser | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void getCurrentUser()
+      .then((u) => {
+        if (alive) setUser(u);
+      })
+      .catch(() => {
+        // 拿不到就不显示账号卡片（未登录/网络异常），不影响页面其它部分
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   /** 非管理员只看得到「外观」，所以设置菜单要先问一次权限。
    *  用缓存同步起手，否则「成员/组织架构/角色/审计」会先不渲染、再突然冒出来。
    *  管理员口径与后端 require_org_admin 一致：平台超管 或 本组织 owner/admin */
-  const [orgCtx, setOrgCtx] = useState<{ is_superuser: boolean; tenant_role: string | null } | null>(() => {
+  const [orgCtx, setOrgCtx] = useState<{
+    is_superuser: boolean;
+    tenant_role: string | null;
+    model_permissions: string[];
+  } | null>(() => {
     const ctx = cachedOrgContext();
-    return ctx ? { is_superuser: Boolean(ctx.is_superuser), tenant_role: ctx.tenant_role ?? null } : null;
+    return ctx
+      ? {
+          is_superuser: Boolean(ctx.is_superuser),
+          tenant_role: ctx.tenant_role ?? null,
+          model_permissions: ctx.model_permissions ?? [],
+        }
+      : null;
   });
   useEffect(() => {
     let alive = true;
@@ -145,8 +174,12 @@ export function Sidebar({
       if (alive)
         setOrgCtx(
           ctx
-            ? { is_superuser: Boolean(ctx.is_superuser), tenant_role: ctx.tenant_role ?? null }
-            : { is_superuser: false, tenant_role: null },
+            ? {
+                is_superuser: Boolean(ctx.is_superuser),
+                tenant_role: ctx.tenant_role ?? null,
+                model_permissions: ctx.model_permissions ?? [],
+              }
+            : { is_superuser: false, tenant_role: null, model_permissions: [] },
         );
     });
     return () => {
@@ -164,6 +197,20 @@ export function Sidebar({
   }, [pathname]);
 
   const visibleSections = SETTINGS_SECTIONS.filter((s) => sectionVisibleFor(s, orgCtx));
+
+  /** 模型中心菜单：平台超管或持有 model.read 才渲染。
+   *  口径与后端 `_require_model_perm` 一致（判定轴是本组织角色） */
+  const canReadModels =
+    Boolean(orgCtx?.is_superuser) ||
+    (orgCtx?.model_permissions ?? []).includes("model.read");
+
+  /** 按权限过滤主菜单项；过滤后为空的组（如只剩模型中心的组）整组不渲染 */
+  const visibleNavGroups = navGroups
+    .map((group) => ({
+      ...group,
+      items: group.items.filter((item) => item.href !== "/models" || canReadModels),
+    }))
+    .filter((group) => group.items.length > 0);
 
   function handleLogout() {
     clearAuth();
@@ -275,7 +322,7 @@ export function Sidebar({
             })}
           </div>
         ) : (
-          navGroups.map((group) => (
+          visibleNavGroups.map((group) => (
             <div key={group.title} className="mb-2">
               <p
                 className={cn(
@@ -320,20 +367,48 @@ export function Sidebar({
         )}
       </nav>
 
-      {/* 底部：主题切换 + 退出登录 */}
+      {/* 底部：主题切换 + 账号卡片（退出登录按钮悬停浮现） */}
       <div className="border-t border-white/60 p-2 dark:border-white/10">
         <SidebarThemeToggle collapsed={collapsed} />
-        <button
-          onClick={handleLogout}
-          title={collapsed ? "退出登录" : undefined}
+        {/* 账号卡片占用原来「退出登录」的位置；鼠标悬停在卡片上时退出登录按钮淡入。
+            窄屏是抽屉、没有 hover，所以按钮在窄屏常显；
+            桌面折叠（w-16）时按钮绝对居中盖在头像上，形成交叉淡入的切换感 */}
+        <div
+          title={collapsed ? user?.username : undefined}
           className={cn(
-            "flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-[15px] text-slate-500 transition-colors hover:bg-red-50/80 hover:text-red-600 dark:text-stone-400 dark:hover:bg-red-500/10 dark:hover:text-red-400",
-            collapsed && "lg:justify-center"
+            "group relative flex items-center gap-2.5 rounded-xl border border-white/60 bg-white/50 px-2 py-2 transition-colors hover:border-brand-200/80 hover:bg-white/75 dark:border-white/10 dark:bg-white/5 dark:hover:border-brand-500/30 dark:hover:bg-white/[0.08]",
+            collapsed && "lg:justify-center lg:px-1.5"
           )}
         >
-          <LogOut className="h-5 w-5 shrink-0" />
-          <span className={cn(collapsed && "lg:hidden")}>退出登录</span>
-        </button>
+          <span
+            className={cn(
+              "flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand-500 to-brand-700 text-sm font-semibold text-white shadow-sm ring-1 ring-inset ring-white/20 transition-opacity",
+              collapsed && "lg:group-hover:opacity-0"
+            )}
+          >
+            {user ? user.username.charAt(0).toUpperCase() : <User className="h-4 w-4" />}
+          </span>
+          <span className={cn("min-w-0 flex-1", collapsed && "lg:hidden")}>
+            <span className="block truncate text-sm font-medium text-slate-700 dark:text-stone-200">
+              {user?.username ?? "加载中…"}
+            </span>
+            <span className="block truncate text-xs text-slate-400 dark:text-stone-500">
+              {user && (user.is_superuser ? "超级管理员" : "普通用户")}
+            </span>
+          </span>
+          <button
+            onClick={handleLogout}
+            title="退出登录"
+            aria-label="退出登录"
+            className={cn(
+              "flex shrink-0 items-center justify-center rounded-lg p-1.5 text-slate-400 transition-opacity hover:bg-red-50/80 hover:text-red-600 focus-visible:opacity-100 dark:text-stone-400 dark:hover:bg-red-500/10 dark:hover:text-red-400",
+              collapsed && "lg:absolute lg:left-1/2 lg:top-1/2 lg:h-8 lg:w-8 lg:-translate-x-1/2 lg:-translate-y-1/2",
+              "lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
+            )}
+          >
+            <LogOut className="h-4 w-4" />
+          </button>
+        </div>
       </div>
 
       {/* 折叠按钮：只属于桌面常驻形态。窄屏是抽屉，没有「折叠」这回事 */}

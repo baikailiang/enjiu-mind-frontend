@@ -73,6 +73,14 @@ interface ImportTaskListProps {
   emptyState: React.ReactNode;
   /** 删除成功后通知外层，让上方统计卡片跟着刷新 */
   onTasksChanged?: () => void;
+  /**
+   * 该库的内容写权限（后端的 can_write）。
+   *
+   * 决定两件事：**删除导入记录**按钮是否显示、知识解读弹窗里能否生成产物。
+   * 用 can_write 而不是 can_manage：编辑者（editor）能上传就能清理，属于同一档
+   * 内容写权限；viewer 只读，两者都不该看到。后端对这两个动作的判定与此一致。
+   */
+  canWrite: boolean;
 }
 
 function formatDateTime(iso: string): string {
@@ -399,6 +407,7 @@ export function ImportTaskList({
   refreshKey,
   emptyState,
   onTasksChanged,
+  canWrite,
 }: ImportTaskListProps) {
   const [items, setItems] = useState<ImportTask[]>([]);
   const [total, setTotal] = useState(0);
@@ -597,22 +606,26 @@ export function ImportTaskList({
                     <TooltipContent side="top">解析结果</TooltipContent>
                   </Tooltip>
                 )}
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button
-                      type="button"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        setDeletingTask(task);
-                      }}
-                      aria-label={`删除 ${task.filename}`}
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-red-50 text-red-500 transition-all duration-150 hover:bg-red-100 active:scale-[0.92] dark:bg-red-500/15 dark:text-red-300 dark:hover:bg-red-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
-                    >
-                      <Trash2 className="h-4 w-4" aria-hidden />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent side="top">删除导入记录</TooltipContent>
-                </Tooltip>
+                {/* 删除导入记录：内容写动作，只读成员不显示（后端同样判定，
+                    否则点了才 403） */}
+                {canWrite && (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setDeletingTask(task);
+                        }}
+                        aria-label={`删除 ${task.filename}`}
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-red-50 text-red-500 transition-all duration-150 hover:bg-red-100 active:scale-[0.92] dark:bg-red-500/15 dark:text-red-300 dark:hover:bg-red-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden />
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent side="top">删除导入记录</TooltipContent>
+                  </Tooltip>
+                )}
               </TooltipProvider>
             </div>
           </li>
@@ -667,6 +680,7 @@ export function ImportTaskList({
       <KnowledgeDialog
         kbId={kbId}
         task={summaryTask}
+        canWrite={canWrite}
         onOpenChange={(v) => {
           if (!v) setSummaryTask(null);
         }}
