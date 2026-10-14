@@ -306,9 +306,9 @@ export const START_TRIGGER_OPTIONS: {
 export function isNodeConfigured(type: string, data: Record<string, unknown>): boolean {
   switch (type) {
     case "start":
-      // 还没选触发方式（新建工作流的初始态）＝ 未配置，卡片上要提示
-      if (startTriggerOf(data) === null) return false;
-      return Array.isArray(data.variables) && (data.variables as unknown[]).length > 0;
+      // 还没选触发方式（新建工作流的初始态）＝ 未配置，卡片上要提示。
+      // 选完触发方式就算配置好了——零输入参数的工作流后端完全合法，不该被标「未配置」（审计 C4）
+      return startTriggerOf(data) !== null;
     case "end":
       return Array.isArray(data.outputs) && (data.outputs as unknown[]).length > 0;
     case "llm":

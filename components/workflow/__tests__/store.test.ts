@@ -82,7 +82,7 @@ describe("复制粘贴", () => {
   });
 
   it("粘贴后没有任何节点处于选中态（原节点必须被取消，副本也不预选）", () => {
-    store.getState().copySelection();
+    store.getState().copyNode();
     store.getState().pasteClipboard();
 
     expect(store.getState().nodes).toHaveLength(2);
@@ -96,14 +96,14 @@ describe("复制粘贴", () => {
   });
 
   it("粘贴不会打开配置抽屉", () => {
-    store.getState().copySelection();
+    store.getState().copyNode();
     store.getState().pasteClipboard();
 
     expect(store.getState().drawerOpen).toBe(false);
   });
 
   it("副本不继承 ReactFlow 的运行时字段，但保留配置字段", () => {
-    store.getState().copySelection();
+    store.getState().copyNode();
     store.getState().pasteClipboard();
 
     const copy = store.getState().nodes.find((n) => n.id === "llm_2")!;
@@ -118,7 +118,7 @@ describe("复制粘贴", () => {
   });
 
   it("连粘两次得到两个副本，且始终没有任何节点被预选中", () => {
-    store.getState().copySelection();
+    store.getState().copyNode();
     store.getState().pasteClipboard();
     store.getState().pasteClipboard();
 
@@ -134,7 +134,7 @@ describe("复制粘贴", () => {
   });
 
   it("复制会把当前节点放进剪贴板，副本位置带偏移", () => {
-    store.getState().copySelection();
+    store.getState().copyNode();
     store.getState().pasteClipboard({ x: 40, y: 40 });
 
     const copy = store.getState().nodes.find((n) => n.id === "llm_2")!;
@@ -184,7 +184,7 @@ describe("复制节点（duplicateNode）", () => {
 describe("开始节点规则（只能有一个）", () => {
   it("画布上已有开始节点时，粘贴开始节点被拒并给出原因", () => {
     store.setState({ nodes: [makeNode("start_1", "start")], selectedNodeId: "start_1" });
-    store.getState().copySelection();
+    store.getState().copyNode();
 
     const reason = store.getState().pasteClipboard();
 
@@ -195,7 +195,7 @@ describe("开始节点规则（只能有一个）", () => {
 
   it("画布上没有开始节点时，粘贴开始节点是允许的", () => {
     store.setState({ nodes: [makeNode("start_1", "start")], selectedNodeId: "start_1" });
-    store.getState().copySelection();
+    store.getState().copyNode();
     // 模拟「原来的开始节点已经没了」
     store.setState({ nodes: [makeNode("llm_1", "llm")] });
 
@@ -249,7 +249,7 @@ describe("开始节点规则（只能有一个）", () => {
 describe("粘贴后的 Delete", () => {
   it("粘贴完直接按 Delete 能删掉刚粘出来的副本", () => {
     store.setState({ nodes: [makeNode("llm_1")], selectedNodeId: "llm_1" });
-    store.getState().copySelection();
+    store.getState().copyNode();
     store.getState().pasteClipboard();
 
     // 粘贴后没有任何节点带 selected 标记（刻意的，见 pasteClipboard 说明），

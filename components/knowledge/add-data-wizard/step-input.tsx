@@ -27,7 +27,6 @@ import { Label } from "@/components/ui/label";
 import type { WizardFormData, WizardFile, FileType, WizardControl } from "./types";
 import { fileToWizardFile, formatFileSize, ACCEPTED_FILE_TYPES, MAX_FILE_SIZES, MAX_UPLOAD_FILES, extensionsByType, supportedExtensionCount, validateFile, validateQaFile, QA_ACCEPTED_TYPES, QA_TEMPLATE_SAMPLE, type FileValidationError } from "./utils";
 import { UrlConfig } from "./url-config";
-import { VisibilityPicker } from "./visibility-picker";
 
 export type InputMode = "file" | "url" | "qa";
 
@@ -478,8 +477,6 @@ function ModeButton({
 export function StepInput({ control, setValue, mode, onModeChange }: StepInputProps) {
   const files = useWatch({ control, name: "files" });
   const url = useWatch({ control, name: "url" });
-  const visibility = useWatch({ control, name: "visibility" });
-  const visibilityScopeId = useWatch({ control, name: "visibilityScopeId" });
   const [rejectedFiles, setRejectedFiles] = useState<FileValidationError[]>([]);
 
   useEffect(() => {
@@ -625,19 +622,6 @@ export function StepInput({ control, setValue, mode, onModeChange }: StepInputPr
         </div>
       )}
 
-      {/* 可见范围：仅对文件上传生效（网页抓取跟随知识库设置）。
-          默认全校公开 = 升级前行为；选组织时组织列表来自 /org/units */}
-      {mode === "file" && (
-        <VisibilityPicker
-          value={visibility}
-          scopeId={visibilityScopeId}
-          onChange={(next, nextScope, nextScopeType) => {
-            setValue("visibility", next, { shouldValidate: true });
-            setValue("visibilityScopeId", nextScope, { shouldValidate: true });
-            setValue("visibilityScopeType", nextScopeType ?? null);
-          }}
-        />
-      )}
     </div>
   );
 }

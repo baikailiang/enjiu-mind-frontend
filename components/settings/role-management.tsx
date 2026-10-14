@@ -55,7 +55,7 @@ import {
 /**
  * 「新建角色」入口开关。
  *
- * 当前**关闭**：知识库角色（owner / editor / viewer）与模型角色（org_admin /
+ * 当前**关闭**：知识库角色（owner / editor）与模型角色（org_admin /
  * org_member）只提供内置角色，不开放自定义角色的新建入口。
  * 关掉它同时收起两处入口 —— 面板工具条上的按钮，与卡片网格末尾的虚线「新建角色」卡片。
  *
@@ -79,20 +79,23 @@ const RESOURCE_LABEL: Record<string, string> = {
   graph: "图谱",
 };
 
-/** 内置角色按权限层级给 Chip 上色，自定义角色统一紫色区分 */
+/**
+ * 内置角色按权限层级给 Chip 上色，自定义角色统一紫色区分。
+ *
+ * 知识库的 viewer 已下线，这里不再给它配色 —— 使用处都有 `?? "gray"` 兜底，
+ * 遇到未预置的角色码不会渲染成空白。
+ */
 const BUILTIN_ROLE_TONE: Record<string, ChipTone> = {
   owner: "brand",     // 顶级权限
   editor: "green",    // 次权限
-  viewer: "gray",     // 只读最低
   org_admin: "brand", // 模型管理员：模型全量权限
   org_member: "gray", // 模型成员：仅可查看
 };
 
-/** role.code → 对应的 tailwind 文字色（用于卡片上的代码标识和描述） */
+/** role.code → 对应的 tailwind 文字色（用于卡片上的代码标识和描述），未命中走兜底 */
 const ROLE_CODE_COLOR: Record<string, string> = {
   owner: "text-brand-600 dark:text-brand-300",
   editor: "text-emerald-600 dark:text-emerald-300",
-  viewer: "text-slate-500 dark:text-stone-400",
   org_admin: "text-brand-600 dark:text-brand-300",
   org_member: "text-slate-500 dark:text-stone-400",
 };
@@ -134,14 +137,6 @@ function getRoleVisual(code: string, isBuiltin: boolean) {
           ringColor: "ring-emerald-400/40 dark:ring-emerald-400/30",
           activeBorder: "border-emerald-500 dark:border-emerald-400",
           activeBg: "bg-gradient-to-br from-emerald-50/80 via-white/85 to-emerald-50/20 dark:from-emerald-500/15 dark:via-white/[0.04] dark:to-transparent",
-        };
-      case "viewer":
-        return {
-          icon: Eye,
-          badgeBg: "bg-slate-100 text-slate-600 border-slate-200/80 dark:bg-white/10 dark:text-stone-300 dark:border-white/15",
-          ringColor: "ring-slate-400/40 dark:ring-stone-400/30",
-          activeBorder: "border-slate-400 dark:border-stone-400",
-          activeBg: "bg-gradient-to-br from-slate-50/90 via-white/85 to-slate-100/30 dark:from-white/10 dark:via-white/[0.04] dark:to-transparent",
         };
       // 模型角色：管理员（模型全量权限）用盾牌，成员（仅可查看）用眼睛
       case "org_admin":

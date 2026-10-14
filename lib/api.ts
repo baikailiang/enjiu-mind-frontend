@@ -235,16 +235,18 @@ export function getReindexStatus(
 // 后端这三条接口早就有了（endpoints/knowledge.py），但前端一直没接 ——
 // 等于「能力存在、界面没有」。这里先把调用层补齐。
 
-/** 知识库成员。role 取 editor / viewer（后端 KB_ROLE_VALUES 定义） */
+/**
+ * 知识库成员。role 是角色码字符串，可选值由后端 /org/roles 决定 —— 前端不再
+ * 枚举（只读的 viewer 已下线，读权限改由「可见范围」表达）。
+ */
 export interface KbMember {
   user_id: number;
   username: string;
   role: string;
 }
 
-/** 知识库成员角色。与后端 models/tenant.py 的 KB_ROLE_* 一致 */
+/** 与后端 models/tenant.py 的 KB_ROLE_EDITOR 一致，用作添加成员的默认值 */
 export const KB_ROLE_EDITOR = "editor";
-export const KB_ROLE_VIEWER = "viewer";
 
 export function listKbMembers(kbId: number): Promise<KbMember[]> {
   return request<KbMember[]>(`/knowledge/${kbId}/members`, { auth: true });
@@ -461,7 +463,18 @@ export interface TaskGraphResponse {
     store?: string;
     warning?: string | null;
     error?: string | null;
+    /** 逐批抽取失败的原因（后端不再吞掉 LLM 报错） */
+    errors?: string[] | null;
+    /** 已进「待人工复核」队列的知识点数 */
+    pending_review?: number | null;
   } | null;
+}
+
+/** 一个知识库的整库图谱（GET /knowledge/{kb}/graph） */
+export interface KbGraphResponse {
+  kb_id: number;
+  nodes: GraphNodeData[];
+  edges: GraphEdgeData[];
 }
 
 /** 获取一份文档抽取出的知识图谱（GET /knowledge/{kb}/import-tasks/{taskId}/graph） */
@@ -471,6 +484,69 @@ export function getImportTaskGraph(
 ): Promise<TaskGraphResponse> {
   return request<TaskGraphResponse>(
     `/knowledge/${kbId}/import-tasks/${taskId}/graph`,
+    { auth: true }
+  );
+}
+
+/** 获取整个知识库抽取出的图谱子图（GET /knowledge/{kb}/graph，按关系数截断） */
+export function getKbGraph(
+  kbId: number,
+  limit = 500
+): Promise<KbGraphResponse> {
+  return request<KbGraphResponse>(`/knowledge/${kbId}/graph?limit=${limit}`, {
+    auth: true,
+  });
+}
+
+// ── 对齐待复核队列 ───────────────────────────────────────────────────────────
+
+/** 一条「没对齐上、等人工复核」的知识点 */
+export interface PendingAlignmentCandidate {
+  id: number;
+  tenant_id: number;
+  kb_id: number;
+  task_id: string;
+  /** 没能对齐上的知识点原文 */
+  text: string;
+  /** 相似度最高的几个概念，供复核时直接挑 */
+  candidates: {
+    concept_id: string;
+    concept_name: string;
+    similarity: number;
+  }[];
+  status: "pending" | "approved" | "rejected";
+  remark: string;
+  created_at: string | null;
+}
+
+export interface PendingAlignmentPage {
+  items: PendingAlignmentCandidate[];
+  total: number;
+  status: string;
+  limit: number;
+  offset: number;
+}
+
+/**
+ * 查对齐待复核队列（GET /kgraph/alignment/pending）。
+ *
+ * 知识点与标准概念做向量对齐时，低于阈值的候选以前直接丢弃；现在它们落库成
+ * 有状态的队列，这个接口按租户（可选再按知识库）分页读出来。
+ */
+export function getPendingAlignments(params: {
+  kbId?: number;
+  status?: "pending" | "approved" | "rejected";
+  limit?: number;
+  offset?: number;
+} = {}): Promise<PendingAlignmentPage> {
+  const query = new URLSearchParams();
+  if (params.kbId != null) query.set("kb_id", String(params.kbId));
+  if (params.status) query.set("status", params.status);
+  if (params.limit != null) query.set("limit", String(params.limit));
+  if (params.offset != null) query.set("offset", String(params.offset));
+  const suffix = query.toString();
+  return request<PendingAlignmentPage>(
+    `/kgraph/alignment/pending${suffix ? `?${suffix}` : ""}`,
     { auth: true }
   );
 }
@@ -595,6 +671,18 @@ export async function getMediaTokenWithCache(): Promise<string> {
   const { token } = await fetchMediaToken();
   mediaTokenCache = { token, fetchedAt: Date.now() };
   return token;
+}
+
+/**
+ * 清掉缓存的媒体 token（`clearAuth` 登出时调用）。
+ *
+ * **必须清**：这个 token 里带着**用户身份**（后端 `_require_media_token` 拿它解析出
+ * user_id，再按那个用户的钥匙包判可见性）。而缓存是模块级的、SPA 换账号不会自己消失 ——
+ * 留着它，换账号后同一标签页里打开媒体会带上**上一个账号的 token**，等于借别人的令牌读文件。
+ * 与 kb-cache 不同，这里没有"按用户比对"这种第二道防线，所以清理是唯一防线。
+ */
+export function resetMediaTokenCache(): void {
+  mediaTokenCache = null;
 }
 
 export function listImportTasks(
@@ -854,15 +942,6 @@ export function rollbackWorkflow(id: number | string, version: number): Promise<
   return request<WorkflowDetail>(`/workflows/${id}/versions/${version}/rollback`, { method: "POST", auth: true });
 }
 
-export function importWorkflowDSL(dsl: string, name?: string): Promise<WorkflowDetail> {
-  return request<WorkflowDetail>("/workflows/import", {
-    method: "POST",
-    auth: true,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ dsl, name: name || undefined }),
-  });
-}
-
 export function runWorkflow(
   id: number | string,
   payload: { inputs: Record<string, unknown>; source?: "draft" | "published" },
@@ -894,10 +973,6 @@ export function testWorkflowNode(payload: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-}
-
-export function getUpstreamVars(id: number | string, nodeId: string): Promise<UpstreamVarSource[]> {
-  return request<UpstreamVarSource[]>(`/workflows/${id}/nodes/${nodeId}/upstream-vars`, { auth: true });
 }
 
 /** 导出的 DSL 文本（YAML/JSON）。文本响应不能走 request()（它固定 res.json()），单独 fetch */
@@ -1280,3 +1355,51 @@ export function getUserAccess(userId: number): Promise<UserAccess> {
   return request<UserAccess>(`/users/${userId}/access`, { auth: true });
 }
 
+
+// ── 知识图谱健康（平台运营）─────────────────────────────────────────────────
+
+/**
+ * 概念向量自检的四种结论。
+ *
+ * `stale` 是唯一需要人动手的那种：换了本地向量模型 / 改了向量服务地址但没重算
+ * 概念向量 —— 存量向量与查询向量不再同源，**维度都是 1024 所以任何接口都不会报错**，
+ * 只是相似度变成噪声、图谱对齐命中率暴跌、`RESOLVED_TO` 大面积缺失。
+ * 看到它就去跑 `POST /kgraph/ontology/seed` 带 `{"force": true}`。
+ */
+export type VectorCheckStatus = "ok" | "stale" | "empty" | "unavailable";
+
+export interface KgraphVectorCheck {
+  status: VectorCheckStatus;
+  /** 抽样条数 */
+  checked?: number;
+  /** 抽样中最低的余弦；< 0.95 即判 stale */
+  min_cosine?: number;
+  avg_cosine?: number;
+  /** 当前对齐用的向量模型（本地 bge-m3） */
+  model?: string;
+  /** 得分最低的那个概念名，便于定位 */
+  worst_concept?: string;
+  /** 服务端给出的人话结论（stale 时含该跑的命令） */
+  detail?: string;
+}
+
+export interface KgraphHealth {
+  driver?: string;
+  ok: boolean;
+  nodes?: number;
+  rels?: number;
+  degraded_reason?: string | null;
+  vector_check: KgraphVectorCheck;
+}
+
+/**
+ * 图存储与概念向量的健康状态（`GET /kgraph/health`）。
+ *
+ * `refresh=true` 跳过服务端 5 分钟缓存强制重跑自检 —— 即卡片上的「重跑体检」。
+ */
+export function getKgraphHealth(refresh = false): Promise<KgraphHealth> {
+  return request<KgraphHealth>(
+    `/kgraph/health${refresh ? "?refresh=true" : ""}`,
+    { auth: true },
+  );
+}

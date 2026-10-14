@@ -43,7 +43,11 @@ import {
   fetchImportTaskSource,
   getImportTaskResult,
 } from "@/lib/api";
-import type { ImportTask, ImportTaskResultDetail } from "@/types/knowledge";
+import type {
+  ImportTask,
+  ImportTaskResultDetail,
+  KgGlobalResultSummary,
+} from "@/types/knowledge";
 
 /** 缩略图最多展示几张：几百张图的文档全铺会拖垮弹窗 */
 const MAX_IMAGE_THUMBS = 12;
@@ -400,6 +404,7 @@ export function ImportTaskDetailDialog({
                   title="知识图谱"
                 >
                   {task.result.kg.status === "built" ? (
+                    <div className="space-y-2">
                     <div className="flex items-center gap-3 rounded-xl border border-emerald-200/70 bg-emerald-50/60 px-3.5 py-2.5 dark:border-emerald-500/25 dark:bg-emerald-500/10">
                       <div className="flex min-w-0 flex-1 items-center gap-4">
                         <span className="flex flex-col">
@@ -436,6 +441,33 @@ export function ImportTaskDetailDialog({
                         查看图谱
                       </Button>
                     </div>
+                    {/* 抽取过程中有批次失败：图谱建出来了，但内容缺了几批。
+                        后端不再吞掉这类 LLM 报错，原样带回来给用户看 */}
+                    {!!task.result.kg.errors?.length && (
+                      <div className="flex items-start gap-2.5 rounded-xl border border-amber-200/80 bg-amber-50/70 p-3 dark:border-amber-500/30 dark:bg-amber-500/10">
+                        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500 dark:text-amber-400" aria-hidden />
+                        <div className="min-w-0">
+                          <p className="text-xs text-amber-800 dark:text-amber-200">
+                            图谱抽取有 {task.result.kg.errors.length} 处失败（其余内容已正常入库）
+                          </p>
+                          <ul className="mt-1 space-y-0.5">
+                            {task.result.kg.errors.map((item, index) => (
+                              <li key={index} className="break-all text-[11px] text-amber-700/90 dark:text-amber-300/80">
+                                {item}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      </div>
+                    )}
+                    {/* 没对齐上、但有候选的知识点：已进待人工复核队列，不再丢弃 */}
+                    {!!task.result.kg.pending_review && (
+                      <p className="text-[11px] text-slate-500 dark:text-stone-400">
+                        有 {task.result.kg.pending_review} 个知识点没对齐到标准概念，
+                        已进「待人工复核」队列（GET /kgraph/alignment/pending）
+                      </p>
+                    )}
+                    </div>
                   ) : task.result.kg.status === "failed" ? (
                     <div className="flex items-start gap-2.5 rounded-xl border border-amber-200/80 bg-amber-50/70 p-3.5 dark:border-amber-500/30 dark:bg-amber-500/10">
                       <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500 dark:text-amber-400" aria-hidden />
@@ -457,6 +489,18 @@ export function ImportTaskDetailDialog({
                     <p className="text-sm text-slate-400 dark:text-stone-500">
                       {task.result.kg.warning ?? "服务端未开启知识图谱构建"}
                     </p>
+                  )}
+                  {/* 全局宏观图谱：与微观图谱同一次触发里构建的，单独一行说明。
+                      它不是「这个库」的图谱，而是全校/全行业的知识布局 */}
+                  {task.result.kg_global && (
+                    <div className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-xl border border-indigo-200/70 bg-indigo-50/50 px-3.5 py-2 dark:border-indigo-500/25 dark:bg-indigo-500/10">
+                      <span className="text-[11px] font-medium text-indigo-700 dark:text-indigo-300">
+                        全局宏观图谱
+                      </span>
+                      <span className="text-[11px] text-slate-600 dark:text-stone-300">
+                        {globalGraphHint(task.result.kg_global)}
+                      </span>
+                    </div>
                   )}
                 </Section>
               )}
@@ -615,4 +659,25 @@ export function ImportTaskDetailDialog({
       />
     </Dialog>
   );
+}
+
+/**
+ * 全局宏观图谱那一行的文案。
+ *
+ * 与微观图谱不同，它有自己的三种结局：跳过（这次课程切片不够）、失败（不影响导入）、
+ * 构建成功（首次冷启动 / 之后增量）。把 LLM 调用次数也带出来，用户对成本有数。
+ */
+function globalGraphHint(g: KgGlobalResultSummary): string {
+  if (g.status === "failed") {
+    return `构建失败：${g.error ?? "未知原因"}（不影响本次导入）`;
+  }
+  if (g.status === "skipped") {
+    return g.reason ?? "本次未参与全局聚类";
+  }
+  if (g.mode === "cold_start") {
+    const calls = g.llm_calls ? `，LLM 调用 ${g.llm_calls} 次` : "";
+    return `首次构建：${g.clusters ?? 0} 个簇、${g.summarized ?? 0} 份摘要${calls}`;
+  }
+  const alerts = g.alerts ? `，脱节预警 ${g.alerts} 条` : "";
+  return `增量归入 ${g.assigned ?? 0} 条，新增 ${g.new_clusters ?? 0} 个簇${alerts}`;
 }

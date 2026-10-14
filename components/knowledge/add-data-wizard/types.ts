@@ -151,11 +151,5 @@ export interface WizardFormData {
   overviewModelId: number | null;
   /** 知识图谱抽取用哪个深度思考模型；null 表示用服务端默认 */
   kgModelId: number | null;
-  /** 本次上传的可见范围：PUBLIC_TENANT / SCOPE / PRIVATE，默认全校公开（旧行为） */
-  visibility: string;
-  /** visibility=SCOPE 时的范围组织 id */
-  visibilityScopeId: number | null;
-  /** visibility=SCOPE 时的范围组织类型（college/department/class/team） */
-  visibilityScopeType: string | null;
 }
 

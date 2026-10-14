@@ -15,6 +15,7 @@ import { CircleAlert, CircleCheck, FlaskConical, Loader2, X } from "lucide-react
 import { useMemo, useState } from "react";
 import { useWorkflowStore } from "@/components/workflow/store";
 import { isNodeConfigured, nodeMeta, START_TRIGGER_OPTIONS, startTriggerOf } from "@/components/workflow/constants";
+import { HINT_FONT, HINT_TONE } from "@/components/workflow/controls";
 import { nodeOutputVariables } from "@/components/workflow/dsl-vars";
 import {
   AggregatorPanel,
@@ -135,7 +136,7 @@ export default function ConfigDrawer() {
         <Dialog.Content asChild>
           <aside className="absolute inset-y-0 right-0 z-40 flex h-full w-full flex-col border-l border-slate-200 bg-white sm:static sm:w-[420px] sm:shrink-0 dark:border-white/10 dark:bg-[#1c1714]">
             <Dialog.Title className="sr-only">节点参数</Dialog.Title>
-            <div className="flex flex-1 items-center justify-center text-sm text-slate-400 dark:text-stone-500">
+            <div className={`flex flex-1 items-center justify-center ${HINT_FONT} ${HINT_TONE.hint}`}>
               未选中节点
             </div>
           </aside>
@@ -171,6 +172,8 @@ export default function ConfigDrawer() {
               </span>
               <input
                 className="min-w-0 flex-1 rounded-lg border border-transparent bg-transparent px-1.5 py-1 text-base font-semibold text-slate-800 outline-none transition hover:border-slate-200 focus:border-brand-400 focus:bg-white dark:text-stone-100 dark:hover:border-white/10 dark:focus:border-brand-400 dark:focus:bg-white/5"
+                autoComplete="off"
+                data-form-type="other"
                 value={node.data.title}
                 onChange={(e) => renameNode(node.id, e.target.value)}
                 placeholder="节点名称"
@@ -246,7 +249,7 @@ export default function ConfigDrawer() {
                   {runError ? "试跑失败" : resultOk ? "试跑成功" : "试跑失败"}
                 </span>
                 {resultOk && testResult && (
-                  <span className="text-xs text-slate-400 dark:text-stone-500">
+                  <span className={`${HINT_FONT} ${HINT_TONE.meta}`}>
                     {(testResult.elapsed_time * 1000).toFixed(0)}ms
                     {testResult.total_tokens > 0 ? ` · ${testResult.total_tokens} tokens` : ""}
                   </span>

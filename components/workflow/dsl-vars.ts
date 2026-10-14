@@ -2,8 +2,7 @@
  * 节点输出变量 schema（前端镜像后端 dsl.py 的 node_output_schema）。
  * 变量选择器据此展示每个上游节点可引用的输出。
  */
-import type { UpstreamVarSource, WorkflowNodeType } from "@/types/workflow";
-import type { WfNode } from "@/types/workflow";
+import type { WorkflowNodeType } from "@/types/workflow";
 
 export function nodeOutputVariables(type: WorkflowNodeType, data: Record<string, unknown>): { name: string; type: string; description?: string }[] {
   switch (type) {
@@ -81,29 +80,4 @@ export function nodeOutputVariables(type: WorkflowNodeType, data: Record<string,
     default:
       return [];
   }
-}
-
-/** 纯函数版本：给定画布节点/边，计算某节点的上游变量来源 */
-export function upstreamVarSources(
-  nodes: Pick<WfNode, "id" | "title" | "type" | "data">[],
-  edges: { source: string; target: string }[],
-  nodeId: string,
-): UpstreamVarSource[] {
-  const ancestors = new Set<string>();
-  const stack = edges.filter((e) => e.target === nodeId).map((e) => e.source);
-  while (stack.length) {
-    const cur = stack.pop()!;
-    if (ancestors.has(cur) || cur === nodeId) continue;
-    ancestors.add(cur);
-    for (const e of edges) if (e.target === cur) stack.push(e.source);
-  }
-  return [...ancestors]
-    .map((id) => nodes.find((n) => n.id === id))
-    .filter((n): n is NonNullable<typeof n> => Boolean(n))
-    .map((n) => ({
-      node_id: n.id,
-      title: n.title,
-      type: n.type,
-      variables: nodeOutputVariables(n.type, (n.data || {}) as Record<string, unknown>),
-    }));
 }

@@ -23,7 +23,6 @@ vi.mock("@/lib/api", () => ({
   removeKbMember: (...a: unknown[]) => removeKbMember(...a),
   listRoles: (...a: unknown[]) => listRoles(...a),
   KB_ROLE_EDITOR: "editor",
-  KB_ROLE_VIEWER: "viewer",
 }));
 
 import {
@@ -40,6 +39,8 @@ describe("KbMemberDialog", () => {
   beforeEach(() => {
     listKbMembers.mockResolvedValue([
       { user_id: 2, username: "张三", role: "editor" },
+      // 用一个只读角色码模拟「没有写权限的成员」。角色码本身由后端 /org/roles 决定，
+      // 这里只是个夹具值 —— 断言的是列表照常渲染，不是某个具体角色
       { user_id: 3, username: "李四", role: "viewer" },
     ]);
     listTenantMembers.mockResolvedValue([
@@ -49,7 +50,7 @@ describe("KbMemberDialog", () => {
     ]);
     addKbMember.mockResolvedValue({ user_id: 9, username: "王五", role: "editor" });
     removeKbMember.mockResolvedValue(undefined);
-    // 角色候选：加一个自定义角色，验证下拉不再写死 editor/viewer
+    // 角色候选：加一个自定义角色，验证下拉不再写死内置角色码
     listRoles.mockResolvedValue([
       { id: 1, code: "owner", name: "所有者", description: "", is_builtin: true, permissions: [] },
       { id: 2, code: "editor", name: "可编辑", description: "可上传文档", is_builtin: true, permissions: [] },

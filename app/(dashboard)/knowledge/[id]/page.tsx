@@ -8,6 +8,8 @@ import {
   CalendarDays,
   Clock,
   FileText,
+  ClipboardCheck,
+  Network,
   Plus,
   RefreshCw,
   Users,
@@ -16,6 +18,8 @@ import dynamic from "next/dynamic";
 import { Button } from "@/components/ui/button";
 import { ImportTaskList } from "@/components/knowledge/import-task-list";
 import { KbMemberDialog } from "@/components/knowledge/kb-member-dialog";
+import { KbGraphPreviewDialog } from "@/components/knowledge/task-graph-preview";
+import { AlignmentReviewDialog } from "@/components/knowledge/alignment-review-dialog";
 import { UrlSourcePanel } from "@/components/knowledge/url-source-panel";
 import { formatFileSize } from "@/components/knowledge/add-data-wizard/utils";
 import {
@@ -73,6 +77,10 @@ export default function KnowledgeDetailPage() {
   const [reindexStatus, setReindexStatus] = useState<ReindexStatus | null>(null);
   const [reindexError, setReindexError] = useState<string | null>(null);
   const [reindexStarting, setReindexStarting] = useState(false);
+  // 整库图谱弹窗：只读入口，数据来自 GET /knowledge/{kb}/graph
+  const [graphOpen, setGraphOpen] = useState(false);
+  // 对齐待复核队列弹窗：只读，复核动作后期待开发
+  const [reviewOpen, setReviewOpen] = useState(false);
 
   const id = Number(params.id);
 
@@ -228,6 +236,28 @@ export default function KnowledgeDetailPage() {
           {/* 成员管理：后端接口早就有了，这里补上入口。
               只有库管理权限（owner / 超管）才看得到 —— 与后端
               can_manage_kb 的判定一致，避免「点进去才发现没权限」 */}
+          {/* 整库图谱：把这个库下所有任务抽出的实体与关系画在一张图上。
+              只读入口，与任务详情里的单任务预览共用同一套渲染 */}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setGraphOpen(true)}
+          >
+            <Network className="mr-1.5 h-4 w-4" />
+            整库图谱
+          </Button>
+          {/* 对齐待复核：没对齐上、但有候选的知识点，进这里等人工复核。
+              只读入口，复核动作后期待开发 */}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setReviewOpen(true)}
+          >
+            <ClipboardCheck className="mr-1.5 h-4 w-4" />
+            对齐待复核
+          </Button>
           {kb.can_manage && (
             <Button
               type="button"
@@ -255,7 +285,7 @@ export default function KnowledgeDetailPage() {
           )}
           {/* 导入知识：内容写入口，看 can_write 而不是 can_manage ——
               editor 成员能上传但不管库，只看 can_manage 会把他的入口也藏掉；
-              而 viewer 只读，入口必须隐藏（否则点进去、填完表单才 403）。 */}
+              而没有内容写权限的成员，入口必须隐藏（否则点进去、填完表单才 403）。 */}
           {kb.can_write && (
             <Button type="button" size="sm" onClick={() => setWizardOpen(true)}>
               <Plus className="mr-1.5 h-4 w-4" />
@@ -387,6 +417,20 @@ export default function KnowledgeDetailPage() {
         onOpenChange={setMemberOpen}
         canManage={Boolean(kb.can_manage)}
       />
+
+      <KbGraphPreviewDialog
+        kbId={Number(id)}
+        kbName={kb.name}
+        open={graphOpen}
+        onOpenChange={setGraphOpen}
+      />
+
+      <AlignmentReviewDialog
+        kbId={Number(id)}
+        kbName={kb.name}
+        open={reviewOpen}
+        onOpenChange={setReviewOpen}
+      />
     </div>
   );
 }
@@ -455,7 +499,13 @@ function EmptyDataState({
   canImport,
 }: {
   onImport: () => void;
-  /** 没有内容写权限（如 viewer）时不摆按钮，改为说明原因 */
+  /**
+   * 有没有内容写权限（后端的 `can_write`）。为假时不摆导入按钮，改为说明原因。
+   *
+   * 注意这个分支**不只对"成员"生效**：可见范围内但没被授成员角色的同租户用户、
+   * 只带 `kb.read` 的自定义角色、被移除写权限的老成员，都会走到这里 ——
+   * 所以文案不能说"你是本库的成员"，那样会让人以为自己在成员名单里。
+   */
   canImport: boolean;
 }) {
   return (
@@ -475,9 +525,11 @@ function EmptyDataState({
           </Button>
         </div>
       ) : (
-        <p className="mt-6 text-xs text-slate-400 dark:text-stone-500">
-          你在本库是只读成员，导入知识需要「可编辑」及以上角色
-        </p>
+        <>
+          <p className="mt-6 text-xs text-slate-400 dark:text-stone-500">
+            你在本库没有编辑权限，导入知识需要被授予「可编辑」角色
+          </p>
+        </>
       )}
     </div>
   );

@@ -71,8 +71,6 @@ function editingOf(scope: "platform" | "tenant", overrides: Partial<AiModel> = {
     tenant_id: scope === "platform" ? 0 : 1,
     scope,
     owner_id: 2,
-    visibility: "PUBLIC_TENANT",
-    scope_id: null,
     can_manage: true,
     created_at: "",
     updated_at: "",
@@ -203,10 +201,6 @@ describe("模型弹窗 · 归属与共享", () => {
     expect(createModelMock).toHaveBeenCalledTimes(1);
     const payload = createModelMock.mock.calls[0][0] as Record<string, unknown>;
     expect(payload.share_platform).toBe(false);
-    // 可见性默认与存量行为一致：本组织公开
-    expect(payload.visibility).toBe("PUBLIC_TENANT");
-    // 非 SCOPE 不该带 scope_id
-    expect(payload.scope_id).toBeUndefined();
   });
 
   it("超管勾选后提交：payload 带 share_platform=true（建成平台级）", async () => {
@@ -296,6 +290,5 @@ describe("模型弹窗 · 归属与共享", () => {
     expect(updateModelMock).toHaveBeenCalledTimes(1);
     const payload = updateModelMock.mock.calls[0][1] as Record<string, unknown>;
     expect("share_platform" in payload).toBe(false);
-    expect(payload.visibility).toBe("PUBLIC_TENANT");
   });
 });

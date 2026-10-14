@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * 画布节点组件库：8 种节点的统一外壳 + 差异化内容。
+ * 画布节点组件库：全部节点类型的统一外壳 + 差异化内容。
  * 状态高亮由 nodeStates（SSE 驱动）决定。
  */
 import { memo } from "react";

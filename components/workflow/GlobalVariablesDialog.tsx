@@ -56,18 +56,21 @@ function coerceValue(raw: string, type: GlobalVariableDecl["type"]): unknown {
   if (text === "") return undefined;
   if (type === "number") {
     const n = Number(text);
-    return Number.isNaN(n) ? text : n;
+    // 审计 C8：此前解析失败「原样保留字符串」，声明类型与实际值不符，运行时炸
+    // VARIABLE_TYPE_MISMATCH。现在明确报错，让用户在保存前改对。
+    if (Number.isNaN(n)) throw new Error(`「${raw}」不是合法数字`);
+    return n;
   }
   if (type === "boolean") {
     if (text === "true") return true;
     if (text === "false") return false;
-    return text;
+    throw new Error(`「${raw}」不是合法布尔值（应为 true / false）`);
   }
   if (type === "object" || type === "array") {
     try {
       return JSON.parse(text);
     } catch {
-      return text;
+      throw new Error(`「${raw}」不是合法 JSON`);
     }
   }
   return raw;
@@ -109,12 +112,18 @@ export default function GlobalVariablesDialog() {
       setError(`变量名 ${bad} 非法：只能是字母/数字/下划线，且不能以数字开头`);
       return;
     }
-    const vars: GlobalVariableDecl[] = rows.map((r) => ({
-      name: r.name.trim(),
-      type: r.type,
-      value: coerceValue(r.value, r.type),
-      ...(r.description.trim() ? { description: r.description.trim() } : {}),
-    }));
+    let vars: GlobalVariableDecl[];
+    try {
+      vars = rows.map((r) => ({
+        name: r.name.trim(),
+        type: r.type,
+        value: coerceValue(r.value, r.type),
+        ...(r.description.trim() ? { description: r.description.trim() } : {}),
+      }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "变量值格式不正确");
+      return;
+    }
     setGlobalVariables(vars);
     setOpen(false);
   };

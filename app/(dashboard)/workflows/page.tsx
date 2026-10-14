@@ -15,7 +15,6 @@ import { Button } from "@/components/ui/button";
 import { DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { emptyGraph } from "@/components/workflow/dsl";
 import type { WorkflowSummary } from "@/types/workflow";
-import { NODE_TYPE_MAP } from "@/components/workflow/constants";
 
 /** 卡片图标的候选池 */
 const ICON_PALETTE = ["🧩", "🤖", "📊", "📝", "🔍", "🧠", "⚙️", "📚", "🎯", "🔄", "💬", "📈"];
@@ -145,6 +144,10 @@ export default function WorkflowsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [keyword, setKeyword] = useState("");
+  const [debouncedKeyword, setDebouncedKeyword] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize] = useState(20);
+  const [totalPages, setTotalPages] = useState(1);
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState("");
   const [newDesc, setNewDesc] = useState("");
@@ -152,23 +155,33 @@ export default function WorkflowsPage() {
   /** 待删除的工作流（非 null 即删除确认弹窗打开） */
   const [deleteTarget, setDeleteTarget] = useState<WorkflowSummary | null>(null);
 
-  const load = useCallback(async (kw: string) => {
+  const load = useCallback(async (kw: string, pg: number) => {
     setLoading(true);
     setError(null);
     try {
-      const data = await listWorkflows({ keyword: kw || undefined });
+      const data = await listWorkflows({ keyword: kw || undefined, page: pg, page_size: pageSize });
       setList(data.items);
       setTotal(data.total);
+      setTotalPages(Math.max(1, Math.ceil(data.total / pageSize)));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "加载工作流失败，请刷新重试");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [pageSize]);
+
+  // 搜索防抖（审计 C1）：每个字符都发请求会打爆后端，300ms 静默后再查，关键词变化回到第一页
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedKeyword(keyword);
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [keyword]);
 
   useEffect(() => {
-    void load(keyword);
-  }, [load, keyword]);
+    void load(debouncedKeyword, page);
+  }, [load, debouncedKeyword, page]);
 
   /**
    * 每张卡显示哪个图标。
@@ -322,9 +335,6 @@ export default function WorkflowsPage() {
            容器比 340px 还窄时固定下限会把整行顶出去） */
         <div className="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(340px,100%),1fr))]">
           {list.map((wf) => {
-            const meta = NODE_TYPE_MAP["code"];
-            const Icon = meta.icon;
-            void Icon;
             return (
               <Link
                 key={wf.id}
@@ -389,7 +399,18 @@ export default function WorkflowsPage() {
           })}
         </div>
       )}
-      <p className="text-right text-[11px] text-slate-400 dark:text-stone-500">共 {total} 个工作流</p>
+      <div className="flex items-center justify-between text-[11px] text-slate-400 dark:text-stone-500">
+        <span>共 {total} 个工作流</span>
+        <div className="flex items-center gap-2">
+          <Button type="button" variant="outline" size="sm" disabled={page <= 1 || loading} onClick={() => setPage((p) => Math.max(1, p - 1))}>
+            上一页
+          </Button>
+          <span className="tabular-nums">第 {page} / {totalPages} 页</span>
+          <Button type="button" variant="outline" size="sm" disabled={page >= totalPages || loading} onClick={() => setPage((p) => p + 1)}>
+            下一页
+          </Button>
+        </div>
+      </div>
 
       {/* 新建对话框 */}
       <Dialog.Root open={createOpen} onOpenChange={setCreateOpen}>
@@ -445,7 +466,7 @@ export default function WorkflowsPage() {
         onOpenChange={(v) => {
           if (!v) setDeleteTarget(null);
         }}
-        onDeleted={() => void load(keyword)}
+        onDeleted={() => void load(debouncedKeyword, page)}
       />
     </div>
   );

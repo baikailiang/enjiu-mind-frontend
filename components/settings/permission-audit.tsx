@@ -57,10 +57,15 @@ const RANGE_OPTIONS = [
   { value: "0", label: "全部时间" },
 ];
 
+/**
+ * 审计详情里的角色码 → 中文。
+ *
+ * 知识库的 viewer 已下线，这里不再列它；使用处都有 `?? detail.role` 兜底，
+ * 未预置的角色码原样显示，不会变成空白。
+ */
 const ROLE_LABEL: Record<string, string> = {
   owner: "所有者",
   editor: "可编辑",
-  viewer: "只读",
   admin: "管理员",
   member: "成员",
 };

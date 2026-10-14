@@ -10,7 +10,6 @@ import {
   listTenantMembers,
   removeKbMember,
   KB_ROLE_EDITOR,
-  KB_ROLE_VIEWER,
   type KbMember,
   type OrgRole,
   type TenantMember,
@@ -40,9 +39,9 @@ import {
  * 后端的三条成员接口（`/knowledge/{kb}/members`）早就实现了，但前端一直没有
  * 入口 —— 能力存在、界面没有，等于没上线。这个弹窗就是补上那层界面。
  *
- * 两档角色（与后端 `KB_ROLE_VALUES` 一致）：
- * - **可编辑**：上传文档、改抓取配置、触发同步
- * - **只读**：只能看
+ * 角色码不再在前端写死：列表来自 `/org/roles`（内置 owner / editor + 组织自定义）。
+ * 原先写在这里的 viewer 已随后端下线 —— 知识库的读权限由「可见范围」表达，
+ * 只读语义不在成员角色里，再留一个纯展示用的角色码只会和实际数据对不上。
  *
  * **管理权与成员角色是两件事**：改这个列表需要「库管理权限」（owner 或超管），
  * 而列表里配的是别人对这个库的权限。所以 `canManage` 为假时整个弹窗只读。
@@ -56,21 +55,23 @@ import {
  */
 const BUILTIN_ROLE_LABEL: Record<string, string> = {
   [KB_ROLE_EDITOR]: "可编辑",
-  [KB_ROLE_VIEWER]: "只读",
 };
 
-/** 角色码 → 对应的 badge 颜色类，与 role-management 页保持一致 */
+/**
+ * 角色码 → 对应的 badge 颜色类，与 role-management 页保持一致。
+ *
+ * 只给内置角色配色（viewer 已下线）；认不出的码用使用处的兜底色，所以这里
+ * 少一条不会渲染出空 className。
+ */
 const ROLE_BADGE_COLOR: Record<string, string> = {
   owner: "bg-brand-100 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300",
   editor: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300",
-  viewer: "bg-slate-100 text-slate-600 dark:bg-white/10 dark:text-stone-300",
 };
 
-/** 角色码 → 描述文案颜色（弱化一档） */
+/** 角色码 → 描述文案颜色（弱化一档），同样有兜底 */
 const ROLE_DESC_COLOR: Record<string, string> = {
   owner: "text-brand-600 dark:text-brand-300",
   editor: "text-emerald-600 dark:text-emerald-300",
-  viewer: "text-slate-500 dark:text-stone-400",
 };
 
 /**
@@ -159,16 +160,15 @@ export function KbMemberDialog({
   }, [open, reload]);
 
   /**
-   * 可选角色。拉到就用真实的（含自定义角色），拉不到回落到内置两档 ——
+   * 可选角色。拉到就用真实的（含自定义角色），拉不到回落到内置角色 ——
    * **不让下拉空着**，否则用户连 editor 都选不了。
+   * 兜底只保留 editor：viewer 已随后端下线，摆出来是一个加了也起不了作用的选项。
    */
   const roleOptions: OrgRole[] = roles.length > 0
     ? roles
     : [
         { id: 0, code: KB_ROLE_EDITOR, name: BUILTIN_ROLE_LABEL[KB_ROLE_EDITOR], scope: "kb",
           description: "可上传文档、修改抓取配置、触发同步", is_builtin: true, permissions: [], usage_count: 0 },
-        { id: 0, code: KB_ROLE_VIEWER, name: BUILTIN_ROLE_LABEL[KB_ROLE_VIEWER], scope: "kb",
-          description: "只能查看，不能改动内容", is_builtin: true, permissions: [], usage_count: 0 },
       ];
 
   /** 角色码 → 显示名。认不出就原样显示码，不隐藏 */

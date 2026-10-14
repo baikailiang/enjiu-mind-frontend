@@ -21,6 +21,8 @@ import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Braces, LayoutTemplate, Plus, Sparkles, Terminal, X } from "lucide-react";
 
 import {
+  HINT_FONT,
+  HINT_TONE,
   IconButton,
   Label,
   Section,
@@ -521,7 +523,7 @@ export function SubgraphEditor({
         <span className="rounded-md bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
           开始
         </span>
-        <span className="font-mono text-[11px] text-slate-500 dark:text-stone-400">
+        <span className={`font-mono ${HINT_FONT} ${HINT_TONE.hint}`}>
           item（当前元素） · index（序号）
         </span>
       </div>
@@ -590,12 +592,12 @@ export function SubgraphEditor({
                 onChange={(outputName) => commit({ ...editable, outputName })}
               />
             </div>
-            <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-slate-400 dark:text-stone-500">
+            <span className={`min-w-0 flex-1 truncate font-mono ${HINT_FONT} ${HINT_TONE.meta}`}>
               = {stepRef(editable.steps.length - 1, last)}（每项结果聚合为 results 数组）
             </span>
           </>
         ) : (
-          <span className="text-[11px] text-slate-400 dark:text-stone-500">
+          <span className={`${HINT_FONT} ${HINT_TONE.hint}`}>
             添加至少一个步骤后，每项的输出会聚合为 results 数组
           </span>
         )}

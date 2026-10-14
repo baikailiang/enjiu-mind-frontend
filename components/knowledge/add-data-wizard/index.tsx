@@ -143,7 +143,9 @@ export function AddDataWizard({ open, onOpenChange, kbId, onImported }: AddDataW
   const stepFields: (keyof WizardFormData)[][] = [
     ["files", "url"],
     // advanced 一起校验：开关开着却没选视觉模型的错误挂在 advanced.vlmModel 上
-    ["intent", "advanced"],
+    // kgModelId / overviewModelId 同理：知识图谱 / 知识概览开着却没选深度思考模型时，
+    // 错误挂在两个模型 id 字段上（规则见 schema.ts 的 superRefine）
+    ["intent", "advanced", "kgModelId", "overviewModelId"],
     ["chunkStrategy"],
   ];
 
@@ -175,21 +177,8 @@ export function AddDataWizard({ open, onOpenChange, kbId, onImported }: AddDataW
         )
       );
 
-      // 可见范围（可选 Form 字段，后端不传即跟随知识库）：仅文件上传携带。
-      // 值直接来自向导表单，服务端会再做白名单校验
-      if (mode === "file") {
-        if (allValues.visibility && allValues.visibility !== "PUBLIC_TENANT") {
-          formData.append("visibility", allValues.visibility);
-        }
-        if (allValues.visibility === "SCOPE" && allValues.visibilityScopeId) {
-          formData.append(
-            "scope_type",
-            allValues.visibilityScopeType || "department"
-          );
-          formData.append("scope_id", String(allValues.visibilityScopeId));
-        }
-      }
-
+      // 与文档可见范围相关的表单字段已移除：现在只有「知识库的可见范围」一个入口，
+      // 导入的文档一律跟随所属知识库（任务行不带任何范围标签）。
       const response = await importKnowledge(kbId, formData, (percent) =>
         setUploadPercent(percent),
       );

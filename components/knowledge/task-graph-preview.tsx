@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   Background,
   Controls,
@@ -17,7 +17,15 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { ApiError, getImportTaskGraph, type TaskGraphResponse } from "@/lib/api";
+import {
+  ApiError,
+  getImportTaskGraph,
+  getKbGraph,
+  type GraphEdgeData,
+  type GraphNodeData,
+  type KbGraphResponse,
+  type TaskGraphResponse,
+} from "@/lib/api";
 import type { ImportTask } from "@/types/knowledge";
 
 /**
@@ -103,8 +111,8 @@ const ROW_HEIGHT = 54;
 const NODE_WIDTH = 168;
 
 /** 分列布局：一列一个实体类别，列内按出现顺序排；列太长则折成子列 */
-function layoutNodes(graph: TaskGraphResponse): Node[] {
-  const columns = new Map<string, typeof graph.nodes>();
+function layoutNodes(graph: { nodes: GraphNodeData[] }): Node[] {
+  const columns = new Map<string, GraphNodeData[]>();
   for (const node of graph.nodes) {
     const list = columns.get(node.label) ?? [];
     list.push(node);
@@ -155,6 +163,88 @@ function layoutNodes(graph: TaskGraphResponse): Node[] {
   return nodes;
 }
 
+/** 图例：各类实体的配色说明（任务级 / 整库级两个弹窗共用） */
+function GraphLegend() {
+  return (
+    <div className="flex shrink-0 flex-wrap items-center gap-2 px-6 py-2">
+      {LABEL_ORDER.map((label) => (
+        <span
+          key={label}
+          className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${LABEL_STYLES[label]}`}
+        >
+          {label}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** 只读画布：加载态 / 错误态 / 空态 / 图，两个图谱弹窗共用一套渲染 */
+function GraphCanvas({
+  graph,
+  loading,
+  error,
+  emptyHint,
+}: {
+  graph: { nodes: GraphNodeData[]; edges: GraphEdgeData[] } | null;
+  loading: boolean;
+  error: string | null;
+  emptyHint: ReactNode;
+}) {
+  const nodes = useMemo(() => (graph ? layoutNodes(graph) : []), [graph]);
+  const edges = useMemo<Edge[]>(
+    () =>
+      (graph?.edges ?? []).map((edge, index) => ({
+        id: `${edge.source}-${edge.type}-${edge.target}-${index}`,
+        source: edge.source,
+        target: edge.target,
+        label: RELATION_LABELS[edge.type] ?? edge.type,
+        type: "smoothstep",
+        style: { strokeWidth: 1.5 },
+        labelStyle: { fontSize: 10 },
+        labelBgPadding: [4, 1],
+      })),
+    [graph]
+  );
+
+  return (
+    <div className="relative min-h-0 flex-1 bg-white/60 dark:bg-white/5">
+      {loading && (
+        <p className="absolute inset-0 z-10 flex items-center justify-center gap-2 text-sm text-slate-500 dark:text-stone-400">
+          <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+          正在加载知识图谱…
+        </p>
+      )}
+      {error && (
+        <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 px-6 text-center">
+          <AlertCircle className="h-6 w-6 text-rose-400" aria-hidden />
+          <p className="text-sm text-slate-600 dark:text-stone-300">{error}</p>
+        </div>
+      )}
+      {!loading && !error && graph && graph.nodes.length === 0 && (
+        <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-1 text-center">
+          <Network className="h-6 w-6 text-slate-300 dark:text-stone-600" aria-hidden />
+          {emptyHint}
+        </div>
+      )}
+      {!loading && !error && graph && graph.nodes.length > 0 && (
+        <ReactFlow
+          nodes={nodes}
+          edges={edges}
+          fitView
+          minZoom={0.15}
+          nodesDraggable
+          nodesConnectable={false}
+          elementsSelectable
+        >
+          <Background gap={20} size={1} />
+          <Controls showInteractive={false} />
+        </ReactFlow>
+      )}
+    </div>
+  );
+}
+
 export function TaskGraphPreviewDialog({
   kbId,
   task,
@@ -195,24 +285,9 @@ export function TaskGraphPreviewDialog({
     };
   }, [kbId, task]);
 
-  const nodes = useMemo(() => (graph ? layoutNodes(graph) : []), [graph]);
   /** 抽取出的实体数（不含接口补进来的静态本体节点，口径与任务详情卡片一致） */
   const ownNodeCount = useMemo(
     () => (graph ? graph.nodes.filter((n) => !ONTOLOGY_LABELS.has(n.label)).length : 0),
-    [graph]
-  );
-  const edges = useMemo<Edge[]>(
-    () =>
-      (graph?.edges ?? []).map((edge, index) => ({
-        id: `${edge.source}-${edge.type}-${edge.target}-${index}`,
-        source: edge.source,
-        target: edge.target,
-        label: RELATION_LABELS[edge.type] ?? edge.type,
-        type: "smoothstep",
-        style: { strokeWidth: 1.5 },
-        labelStyle: { fontSize: 10 },
-        labelBgPadding: [4, 1],
-      })),
     [graph]
   );
 
@@ -247,57 +322,116 @@ export function TaskGraphPreviewDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {/* 图例：六类实体的配色说明 */}
-        <div className="flex shrink-0 flex-wrap items-center gap-2 px-6 py-2">
-          {LABEL_ORDER.map((label) => (
-            <span
-              key={label}
-              className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${LABEL_STYLES[label]}`}
-            >
-              {label}
-            </span>
-          ))}
-        </div>
-
-        <div className="relative min-h-0 flex-1 bg-white/60 dark:bg-white/5">
-          {loading && (
-            <p className="absolute inset-0 z-10 flex items-center justify-center gap-2 text-sm text-slate-500 dark:text-stone-400">
-              <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-              正在加载知识图谱…
-            </p>
-          )}
-          {error && (
-            <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 px-6 text-center">
-              <AlertCircle className="h-6 w-6 text-rose-400" aria-hidden />
-              <p className="text-sm text-slate-600 dark:text-stone-300">{error}</p>
-            </div>
-          )}
-          {!loading && !error && graph && graph.nodes.length === 0 && (
-            <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-1 text-center">
-              <Network className="h-6 w-6 text-slate-300 dark:text-stone-600" aria-hidden />
+        <GraphLegend />
+        <GraphCanvas
+          graph={graph}
+          loading={loading}
+          error={error}
+          emptyHint={
+            <>
               <p className="text-sm text-slate-500 dark:text-stone-400">
                 没有抽取到图谱数据
               </p>
               <p className="text-xs text-slate-400 dark:text-stone-500">
                 该任务未开启知识图谱构建，或抽取结果为空
               </p>
+            </>
+          }
+        />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * 整库图谱预览：把一个知识库下所有任务抽取出的实体与关系画在一张图上。
+ *
+ * 与任务级弹窗共用同一套渲染，区别只在数据源（`GET /knowledge/{kb}/graph`）
+ * 与标题 —— 任务级看的是「这一份资料抽出了什么」，这里看的是「整个库的知识结构」。
+ */
+export function KbGraphPreviewDialog({
+  kbId,
+  kbName,
+  open,
+  onOpenChange,
+}: {
+  kbId: number;
+  kbName?: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const [graph, setGraph] = useState<KbGraphResponse | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setGraph(null);
+      setError(null);
+      return;
+    }
+    let alive = true;
+    setGraph(null);
+    setError(null);
+    setLoading(true);
+    getKbGraph(kbId)
+      .then((res) => {
+        if (alive) setGraph(res);
+      })
+      .catch((err) => {
+        if (alive) setError(err instanceof ApiError ? err.message : "加载整库图谱失败");
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [kbId, open]);
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="flex h-[85vh] max-h-[860px] max-w-6xl flex-col overflow-hidden p-0">
+        <DialogHeader className="shrink-0 border-b border-slate-100 dark:border-white/10 px-6 pb-3 pt-5">
+          <DialogTitle className="flex items-center gap-2">
+            <Network className="h-4 w-4 text-indigo-600 dark:text-indigo-400" aria-hidden />
+            整库知识图谱
+          </DialogTitle>
+          <DialogDescription asChild>
+            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span
+                className="max-w-[280px] truncate text-sm font-medium text-slate-700 dark:text-stone-200"
+                title={kbName}
+              >
+                {kbName ?? `知识库 ${kbId}`}
+              </span>
+              {graph && (
+                <span className="text-xs text-slate-400 dark:text-stone-500">
+                  {graph.nodes.length} 个实体 · {graph.edges.length} 条关系
+                  {/* 接口按关系数截断，命中上限时说明一句，免得用户以为图谱就这么多 */}
+                  {graph.edges.length >= 500 ? "（已达返回上限，仅展示前 500 条关系）" : ""}
+                </span>
+              )}
             </div>
-          )}
-          {!loading && !error && graph && graph.nodes.length > 0 && (
-            <ReactFlow
-              nodes={nodes}
-              edges={edges}
-              fitView
-              minZoom={0.15}
-              nodesDraggable
-              nodesConnectable={false}
-              elementsSelectable
-            >
-              <Background gap={20} size={1} />
-              <Controls showInteractive={false} />
-            </ReactFlow>
-          )}
-        </div>
+          </DialogDescription>
+        </DialogHeader>
+
+        <GraphLegend />
+        <GraphCanvas
+          graph={graph}
+          loading={loading}
+          error={error}
+          emptyHint={
+            <>
+              <p className="text-sm text-slate-500 dark:text-stone-400">
+                这个知识库还没有图谱数据
+              </p>
+              <p className="text-xs text-slate-400 dark:text-stone-500">
+                导入资料时勾选「知识图谱」，或等构建完成后刷新
+              </p>
+            </>
+          }
+        />
       </DialogContent>
     </Dialog>
   );

@@ -50,6 +50,7 @@ import {
 import {
   BatchBar,
   Chip,
+  type ChipTone,
   EmptyState,
   Panel,
   PanelToolbar,
@@ -81,6 +82,68 @@ const ALL = "__all__";
 
 /** 用户名/密码的本地校验：与后端规则一致，提交前就拦住 */
 const USERNAME_RE = /^[A-Za-z0-9_.@-]{3,64}$/;
+
+/**
+ * 内置知识库角色的兜底名字（角色表拉不到时用）。
+ *
+ * 与 `kb-member-dialog` 的同名表保持一份：**只列真实存在的内置角色**。
+ * 认不出的码不在这里假装，直接原样显示 code。
+ */
+const BUILTIN_KB_ROLE_LABEL: Record<string, string> = {
+  editor: "可编辑",
+};
+
+/**
+ * 「知识库授权」区块里那条角色徽标。
+ *
+ * 修复前这里是 `kb.role === "editor" ? "可编辑" : "只读"` —— 一个**二元映射**，
+ * 是"知识库只有 editor / viewer 两档"年代写下的。现在成员角色已经是数据驱动的
+ * （内置 editor + 本租户自定义的 kb 角色，见「角色管理 → 知识库角色」），于是
+ * 一个带 `kb.content.write` 的自定义角色会被错标成「只读」——**与真实权限相反**。
+ * 这块界面恰恰是管理员做权限核查的地方，标反比标错更危险：会漏检真正有写权限的人。
+ *
+ * 现在按角色**实际声明的权限**分档，文案用它自己的名字；查不到这个 code
+ * （角色被删 / 属别家 / 角色表拉取失败）就原样显示 code 并把原因写进悬停提示，
+ * 不假装它是「只读」。
+ *
+ * 导出是为了能直接单测这层映射（同 `addableCandidates` 的做法），
+ * 不必去渲染整个成员管理页。
+ */
+export function kbGrantChip(
+  roleCode: string,
+  roleByCode: Map<string, OrgRole>,
+): { label: string; tone: ChipTone; title: string } {
+  const hit = roleByCode.get(roleCode);
+  if (!hit) {
+    return {
+      label: BUILTIN_KB_ROLE_LABEL[roleCode] ?? roleCode,
+      // 内置 editor 拉不到角色表时仍按"可写"显示（它就是有 kb.content.write），
+      // 其余认不出的码给灰色 + 悬停说明，不冒充「只读」
+      tone: roleCode === "editor" ? "green" : "gray",
+      title: `角色码「${roleCode}」不在本组织的知识库角色列表里（可能已删除或属其他组织）`,
+    };
+  }
+  const perms = hit.permissions ?? [];
+  if (perms.includes("kb.manage")) {
+    return {
+      label: hit.name,
+      tone: "violet",
+      title: `${hit.name}：可管理该知识库（改名 / 删除库 / 成员管理）`,
+    };
+  }
+  if (perms.includes("kb.content.write")) {
+    return {
+      label: hit.name,
+      tone: "green",
+      title: `${hit.name}：可写内容（上传文档 / 改抓取配置 / 触发同步）`,
+    };
+  }
+  return {
+    label: hit.name,
+    tone: "gray",
+    title: `${hit.name}：只读（既不能写内容，也不能管理该库）`,
+  };
+}
 
 /**
  * 成员管理。
@@ -148,26 +211,37 @@ export function UserManagement() {
 
   /** 「模型角色」（scope=org 的角色候选）—— 给组织成员设/清模型权限 */
   const [orgRoles, setOrgRoles] = useState<OrgRole[]>([]);
+  /** kb 域角色：把「知识库授权」里的 role **code** 翻成角色名 + 权限档位 */
+  const [kbRoles, setKbRoles] = useState<OrgRole[]>([]);
   const [modelRoleTarget, setModelRoleTarget] = useState<AdminUser | null>(null);
   const [modelRolePick, setModelRolePick] = useState<string>(NO_MODEL_ROLE);
 
   /** 删除成员确认 */
   const [deleteTarget, setDeleteTarget] = useState<AdminUser | null>(null);
 
+  /** role code → kb 域角色。认不出的 code 取不到值，由 kbGrantChip 原样显示 */
+  const kbRoleByCode = useMemo(
+    () => new Map(kbRoles.map((r) => [r.code, r])),
+    [kbRoles],
+  );
+
   const reload = useCallback(async () => {
     setLoading(true);
     try {
       // 组织列表仅平台超管可拉（组织管理员调用只会得到 403），
       // 单组织部署下组织管理员也不需要它 —— 归属控件本就隐藏
-      const [userRows, tenantRows, roleRows] = await Promise.all([
+      const [userRows, tenantRows, roleRows, kbRoleRows] = await Promise.all([
         listUsers({ limit: 200 }),
         isPlatform ? listTenants().catch(() => [] as TenantInfo[]) : Promise.resolve([] as TenantInfo[]),
         // 模型角色候选：只要 org 域的角色
         listRoles("org").catch(() => [] as OrgRole[]),
+        // 知识库角色：只用来把「知识库授权」里的 role code 显示成角色名 / 权限档位
+        listRoles("kb").catch(() => [] as OrgRole[]),
       ]);
       setUsers(userRows);
       setTenants(tenantRows);
       setOrgRoles(roleRows);
+      setKbRoles(kbRoleRows);
       // 选中的用户可能已经被删，清掉不存在的选择，避免批量操作打在空气上
       setSelected((prev) => {
         const alive = new Set(userRows.map((u) => u.id));
@@ -932,16 +1006,22 @@ export function UserManagement() {
                           <Chip tone="violet">创建者</Chip>
                         </div>
                       ))}
-                      {access.kb_grants.map((kb) => (
-                        <div key={`grant-${kb.kb_id}`} className="flex items-center gap-2">
-                          <span className="min-w-0 truncate text-slate-700 dark:text-stone-200">
-                            {kb.name}
-                          </span>
-                          <Chip tone={kb.role === "editor" ? "green" : "gray"}>
-                            {kb.role === "editor" ? "可编辑" : "只读"}
-                          </Chip>
-                        </div>
-                      ))}
+                      {access.kb_grants.map((kb) => {
+                        // 按角色实际声明的权限分档，而不是"是不是 editor"两档 ——
+                        // 详情见 kbGrantChip 的说明
+                        const chip = kbGrantChip(kb.role, kbRoleByCode);
+                        return (
+                          <div key={`grant-${kb.kb_id}`} className="flex items-center gap-2">
+                            <span className="min-w-0 truncate text-slate-700 dark:text-stone-200">
+                              {kb.name}
+                            </span>
+                            {/* title 挂在外层 span：Chip 只接受 tone/children/className */}
+                            <span className="shrink-0" title={chip.title}>
+                              <Chip tone={chip.tone}>{chip.label}</Chip>
+                            </span>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </SheetSection>

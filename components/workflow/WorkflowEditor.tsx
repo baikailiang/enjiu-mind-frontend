@@ -16,6 +16,7 @@ import {
   Download,
   History,
   Lightbulb,
+  ListChecks,
   Loader2,
   Play,
   RotateCcw,
@@ -88,10 +89,10 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
   const startRun = useWorkflowStore((s) => s.startRun);
   const setNodeState = useWorkflowStore((s) => s.setNodeState);
   const finishRun = useWorkflowStore((s) => s.finishRun);
-  const resetRun = useWorkflowStore((s) => s.resetRun);
   const appendLiveLogs = useWorkflowStore((s) => s.appendLiveLogs);
   const appendAnswer = useWorkflowStore((s) => s.appendAnswer);
   const setDebugOpen = useWorkflowStore((s) => s.setDebugOpen);
+  const setDebugView = useWorkflowStore((s) => s.setDebugView);
   const debugOpen = useWorkflowStore((s) => s.debugOpen);
   const historyOpen = useWorkflowStore((s) => s.historyOpen);
   const setHistoryOpen = useWorkflowStore((s) => s.setHistoryOpen);
@@ -278,6 +279,8 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
       // 这里必须重查（startRun 是同步改状态，所以两条并发调用只会放行一条）
       if (useWorkflowStore.getState().runStatus === "running") return;
       startRun();
+      // 跑起来时默认停在「时间轴」——用户此刻关心的是这次的执行过程
+      setDebugView("timeline");
       setDebugOpen(true);
       // 兜底：onDone 之后若还有残留 controller，先中止再替换 ——
       // 直接覆盖 abortRef.current 会让旧那条流永远无法被「停止」按钮终止
@@ -393,7 +396,7 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
         },
       );
     },
-    [save, startRun, setNodeState, finishRun, appendLiveLogs, appendAnswer, setDebugOpen, flash],
+    [save, startRun, setNodeState, finishRun, appendLiveLogs, appendAnswer, setDebugOpen, setDebugView, flash],
   );
 
   const onRunClick = () => {
@@ -531,6 +534,8 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
         <span className="text-base">{wfIcon}</span>
         <input
           className="w-32 shrink-0 rounded-lg border border-transparent bg-transparent px-2 py-1 text-sm font-semibold sm:w-56 text-slate-800 outline-none transition hover:border-slate-200 focus:border-brand-400 focus:ring-2 focus:ring-brand-100 dark:text-stone-200 dark:hover:border-white/10 dark:focus:border-brand-400 dark:focus:ring-brand-400/40"
+          autoComplete="off"
+          data-form-type="other"
           value={wfName}
           onChange={(e) => setMeta({ name: e.target.value })}
           placeholder="工作流名称"
@@ -604,6 +609,22 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
           className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 transition hover:border-brand-300 hover:bg-brand-50 dark:border-white/10 dark:text-stone-300 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15"
         >
           <History className="h-3.5 w-3.5" /> 版本
+        </button>
+
+        {/* 运行记录的入口。
+            每次「试运行」后端都已落库（wf_workflow_runs），但调试面板一关就没有入口能
+            再打开它了 —— 原先只能靠「再跑一次」把面板顶出来。这个按钮直接把面板
+            打开到「运行历史」Tab。 */}
+        <button
+          type="button"
+          onClick={() => {
+            setDebugView("history");
+            setDebugOpen(true);
+          }}
+          title="查看历次运行记录（每次「试运行」都已保存在服务端）"
+          className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 transition hover:border-brand-300 hover:bg-brand-50 dark:border-white/10 dark:text-stone-300 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15"
+        >
+          <ListChecks className="h-3.5 w-3.5" /> 运行记录
         </button>
 
         <button

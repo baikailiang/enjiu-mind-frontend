@@ -34,6 +34,10 @@ import { useRagChat } from "./use-rag-chat";
  */
 export function RagChatView() {
   const [kbs, setKbs] = useState<KnowledgeBase[]>([]);
+  // 列表加载中 / 加载失败：用来区分「还在拉」和「真的没有库」——
+  // 两者都为空，但前者不该禁用提问，后者必须禁用（见下方 noKb）
+  const [kbsLoading, setKbsLoading] = useState(true);
+  const [kbLoadError, setKbLoadError] = useState(false);
   const [kbId, setKbId] = useState<number | null>(null);
   const [input, setInput] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -43,17 +47,41 @@ export function RagChatView() {
   const { messages, streaming, send, stop, regenerate, clear } = useRagChat(kbId);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  // 用户是否手动改过选择：自动选中只发生在「初次加载且用户没选过」时，
+  // 否则会把用户主动选的「全部知识库」覆盖掉
+  const kbManuallyChosenRef = useRef(false);
+
+  // 列表为空 / 加载失败时不允许提问：此时 kbId 还是 null，发出去就是「全部」，
+  // 必然踩到漏检（甚至后端旧逻辑直接报错），不如在入口挡住
+  const noKb = !kbsLoading && kbs.length === 0;
+  const blockHint = kbLoadError ? "知识库列表加载失败，请刷新页面重试" : "请先创建并导入知识库";
 
   // 知识库列表：选定后检索范围收窄到该库
   useEffect(() => {
+    let alive = true;
     listKnowledgeBases({ page_size: 100 })
       .then((res) => {
+        if (!alive) return;
         setKbs(res.items);
+        // 默认落到第一个具体知识库而不是「全部」：不同库可能登记不同向量模型，
+        // 按租户默认模型算出的查询向量只能命中同模型的空间，「全部」会静默漏检。
+        // 只在用户没手动选过时自动选；函数式更新再挡一层，避免竞态冲掉已有选择。
+        if (!kbManuallyChosenRef.current && res.items.length > 0) {
+          setKbId((prev) => (prev === null ? res.items[0].id : prev));
+        }
       })
       .catch(() => {
-        // 拉不到列表不阻塞提问（后端按全库检索），选择器显示兜底项
+        if (!alive) return;
+        // 拉不到列表不能按「全库检索」放行（见 noKb），改为提示刷新重试
         setKbs([]);
+        setKbLoadError(true);
+      })
+      .finally(() => {
+        if (alive) setKbsLoading(false);
       });
+    return () => {
+      alive = false;
+    };
   }, []);
 
   // 新消息 / 流式增量时滚到底部（用户没有向上翻页时才自动跟随）
@@ -89,7 +117,7 @@ export function RagChatView() {
 
   function handleSend() {
     const text = input.trim();
-    if (!text || streaming) return;
+    if (!text || streaming || noKb) return;
     setInput("");
     followRef.current = true;
     send(text);
@@ -102,13 +130,18 @@ export function RagChatView() {
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-brand-100/80 dark:border-brand-500/30 bg-white/50 dark:bg-white/5 px-4 py-2.5">
         <Select
           value={kbId === null ? "all" : String(kbId)}
-          onValueChange={(value) => setKbId(value === "all" ? null : Number(value))}
+          onValueChange={(value) => {
+            // 用户一旦手动选过（含主动选「全部知识库」），后续列表更新不再自动改选
+            kbManuallyChosenRef.current = true;
+            setKbId(value === "all" ? null : Number(value));
+          }}
         >
           <SelectTrigger className="h-8 w-52 text-sm" aria-label="检索范围">
             <SelectValue placeholder="选择知识库" />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">全部知识库</SelectItem>
+            {/* 保留「全部」，但注明代价：跨库检索按同一查询向量算，其他向量模型的库会漏检 */}
+            <SelectItem value="all">全部知识库（可能漏检）</SelectItem>
             {kbs.map((kb) => (
               <SelectItem key={kb.id} value={String(kb.id)}>
                 {kb.name}
@@ -116,8 +149,13 @@ export function RagChatView() {
             ))}
           </SelectContent>
         </Select>
-        <span className="text-xs text-slate-400 dark:text-stone-500">
-          回答基于知识库检索生成，引用角标可点击溯源
+        <span
+          className={cn(
+            "text-xs",
+            noKb ? "text-amber-600 dark:text-amber-400" : "text-slate-400 dark:text-stone-500"
+          )}
+        >
+          {noKb ? blockHint : "回答基于知识库检索生成，引用角标可点击溯源"}
         </span>
         <Button
           type="button"
@@ -244,8 +282,13 @@ export function RagChatView() {
               }
             }}
             rows={Math.min(4, Math.max(1, input.split("\n").length))}
-            placeholder="问点什么，例如：这门课的实训项目对应哪些岗位技能？"
-            className="min-h-[40px] flex-1 resize-none rounded-xl border border-brand-200/70 dark:border-brand-500/30 bg-white/80 dark:bg-white/10 px-3 py-2 text-sm text-slate-700 dark:text-stone-200 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-300 dark:focus:ring-brand-400/40"
+            placeholder={
+              noKb
+                ? blockHint
+                : "问点什么，例如：这门课的实训项目对应哪些岗位技能？"
+            }
+            disabled={noKb}
+            className="min-h-[40px] flex-1 resize-none rounded-xl border border-brand-200/70 dark:border-brand-500/30 bg-white/80 dark:bg-white/10 px-3 py-2 text-sm text-slate-700 dark:text-stone-200 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-300 dark:focus:ring-brand-400/40 disabled:cursor-not-allowed disabled:opacity-60"
           />
           {streaming ? (
             <Button
@@ -264,7 +307,7 @@ export function RagChatView() {
               size="sm"
               className="h-10 shrink-0"
               onClick={handleSend}
-              disabled={!input.trim()}
+              disabled={!input.trim() || noKb}
             >
               <Send className="mr-1 h-3.5 w-3.5" aria-hidden />
               发送
@@ -294,6 +337,7 @@ export function RagChatView() {
             <button
               type="button"
               onClick={() => setTextSource(null)}
+              
               aria-label="关闭溯源侧栏"
               className="rounded-md p-1 text-slate-400 transition-colors hover:bg-white/60 dark:hover:bg-white/10 hover:text-slate-600 dark:hover:text-stone-300"
             >
@@ -327,10 +371,6 @@ function EmptyHint() {
       </div>
       <p className="mt-1 text-sm font-medium text-slate-600 dark:text-stone-300">
         向知识库提问
-      </p>
-      <p className="max-w-sm text-xs leading-relaxed text-slate-400 dark:text-stone-500">
-        回答基于已导入并完成向量化的文档、音频与视频生成；点击回答中的角标可以查看原文片段，
-        音视频片段会直接跳转到对应时间点播放。
       </p>
     </div>
   );

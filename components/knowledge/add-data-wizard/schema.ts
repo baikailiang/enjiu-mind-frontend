@@ -69,10 +69,6 @@ export const wizardSchema = z
     enableOverview: z.boolean().default(true),
     overviewModelId: z.number().nullable().default(null),
     kgModelId: z.number().nullable().default(null),
-    // 可见范围：默认全校公开（升级前行为）；SCOPE 必须带 visibilityScopeId
-    visibility: z.enum(["PUBLIC_TENANT", "SCOPE", "PRIVATE"]).default("PUBLIC_TENANT"),
-    visibilityScopeId: z.number().nullable().default(null),
-    visibilityScopeType: z.string().nullable().default(null),
   })
   .refine((data) => data.files.length > 0 || data.url.trim().length > 0, {
     message: "请至少上传一个文件或输入一个网页链接",
@@ -82,14 +78,6 @@ export const wizardSchema = z
   // 没配完——挡在提交之前，别让任务跑到后端才失败。两种需要可能同时成立，
   // 提示语按实际需要生成，别让用户猜到底缺在哪
   .superRefine((data, ctx) => {
-    // 指定组织可见但没选组织：挡在提交之前
-    if (data.visibility === "SCOPE" && !data.visibilityScopeId) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["visibilityScopeId"],
-        message: "请选择可见的组织（部门 / 班级）",
-      });
-    }
     const deepImage = data.advanced.imageParse.length > 0;
     const deepVideo =
       data.files.some((f) => f.type === "video") && data.advanced.videoMode === "deep";
@@ -103,6 +91,22 @@ export const wizardSchema = z
             : deepImage
               ? "请选择用于深度识图的视觉模型"
               : "请选择用于视频深度解析的视觉模型",
+      });
+    }
+    // 开了知识图谱 / 知识概览却没挑深度思考模型：和视觉模型一样，这一步等于没配完——
+    // 挡在进入下一步之前，别让用户带着空模型往下走
+    if (data.enableKg && data.kgModelId == null) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["kgModelId"],
+        message: "请选择用于知识图谱抽取的深度思考模型",
+      });
+    }
+    if (data.enableOverview && data.overviewModelId == null) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["overviewModelId"],
+        message: "请选择用于知识概览生成的深度思考模型",
       });
     }
   });
@@ -142,7 +146,4 @@ export const defaultValues: WizardFormData = {
   enableOverview: true,
   overviewModelId: null,
   kgModelId: null,
-  visibility: "PUBLIC_TENANT",
-  visibilityScopeId: null,
-  visibilityScopeType: null,
 };

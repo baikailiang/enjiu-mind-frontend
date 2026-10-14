@@ -39,9 +39,6 @@ export interface AiModel {
    */
   scope: "platform" | "tenant";
   owner_id: number | null;
-  /** 组织内的可见性三档，取值与知识库一致 */
-  visibility: ModelVisibility | null;
-  scope_id: number | null;
   /**
    * 当前登录者能不能改 / 删这一条 —— **归属与权限码都算过**的结果。
    *
@@ -64,23 +61,6 @@ export interface AiModel {
   updated_at: string;
 }
 
-/** 组织内的可见性三档。取值需与后端 `app/schemas/ai_model.py` 的 Visibility 一致 */
-export type ModelVisibility = "PUBLIC_TENANT" | "SCOPE" | "PRIVATE";
-
-export const MODEL_VISIBILITY_OPTIONS: ReadonlyArray<{
-  value: ModelVisibility;
-  label: string;
-  hint: string;
-}> = [
-  {
-    value: "PUBLIC_TENANT",
-    label: "本组织公开",
-    hint: "本组织的成员都能看到并使用",
-  },
-  { value: "SCOPE", label: "指定范围", hint: "只在指定的组织范围内可用" },
-  { value: "PRIVATE", label: "仅自己", hint: "只有你自己（和超管）能看到" },
-];
-
 export interface AiModelListResponse {
   items: AiModel[];
   total: number;
@@ -97,8 +77,6 @@ export interface AiModelCreate {
   enabled?: boolean;
   is_default?: boolean;
   remark?: string;
-  visibility?: ModelVisibility;
-  scope_id?: number;
   /**
    * 仅平台超管有效：`true` = 建成平台级（全平台所有组织共享），
    * `false`（默认）= 本组织私有。普通组织管理员传了会被后端拒绝。
@@ -115,8 +93,6 @@ export interface AiModelUpdate {
   enabled?: boolean;
   is_default?: boolean;
   remark?: string;
-  visibility?: ModelVisibility;
-  scope_id?: number;
 }
 
 /** 厂商目录里的一个推荐模型 */

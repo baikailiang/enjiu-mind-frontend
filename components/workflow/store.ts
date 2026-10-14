@@ -28,6 +28,14 @@ import type {
 import { detectCycle, edgeToKey, genEdgeId, genNodeId } from "@/components/workflow/dsl";
 import { NODE_TYPE_MAP } from "@/components/workflow/constants";
 
+/**
+ * 运行调试面板当前显示哪个 Tab。
+ *
+ * 放在 store 而不是 DebugPanel 内部：顶栏的「运行记录」按钮要能**直接把它打开到
+ * 「运行历史」**，组件内部 state 没法从外面设置。
+ */
+export type DebugPanelView = "timeline" | "logs" | "history";
+
 export interface EditorNodeData extends Record<string, unknown> {
   nodeType: WorkflowNodeType;
   title: string;
@@ -93,6 +101,8 @@ export interface WorkflowEditorState {
   selectedNodeId: string | null;
   drawerOpen: boolean;
   debugOpen: boolean;
+  /** 运行调试面板的当前 Tab（时间轴 / 实时日志 / 运行历史） */
+  debugView: DebugPanelView;
   historyOpen: boolean;
   /** 全局变量编辑对话框 */
   globalVarsOpen: boolean;
@@ -125,7 +135,7 @@ export interface WorkflowEditorState {
   deleteNodes: (ids: string[]) => void;
   /** 删除当前选中的节点与连线（Backspace / Delete 共用同一条路径） */
   deleteSelection: () => void;
-  copySelection: () => void;
+  copyNode: () => void;
   /** 返回 null 表示粘贴成功；返回字符串表示被拒绝的原因（界面据此提示用户） */
   pasteClipboard: (offset?: { x: number; y: number }) => string | null;
   replaceGraph: (graph: GraphDSL) => void;
@@ -137,6 +147,7 @@ export interface WorkflowEditorState {
   select: (nodeId: string | null, openDrawer?: boolean) => void;
   setDrawerOpen: (open: boolean) => void;
   setDebugOpen: (open: boolean) => void;
+  setDebugView: (view: DebugPanelView) => void;
   setHistoryOpen: (open: boolean) => void;
   setGlobalVarsOpen: (open: boolean) => void;
   /** 覆写 features.global_variables（变量赋值节点的目标必须在这里声明） */
@@ -248,6 +259,7 @@ export const useWorkflowStore = create<WorkflowEditorState>((set, get) => ({
   selectedNodeId: null,
   drawerOpen: false,
   debugOpen: false,
+  debugView: "timeline",
   historyOpen: false,
   globalVarsOpen: false,
   saveState: "saved",
@@ -275,6 +287,7 @@ export const useWorkflowStore = create<WorkflowEditorState>((set, get) => ({
       selectedNodeId: null,
       drawerOpen: false,
       debugOpen: false,
+      debugView: "timeline",
       historyOpen: false,
       globalVarsOpen: false,
       saveState: "saved",
@@ -513,7 +526,7 @@ export const useWorkflowStore = create<WorkflowEditorState>((set, get) => ({
     }));
   },
 
-  copySelection: () => {
+  copyNode: () => {
     const { nodes, selectedNodeId } = get();
     const node = nodes.find((n) => n.id === selectedNodeId);
     if (node) {
@@ -630,6 +643,7 @@ export const useWorkflowStore = create<WorkflowEditorState>((set, get) => ({
   select: (nodeId, openDrawer = true) => set({ selectedNodeId: nodeId, drawerOpen: openDrawer && nodeId !== null }),
   setDrawerOpen: (open) => set({ drawerOpen: open }),
   setDebugOpen: (open) => set({ debugOpen: open }),
+  setDebugView: (view) => set({ debugView: view }),
   setHistoryOpen: (open) => set({ historyOpen: open }),
   setGlobalVarsOpen: (open) => set({ globalVarsOpen: open }),
 

@@ -17,11 +17,60 @@ export interface PanelProps {
   sources: UpstreamVarSource[];
 }
 
+/**
+ * 提示文案的统一规范。
+ *
+ * 原先每个面板各写各的：`Label` 的 hint 跟着 label 继承 `text-sm`、`Section` 的 hint 是
+ * `text-xs`、还有一批 `text-[11px]` —— 同一屏里三种字号，看着很碎；颜色也都是随手挑的
+ * 灰阶，「注意事项」「错误」两类信息长得一模一样，扫一眼分不出来。
+ *
+ * 这里收口成一份：**字号统一 12px / 常规字重**，颜色按「这条提示是干嘛用的」分语义。
+ * 新增提示文案时从这里取，不要再手写 `text-[11px]` / 随手挑灰阶。
+ */
+export const HINT_FONT = "text-xs font-normal";
+
+/**
+ * 提示文案的语义色板。
+ *
+ * **只有一类是「说明文字」**：字段说明、分组说明、操作引导都是同一类信息
+ * （解释这块是干什么的 / 该填什么），必须用同一种颜色 —— 之前把「分组说明」
+ * 单独配了蓝灰，结果代码节点的「输入变量 / 输出变量」说明跟旁边的字段说明不同色，
+ * 看着像漏改了。所以这里合并成一个 `hint`。
+ *
+ * 剩下三档是**真的有语义差异**才分色：注意事项（限制）、错误、纯标识。
+ */
+export const HINT_TONE = {
+  /** 说明文字：字段说明 / 分组说明 / 操作引导。**最常见，要显眼** ——
+   *  用青色而不是灰色：灰字在一片中性色里几乎沉底，青色和品牌橙、琥珀、红都区分得开 */
+  hint: "text-teal-600 dark:text-teal-300",
+  /** 注意事项：限制 / 前提条件 */
+  warn: "text-amber-600 dark:text-amber-400",
+  /** 错误：加载失败 / 必填缺失 */
+  danger: "text-red-600 dark:text-red-400",
+  /** 纯标识：序号、分支 id 这类元信息，最浅 */
+  meta: "text-slate-400/80 dark:text-stone-500/80",
+} as const;
+
+export type HintTone = keyof typeof HINT_TONE;
+
+/** 统一的提示文案。字号由 `HINT_FONT` 收口，颜色由 `tone` 决定。 */
+export function HintText({
+  tone = "hint",
+  className = "",
+  children,
+}: {
+  tone?: HintTone;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return <span className={`${HINT_FONT} ${HINT_TONE[tone]} ${className}`}>{children}</span>;
+}
+
 export function Label({ children, hint }: { children: React.ReactNode; hint?: string }) {
   return (
     <label className="mb-1.5 block text-sm font-medium text-slate-600 dark:text-stone-300">
       {children}
-      {hint && <span className="ml-1 font-normal text-slate-400 dark:text-stone-500">{hint}</span>}
+      {hint && <span className={`ml-1 ${HINT_FONT} ${HINT_TONE.hint}`}>{hint}</span>}
     </label>
   );
 }
@@ -38,7 +87,7 @@ export function Section({ title, hint, children }: { title: string; hint?: strin
     <div className="space-y-3">
       <div className="flex items-center gap-2">
         <span className="shrink-0 text-xs font-semibold text-slate-500 dark:text-stone-400">{title}</span>
-        {hint && <span className="shrink-0 text-xs font-normal text-slate-400 dark:text-stone-500">{hint}</span>}
+        {hint && <span className={`shrink-0 ${HINT_FONT} ${HINT_TONE.hint}`}>{hint}</span>}
         <span className="h-px flex-1 bg-slate-100 dark:bg-white/10" />
       </div>
       {children}
@@ -66,6 +115,11 @@ export function TextInput({
   return (
     <input
       type={type}
+      // 挡掉浏览器自动填充：Chrome/Edge 会把工作流面板这一组裸输入框误判成
+      // 「地址 / 车辆信息」表单，在输入框失焦时弹「保存信息」。
+      // `data-form-type="other"` 是给自动填充引擎的额外提示（Chrome 有时忽略 off）。
+      autoComplete="off"
+      data-form-type="other"
       className={`${inputClass} ${mono ? "font-mono" : ""}`}
       value={value}
       placeholder={placeholder}
@@ -133,6 +187,8 @@ export function TextArea({
 }) {
   return (
     <textarea
+      autoComplete="off"
+      data-form-type="other"
       className={`${inputClass} resize-y leading-5 ${mono ? "font-mono" : ""}`}
       rows={rows}
       value={value}
@@ -266,11 +322,13 @@ function VarPickerPopover({
           >
             {expanded.has(src.node_id) ? <ChevronDown className="h-3 w-3 text-slate-400 dark:text-stone-500" /> : <ChevronRight className="h-3 w-3 text-slate-400 dark:text-stone-500" />}
             <span className="flex-1 truncate">{src.title}</span>
-            <span className="text-[11px] font-normal text-slate-400 dark:text-stone-500">{src.variables.length} 项</span>
+            <span className={`${HINT_FONT} ${HINT_TONE.meta}`}>{src.variables.length} 项</span>
           </button>
           {expanded.has(src.node_id) && (
             <div className="ml-4 border-l border-slate-100 dark:border-white/10 pl-1.5">
-              {src.variables.length === 0 && <p className="px-2 py-1 text-xs text-slate-400 dark:text-stone-500">该节点无输出变量</p>}
+              {src.variables.length === 0 && (
+                <p className={`px-2 py-1 ${HINT_FONT} ${HINT_TONE.hint}`}>该节点无输出变量</p>
+              )}
               {src.variables.map((v) => (
                 <button
                   key={v.name}
@@ -282,7 +340,7 @@ function VarPickerPopover({
                   }}
                 >
                   <span className="font-mono">{v.name}</span>
-                  <span className="ml-1 text-[11px] text-slate-400 dark:text-stone-500">{v.type}</span>
+                  <span className={`ml-1 ${HINT_FONT} ${HINT_TONE.meta}`}>{v.type}</span>
                 </button>
               ))}
             </div>
@@ -365,6 +423,8 @@ export function NamedValueRow({
     <div className="flex items-center gap-1.5">
       <input
         className={`${inputClass} flex-1`}
+        autoComplete="off"
+        data-form-type="other"
         value={item.name}
         placeholder="变量名"
         onChange={(e) => onChange({ ...item, name: e.target.value })}
@@ -404,6 +464,8 @@ export function KeyValueRow({
       <div className="flex items-center gap-1.5">
         <input
           className={`${inputClass} w-28 shrink-0`}
+          autoComplete="off"
+          data-form-type="other"
           value={item.key}
           placeholder={keyPlaceholder}
           onChange={(e) => onChange({ ...item, key: e.target.value })}
@@ -416,7 +478,7 @@ export function KeyValueRow({
         </IconButton>
       </div>
       {hasNonAscii && (
-        <p className="mt-1 text-[11px] leading-4 text-amber-600 dark:text-amber-400">
+        <p className={`mt-1 leading-4 ${HINT_FONT} ${HINT_TONE.warn}`}>
           请求头不支持中文,请把中文内容放到查询参数或请求体里
         </p>
       )}

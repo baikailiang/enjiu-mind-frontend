@@ -74,7 +74,7 @@ describe("粘贴后 ReactFlow 内部选中态", () => {
     expect(selectedInLookup(lookup)).toEqual(["llm_1"]);
 
     // 2) Ctrl+C → Ctrl+V
-    store.getState().copySelection();
+    store.getState().copyNode();
     store.getState().pasteClipboard();
 
     // 3) ReactFlow 收到新的 nodes prop，再次同步

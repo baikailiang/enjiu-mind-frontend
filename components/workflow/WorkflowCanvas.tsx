@@ -96,7 +96,7 @@ function CanvasInner({ onSave, onRun }: { onSave: () => void; onRun: () => void 
   const commit = useWorkflowStore((s) => s.commit);
   const undo = useWorkflowStore((s) => s.undo);
   const redo = useWorkflowStore((s) => s.redo);
-  const copySelection = useWorkflowStore((s) => s.copySelection);
+  const copyNode = useWorkflowStore((s) => s.copyNode);
   const pasteClipboard = useWorkflowStore((s) => s.pasteClipboard);
   const deleteSelection = useWorkflowStore((s) => s.deleteSelection);
   const select = useWorkflowStore((s) => s.select);
@@ -138,7 +138,7 @@ function CanvasInner({ onSave, onRun }: { onSave: () => void; onRun: () => void 
         e.preventDefault();
         redo();
       } else if (mod && e.key.toLowerCase() === "c") {
-        copySelection();
+        copyNode();
       } else if (mod && e.key.toLowerCase() === "v") {
         e.preventDefault();
         // 被拒绝时（例如画布上已经有开始节点了）给出原因，否则用户只会觉得「粘贴坏了」
@@ -161,7 +161,7 @@ function CanvasInner({ onSave, onRun }: { onSave: () => void; onRun: () => void 
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [undo, redo, copySelection, pasteClipboard, onSave, onRun, deleteSelection]);
+  }, [undo, redo, copyNode, pasteClipboard, onSave, onRun, deleteSelection]);
 
   const onDrop = useCallback(
     (event: React.DragEvent) => {

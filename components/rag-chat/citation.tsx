@@ -12,8 +12,12 @@ import { cn } from "@/lib/utils";
  *
  * react-markdown 不提供 text 级别的自定义组件，所以在 `p` / `li` 等块级
  * 组件里递归遍历 children：字符串按 `[n]` 正则拆开，命中且序号有效的地方
- * 换成交互式 CitationBadge。markdown 代码块里的 `[1]` 不受影响（不会流经
- * 自定义的 p/li）。
+ * 换成交互式 CitationBadge。
+ *
+ * 代码里的 `[1]` 必须保持字面量：fenced 代码块是顶层 `<pre>`，本就不流经
+ * 自定义的 p/li；但**行内代码 `` `[1]` `` 是 `<p>` 里的 `<code>` 子节点**，
+ * 递归时会一路走进去把字面 `[1]` 换成角标（模型给的正则/日志示例就被吃掉了）。
+ * 所以遍历时遇到 `code` / `pre` 节点直接原样返回，不再往下递归。
  */
 
 const CITATION_RE = /\[(\d{1,2})\]/g;
@@ -100,6 +104,10 @@ function renderWithCitations(
     ));
   }
   if (isValidElement(node)) {
+    // 行内代码是 <code>、fenced 代码块是 <pre><code>：里面的 [n] 是模型给的
+    // 字面文本（正则、日志、命令示例），注入角标会把字面量吃掉变成可点按钮。
+    // 这里遇到代码类节点整棵返回，不再向 children 递归。
+    if (node.type === "code" || node.type === "pre") return node;
     const children = (node.props as { children?: ReactNode })?.children;
     if (children === undefined) return node;
     // 带子元素的元素克隆一份替换 children（不动 props 的其余部分）

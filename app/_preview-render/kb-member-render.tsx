@@ -44,10 +44,7 @@ const ROLES = [
     id: 2, code: "editor", name: "可编辑",
     description: "可上传文档、修改抓取配置、触发同步", is_builtin: true, permissions: [],
   },
-  {
-    id: 3, code: "viewer", name: "只读",
-    description: "只能查看，不能改动内容", is_builtin: true, permissions: [],
-  },
+  // 只读的 viewer 已随后端下线，假数据里不再摆它 —— 预览要对得上真实角色列表
 ];
 
 const realFetch = window.fetch.bind(window);

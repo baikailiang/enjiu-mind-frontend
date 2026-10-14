@@ -67,7 +67,7 @@ const TENANT_MEMBERS = [
 const ROLES = [
   { id: 1, code: "owner", name: "所有者", description: "创建者，拥有该知识库的全部权限", is_builtin: true, permissions: ["kb.read", "kb.content.write", "kb.manage"], usage_count: 1 },
   { id: 2, code: "editor", name: "可编辑", description: "可上传文档与改配置，但不能删库或管理成员", is_builtin: true, permissions: ["kb.read", "kb.content.write"], usage_count: 8 },
-  { id: 3, code: "viewer", name: "只读", description: "只能查看", is_builtin: true, permissions: ["kb.read"], usage_count: 23 },
+  // 只读的 viewer 已随后端下线，假数据里不再摆它 —— 预览要对得上真实角色列表
   { id: 7, code: "auditor", name: "审计员", description: "只能查看变更记录，不能修改任何配置", is_builtin: false, permissions: ["kb.read"], usage_count: 2 },
 ];
 

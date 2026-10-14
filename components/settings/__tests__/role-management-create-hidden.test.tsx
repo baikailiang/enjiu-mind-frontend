@@ -1,7 +1,7 @@
 /**
  * 角色管理里「新建角色」入口的收敛。
  *
- * 口径：知识库角色（owner / editor / viewer）与模型角色（org_admin / org_member）
+ * 口径：知识库角色（owner / editor）与模型角色（org_admin / org_member）
  * 都只提供内置角色，不开放自定义角色的新建入口 —— 两处入口（面板工具条上的按钮、
  * 卡片网格末尾的虚线卡片）都要收起。开关是 `CREATE_ROLE_ENABLED`。
  *

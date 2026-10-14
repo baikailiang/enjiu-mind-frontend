@@ -16,7 +16,7 @@ type OrgUnitItem = OrgUnitInfo;
 import { cn } from "@/lib/utils";
 
 /**
- * 上传内容的可见范围选择器（可选，默认全校公开 = 升级前行为）。
+ * 上传内容的可见范围选择器（新建与编辑均必选；不再默认全校公开，需用户主动选择）。
  * - PUBLIC_TENANT：组织内所有人可检索
  * - SCOPE：指定组织（部门 / 班级）内可见；没有可选组织时该项禁用
  * - PRIVATE：仅上传者本人可见
@@ -24,6 +24,18 @@ import { cn } from "@/lib/utils";
 export const VISIBILITY_PUBLIC = "PUBLIC_TENANT";
 export const VISIBILITY_SCOPE = "SCOPE";
 export const VISIBILITY_PRIVATE = "PRIVATE";
+
+/**
+ * 可见范围取值 → 展示文案（单一出处）。
+ *
+ * 除选择器本体，知识库编辑弹窗的**只读回显**也用它：可见范围建库后不可修改，
+ * 编辑时只把当前值念出来，两处文案必须一致。
+ */
+export const VISIBILITY_LABELS: Record<string, string> = {
+  [VISIBILITY_PUBLIC]: "全校公开",
+  [VISIBILITY_SCOPE]: "指定组织（部门 / 班级）",
+  [VISIBILITY_PRIVATE]: "仅自己",
+};
 
 const UNIT_TYPE_LABELS: Record<string, string> = {
   college: "院系",
@@ -57,20 +69,20 @@ export function VisibilityPicker({
     {
       value: VISIBILITY_PUBLIC,
       icon: Eye,
-      label: "全校公开",
+      label: VISIBILITY_LABELS[VISIBILITY_PUBLIC],
       desc: "组织内所有成员可检索",
     },
     {
       value: VISIBILITY_SCOPE,
       icon: Users,
-      label: "指定组织",
+      label: VISIBILITY_LABELS[VISIBILITY_SCOPE],
       desc: units && units.length > 0 ? "选定的部门 / 班级内可见" : "暂无组织可选",
       disabled: !units || units.length === 0,
     },
     {
       value: VISIBILITY_PRIVATE,
       icon: Lock,
-      label: "仅自己",
+      label: VISIBILITY_LABELS[VISIBILITY_PRIVATE],
       desc: "只有我可以检索",
     },
   ];
@@ -78,7 +90,7 @@ export function VisibilityPicker({
   return (
     <div className="space-y-3">
       <Label className="text-sm font-medium text-slate-700 dark:text-stone-200">
-        可见范围（可选）
+        可见范围 <span className="text-red-500 dark:text-red-400">*</span>
       </Label>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
         {options.map((option) => {

@@ -28,6 +28,15 @@ export function clearAuth(): void {
   // 用动态 import：auth ← api ← org-context 是环，静态引入有初始化顺序风险。
   window.localStorage.removeItem("enjiu_org_context_v1");
   void import("@/lib/org-context").then((m) => m.resetOrgContext());
+  // **同一类问题，另有两处此前漏了清理**（都是"模块级缓存 + 存着身份相关数据"）：
+  // - kb-cache：缓存对象里带 `can_manage / can_write`，是后端按当前用户算出来的 ——
+  //   不清的话换账号后进知识库详情会**直接用上一个账号的权限渲染**入口
+  //   （「成员管理 / 重建索引 / 导入知识」该隐藏却显示出来）。它自己还有"读取时比对
+  //   用户 id"的第二道防线，这里清是为了立刻释放并少留脏数据；
+  // - api 的 mediaTokenCache：媒体 token **带着用户身份**，缓存 20 分钟且没有第二道防线
+  //   —— 不清就是"换账号后继续用别人的令牌读文件"，所以这一处尤其必须清。
+  void import("@/lib/kb-cache").then((m) => m.resetKbCache());
+  void import("@/lib/api").then((m) => m.resetMediaTokenCache());
 }
 
 export function saveUser(user: AuthUser): void {

@@ -4,11 +4,15 @@
  * 各节点类型的配置面板（在右侧 Drawer 中展示）。
  */
 import { useEffect, useState } from "react";
-import { ChevronRight, Plus } from "lucide-react";
+import dynamic from "next/dynamic";
+import { ChevronRight, Plus, X } from "lucide-react";
 import type { UpstreamVarSource } from "@/types/workflow";
 import type { AiModel } from "@/types/model";
 import type { PanelProps } from "@/components/workflow/controls";
 import {
+  HINT_FONT,
+  HINT_TONE,
+  HintText,
   IconButton,
   KeyValueRow,
   Label,
@@ -40,6 +44,20 @@ import type {
   TemplateData,
   VarDecl,
 } from "@/types/workflow";
+
+/**
+ * 代码编辑器按需加载：CodeMirror 只在客户端初始化，且体积不小，
+ * 没必要进工作流页面的首屏包（不用代码节点的用户一分钱都不用付）。
+ */
+const CodeEditor = dynamic(() => import("@/components/workflow/code-editor"), {
+  ssr: false,
+  loading: () => (
+    // 底色要和真正的编辑器一致（深色）：否则点开代码节点会先闪一下白框再变黑
+    <div className={`flex h-[160px] items-center justify-center rounded-xl border border-slate-700 bg-[#1e1e1e] text-slate-400 ${HINT_FONT}`}>
+      加载代码编辑器…
+    </div>
+  ),
+});
 
 const VAR_TYPE_OPTIONS = [
   { value: "string", label: "字符串" },
@@ -122,9 +140,9 @@ function StartTriggerPicker({ vars, onPick }: {
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block text-sm font-medium text-slate-700 dark:text-stone-200">{opt.label}</span>
-                <span className="block truncate text-xs text-slate-400 dark:text-stone-500">{opt.desc}</span>
+                <HintText tone="hint" className="block truncate">{opt.desc}</HintText>
                 {!opt.available && opt.reason && (
-                  <span className="mt-0.5 block text-[11px] text-amber-600 dark:text-amber-400">{opt.reason}</span>
+                  <HintText tone="warn" className="mt-0.5 block">{opt.reason}</HintText>
                 )}
               </span>
               {opt.available && <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-stone-500" />}
@@ -132,7 +150,7 @@ function StartTriggerPicker({ vars, onPick }: {
           );
         })}
       </div>
-      <p className="mt-3 text-xs leading-5 text-slate-400 dark:text-stone-500">
+      <p className={`mt-3 leading-5 ${HINT_FONT} ${HINT_TONE.hint}`}>
         开始节点决定工作流如何被触发；选定后随时可以在画布上继续连线与配置下游节点。
       </p>
     </div>
@@ -152,7 +170,7 @@ export function StartPanel({ data, onChange }: PanelProps) {
 
   return (
     <div>
-      <Label hint="运行工作流时由调用方传入">输入参数 Schema</Label>
+      <Label hint="运行工作流时由调用方传入">输入参数</Label>
       <div className="space-y-2">
         {vars.map((v, i) => (
           <div key={i} className="space-y-1.5 rounded-xl border border-slate-200 p-2 dark:border-white/10">
@@ -206,22 +224,40 @@ export function EndPanel({ data, onChange, sources }: PanelProps) {
   const h = useListHelper<{ name: string; value: string }>(outs, (next) => onChange({ outputs: next }));
   return (
     <div>
-      <Label hint="作为工作流的最终输出">输出变量映射</Label>
-      <div className="space-y-2">
-        {outs.map((o, i) => (
-          <div key={i} className="rounded-xl border border-slate-200 p-2 dark:border-white/10">
-            <div className="mb-1.5">
-              <TextInput value={o.name} placeholder="输出名" onChange={(name) => h.update(i, { ...o, name })} />
-            </div>
-            <VarRefInput value={o.value} onChange={(value) => h.update(i, { ...o, value })} sources={sources} placeholder="引用上游变量或填字面量" />
-            <div className="mt-1 flex justify-end">
+      <Label hint="工作流跑完后对外给出的结果">输出变量映射</Label>
+      {outs.length === 0 ? (
+        <p className={`rounded-xl border border-dashed border-slate-200 px-3 py-3 leading-5 dark:border-white/10 ${HINT_FONT} ${HINT_TONE.hint}`}>
+          还没有输出。点下面「添加输出」加一行：左边写输出名（例如{" "}
+          <span className="font-mono">out</span>），右边选上游节点的变量。
+        </p>
+      ) : (
+        <div className="space-y-1.5">
+          {outs.map((o, i) => (
+            <div key={i} className="flex items-center gap-1.5">
+              <div className="w-24 shrink-0">
+                <TextInput
+                  mono
+                  value={o.name}
+                  placeholder="输出名"
+                  onChange={(name) => h.update(i, { ...o, name })}
+                />
+              </div>
+              <span className="shrink-0 text-slate-300 dark:text-stone-600">=</span>
+              <div className="min-w-0 flex-1">
+                <VarRefInput
+                  value={o.value}
+                  onChange={(value) => h.update(i, { ...o, value })}
+                  sources={sources}
+                  placeholder="上游变量或字面量"
+                />
+              </div>
               <IconButton onClick={() => h.remove(i)} title="删除">
-                ×
+                <X className="h-3.5 w-3.5" />
               </IconButton>
             </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
       <AddButton label="添加输出" onClick={() => h.add({ name: "", value: "" })} />
     </div>
   );
@@ -297,17 +333,11 @@ export function CodePanel({ data, onChange, sources }: PanelProps) {
         />
       </div>
       <div>
-        <Label hint="定义 main(variables) 并返回对象">代码</Label>
-        <TextArea
-          mono
-          rows={10}
+        <Label hint="必须写 main(variables) 函数，用 return 返回一个字典（dict）">代码</Label>
+        <CodeEditor
           value={String(d.code || "")}
           onChange={(code) => onChange({ code })}
-          placeholder={
-            d.language === "javascript"
-              ? "function main(variables) {\n  return { result: 1 };\n}"
-              : "def main(variables):\n    return {\"result\": 1}"
-          }
+          language={d.language === "javascript" ? "javascript" : "python3"}
         />
       </div>
       </Section>
@@ -502,7 +532,7 @@ function CaseEditor({
         ))}
       </div>
       <AddButton label="添加条件" onClick={() => conh.add({ left: "", operator: "contains", right: "" })} />
-      <p className="mt-1 text-[11px] text-slate-400 dark:text-stone-500">分支标识：case-{caseItem.id}</p>
+      <p className={`mt-1 ${HINT_FONT} ${HINT_TONE.meta}`}>分支标识：case-{caseItem.id}</p>
     </div>
   );
 }
@@ -513,7 +543,7 @@ export function IfElsePanel({ data, onChange, sources }: PanelProps) {
   const ch = useListHelper<CaseItem>(cases, (next) => onChange({ cases: next }));
   return (
     <div className="space-y-3">
-      <p className="rounded-xl bg-brand-50 px-3 py-2 text-xs leading-5 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">
+      <p className={`rounded-xl bg-brand-50 px-3 py-2 leading-5 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300 ${HINT_FONT}`}>
         条件按顺序求值，命中即进入对应分支；都不命中走「否则」。画布上每个分支是独立的输出连线。
       </p>
       {cases.map((c, ci) => (
@@ -550,7 +580,7 @@ export function AggregatorPanel({ data, onChange, sources }: PanelProps) {
       <div className="space-y-1.5">
         {refs.map((r, i) => (
           <div key={i} className="flex items-center gap-1.5">
-            <span className="w-5 text-center text-[11px] text-slate-400 dark:text-stone-500">{i + 1}</span>
+            <span className={`w-5 text-center ${HINT_FONT} ${HINT_TONE.meta}`}>{i + 1}</span>
             <div className="flex-1">
               <VarRefInput value={r} onChange={(v) => h.update(i, v)} sources={sources} placeholder="{{#code_1.result#}}" />
             </div>
@@ -624,7 +654,7 @@ export function KnowledgePanel({ data, onChange, sources }: PanelProps) {
       <Section title="知识库">
       <div>
         <Select value={data.kb_id ? String(data.kb_id) : ""} onChange={(v) => onChange({ kb_id: v ? Number(v) : null })} options={kbOptions} />
-        {loadError && <p className="mt-1 text-[11px] text-red-500 dark:text-red-400">{loadError}</p>}
+        {loadError && <p className={`mt-1 ${HINT_FONT} ${HINT_TONE.danger}`}>{loadError}</p>}
       </div>
       </Section>
       <Section title="检索">
@@ -647,7 +677,7 @@ export function KnowledgePanel({ data, onChange, sources }: PanelProps) {
         </div>
       </div>
       </Section>
-      <p className="rounded-xl bg-orange-50 px-3 py-2 text-xs leading-5 text-orange-700 dark:text-orange-300 dark:bg-orange-500/15">
+      <p className={`rounded-xl bg-orange-50 px-3 py-2 leading-5 text-orange-700 dark:bg-orange-500/15 dark:text-orange-300 ${HINT_FONT}`}>
         输出变量：results（命中列表）、count（条数）、context（拼接引用文本，可直接填入 LLM 提示词）。
       </p>
       <ContinueOnError data={data} onChange={onChange} />
@@ -694,7 +724,7 @@ export function IterationPanel({ data, onChange, sources }: PanelProps) {
         value={data.subgraph}
         onChange={(subgraph) => onChange({ subgraph: subgraph as Record<string, unknown> })}
       />
-      <p className="mt-2 rounded-xl bg-cyan-50 px-3 py-2 text-xs leading-5 text-cyan-700 dark:bg-cyan-500/15 dark:text-cyan-400">
+      <p className={`mt-2 rounded-xl bg-cyan-50 px-3 py-2 leading-5 text-cyan-700 dark:bg-cyan-500/15 dark:text-cyan-400 ${HINT_FONT}`}>
         每个数组元素依次经过这些步骤；end 的输出按项聚合为 results 数组。需要分支等复杂结构时切「JSON 模式」。
       </p>
       </Section>
@@ -714,11 +744,11 @@ export function AssignerPanel({ data, onChange, sources }: PanelProps) {
   return (
     <div className="space-y-3">
       {declared.length > 0 ? (
-        <p className="rounded-xl bg-lime-50 px-3 py-2 text-xs leading-5 text-lime-700 dark:bg-lime-500/15 dark:text-lime-400">
+        <p className={`rounded-xl bg-lime-50 px-3 py-2 leading-5 text-lime-700 dark:bg-lime-500/15 dark:text-lime-400 ${HINT_FONT}`}>
           目标变量必须是已声明的全局变量；需要新增就点顶部「全局变量」。
         </p>
       ) : (
-        <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300">
+        <p className={`rounded-xl bg-amber-50 px-3 py-2 leading-5 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300 ${HINT_FONT}`}>
           还没有声明任何全局变量。点顶部「全局变量」先声明一个，再回到这里选择目标。
         </p>
       )}
@@ -785,7 +815,7 @@ function ClassifierCaseEditor({ caseItem, onCaseChange, onCaseRemove }: {
       <div className="mt-1.5">
         <TextInput value={caseItem.description || ""} placeholder="分类描述（帮助模型判断，可选）" onChange={(description) => onCaseChange({ ...caseItem, description })} />
       </div>
-      <p className="mt-1 text-[11px] text-slate-400 dark:text-stone-500">分支标识：case-{caseItem.id}</p>
+      <p className={`mt-1 ${HINT_FONT} ${HINT_TONE.meta}`}>分支标识：case-{caseItem.id}</p>
     </div>
   );
 }
@@ -1030,7 +1060,7 @@ export function ToolPanel({ data, onChange, sources }: PanelProps) {
         />
         {auth.type !== "none" && (
           <div className="mt-1.5 space-y-1.5">
-            <VarRefInput value={String(auth.token || "")} onChange={(token) => onChange({ auth: { ...auth, token } })} sources={sources} placeholder="令牌（支持变量引用）" />
+            <SecretInput value={String(auth.token || "")} onChange={(token) => onChange({ auth: { ...auth, token } })} placeholder="令牌（可输入 {{#...#}} 变量引用）" />
             {auth.type === "api_key_header" && (
               <TextInput value={auth.header_name || ""} placeholder="Header 名（默认 X-API-Key）" mono onChange={(header_name) => onChange({ auth: { ...auth, header_name } })} />
             )}
@@ -1098,7 +1128,7 @@ export function AnswerPanel({ data, onChange, sources }: PanelProps) {
         <VarRefInput multiline rows={5} value={String(data.answer || "")} onChange={(answer) => onChange({ answer })} sources={sources} placeholder="根据检索结果回答：{{#llm_1.text#}}" />
       </div>
       <Switch checked={data.stream !== false} onChange={(stream) => onChange({ stream })} label="流式推送（打字机效果）" />
-      <p className="rounded-xl bg-brand-50 px-3 py-2 text-xs leading-5 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">
+      <p className={`rounded-xl bg-brand-50 px-3 py-2 leading-5 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300 ${HINT_FONT}`}>
         回复节点常用于 Chatflow：放在 LLM/知识检索之后，执行到该节点时即时把内容推给用户，无需等整图结束。
       </p>
     </div>

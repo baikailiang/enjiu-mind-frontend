@@ -35,6 +35,12 @@ import { Pagination } from "@/components/ui/pagination";
 import { ICONS, KbIconDisplay } from "@/components/knowledge/kb-icon";
 import { KbStats, formatCompact } from "@/components/knowledge/kb-stats";
 import {
+  VisibilityPicker,
+  VISIBILITY_LABELS,
+  VISIBILITY_PUBLIC,
+  VISIBILITY_SCOPE,
+} from "@/components/knowledge/add-data-wizard/visibility-picker";
+import {
   ApiError,
   createKnowledgeBase,
   deleteKnowledgeBase,
@@ -111,6 +117,12 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
   const [icon, setIcon] = useState<KnowledgeBaseIcon | null>(null);
   const [embeddingModelId, setEmbeddingModelId] = useState<number | null>(null);
   const [embeddingModels, setEmbeddingModels] = useState<AiModel[]>([]);
+  // 可见范围：以前只有「导入向导」能设，知识库本身没有入口 —— 于是界面上建出来的库
+  // 全是「全校公开」，用户没有任何办法控制"谁能访问这个库"。这里补上库级入口。
+  // 空串 = **还没选**（建库时必选，见 handleSubmit 的校验）；编辑态是只读回显，一定有值。
+  const [visibility, setVisibility] = useState<string>("");
+  const [visibilityScopeId, setVisibilityScopeId] = useState<number | null>(null);
+  const [visibilityScopeType, setVisibilityScopeType] = useState<string | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pending, startTransition] = useTransition();
@@ -133,6 +145,11 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
     setName(kb?.name ?? "");
     setDescription(kb?.description ?? "");
     setIcon(kb?.icon ?? null);
+    // 可见范围回填：编辑态按库里存的值显示（存量数据 visibility 为 null 时按「全校公开」
+    // 显示，与后端判定一致）；**新建态留空 = 未选择**，必须用户自己挑一个再提交。
+    setVisibility(kb ? (kb.visibility ?? VISIBILITY_PUBLIC) : "");
+    setVisibilityScopeId(kb?.scope_id ?? null);
+    setVisibilityScopeType(kb?.scope_type ?? undefined);
     setEmbeddingModelId(null);
     setEmbeddingModels([]);
     setError(null);
@@ -223,7 +240,33 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
       );
       return;
     }
+    // 可见范围**新建和编辑都必选**：没有默认值（以前默认「全校公开」，用户不碰就建出
+    // 一个全校可见的库）。这里挡一道，必须主动挑一个再提交。编辑态虽是只读回显、回填后
+    // 必定有值，但仍统一校验，确保「必选」在两种模式下语义一致。
+    if (!visibility) {
+      setError("请选择可见范围");
+      return;
+    }
+    // 「指定组织」必须选到具体组织：后端会 400，前端先挡住并给出可操作提示。
+    // 只对**建库**生效 —— 编辑时范围不可改，而存量库可能是"SCOPE 但 scope_id 为空"
+    // 的脏数据，拿这条去拦会把编辑本身也挡死。
+    if (!kb && visibility === VISIBILITY_SCOPE && !visibilityScopeId) {
+      setError("选择「指定组织」后，还需要选择具体的部门 / 班级");
+      return;
+    }
     setError(null);
+    // 可见范围三件套：**只有建库时才提交**（编辑时后端也不接受这三个字段）。
+    // 非 SCOPE 时显式把 scope 清空 —— 否则从「指定组织」切回「全校公开」会残留
+    // 旧的 scope_id，库里留着一个用不上的组织引用
+    const scopeFields = kb
+      ? {}
+      : visibility === VISIBILITY_SCOPE
+        ? {
+            visibility,
+            scope_type: visibilityScopeType ?? "department",
+            scope_id: visibilityScopeId,
+          }
+        : { visibility, scope_type: null, scope_id: null };
     startTransition(async () => {
       try {
         if (kb) {
@@ -232,6 +275,7 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
             description: trimmedDesc,
             icon,
             embedding_model_id: embeddingModelId,
+            ...scopeFields,
           });
           onSaved(updated);
           // 换了向量模型且库内已有文档：不重建的话新旧向量不在同一空间，
@@ -253,6 +297,7 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
             description: trimmedDesc,
             ...(icon ? { icon } : {}),
             ...(embeddingModelId ? { embedding_model_id: embeddingModelId } : {}),
+            ...scopeFields,
           };
           await createKnowledgeBase(payload);
           onSaved();
@@ -424,11 +469,50 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
             />
           </div>
 
+          {/* 可见范围：**只在建库时可设，之后不可修改**。
+              向量 / 图谱的权限标签是导入那一刻的快照，把库改窄**收不回**已经入库
+              内容的可检索范围（"我明明改成仅自己了，别人在智能问答里还搜得到"）。
+              所以编辑时只回显当前值，不给改 —— 少一个入口就少一类"看到的范围
+              和实际生效的范围不一致"。 */}
+          {kb ? (
+            <div className="space-y-1.5">
+              <Label className="text-sm font-medium text-slate-700 dark:text-stone-200">
+                可见范围 <span className="text-red-500 dark:text-red-400">*</span>
+              </Label>
+              <p className="rounded-xl border border-brand-100/80 bg-white/60 px-3 py-2.5 text-sm text-slate-600 dark:border-white/10 dark:bg-white/5 dark:text-stone-300">
+                {VISIBILITY_LABELS[visibility] ?? visibility}
+                <span className="ml-1.5 text-[11px] text-slate-400 dark:text-stone-500">
+                  建库后不可修改
+                </span>
+              </p>
+            </div>
+          ) : (
+            <VisibilityPicker
+              value={visibility}
+              scopeId={visibilityScopeId}
+              onChange={(next, scopeId, scopeType) => {
+                setVisibility(next);
+                setVisibilityScopeId(scopeId);
+                setVisibilityScopeType(scopeType);
+                setError(null);
+              }}
+            />
+          )}
+
           <div className="space-y-1.5">
             <Label htmlFor="kb-embedding">
               向量模型 <span className="text-red-500 dark:text-red-400">*</span>
+              {isEdit && (
+                <span className="ml-1.5 text-[11px] font-normal text-slate-400 dark:text-stone-500">
+                  建库后不可修改
+                </span>
+              )}
             </Label>
             <Select
+              // 编辑时只读回显：库已入库的向量是按建库时选的模型算的，
+              // 换模型等于把新旧向量放进两个空间（检索静默失效），
+              // 所以这里不给改 —— 真要换得走「重建索引」那条明确的路径。
+              disabled={isEdit}
               value={embeddingModelId === null ? undefined : String(embeddingModelId)}
               onValueChange={(v) => {
                 // Radix 偶发回调空值，Number("") 会把状态打成 0 ——
@@ -619,32 +703,35 @@ function KbCard({
       onFocus={() => prefetchKnowledgeBase(kb.id)}
       className="glass-panel glass-panel-hover group relative flex flex-col gap-4 p-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
     >
-      {/* can_manage=false（他人公开库 / 无管理权的范围库）：按钮保留占位但禁用，
-          悬停说明原因——直接藏掉会让有权限的人以为功能丢了 */}
-      <div className="absolute right-2.5 top-2.5 flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
-        <button
-          type="button"
-          onClick={actionHandler(onEdit)}
-          disabled={!kb.can_manage}
-          aria-label={`编辑 ${kb.name}`}
-          title={kb.can_manage ? "编辑" : "没有该知识库的管理权限"}
-          className="rounded-md p-1.5 text-slate-400 dark:text-stone-500 transition-colors hover:bg-brand-100 dark:hover:bg-brand-500/15 hover:text-brand-700 dark:hover:text-brand-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-slate-300 dark:disabled:hover:text-stone-600"
-        >
-          <Pencil className="h-4 w-4" />
-        </button>
-        <button
-          type="button"
-          onClick={actionHandler(onDelete)}
-          disabled={!kb.can_manage}
-          aria-label={`删除 ${kb.name}`}
-          title={kb.can_manage ? "删除" : "没有该知识库的管理权限"}
-          className="rounded-md p-1.5 text-slate-400 dark:text-stone-500 transition-colors hover:bg-red-50 dark:hover:bg-red-500/10 hover:text-red-500 dark:hover:text-red-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-slate-300 dark:disabled:hover:text-stone-600"
-        >
-          <Trash2 className="h-4 w-4" />
-        </button>
-      </div>
+      {/* 编辑 / 删除是**库管理动作**（can_manage）：没有管理权就整个不渲染。
+          「可见范围」只给读，写 / 管理必须等被授予成员角色。
+          （原先保留占位并禁用，等于给只读者摆了两个永远点不动的按钮 ——
+          与详情页「成员管理 / 重建索引」直接隐藏的口径也自相矛盾。） */}
+      {kb.can_manage && (
+        <div className="absolute right-2.5 top-2.5 flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+          <button
+            type="button"
+            onClick={actionHandler(onEdit)}
+            aria-label={`编辑 ${kb.name}`}
+            title="编辑"
+            className="rounded-md p-1.5 text-slate-400 dark:text-stone-500 transition-colors hover:bg-brand-100 dark:hover:bg-brand-500/15 hover:text-brand-700 dark:hover:text-brand-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400"
+          >
+            <Pencil className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={actionHandler(onDelete)}
+            aria-label={`删除 ${kb.name}`}
+            title="删除"
+            className="rounded-md p-1.5 text-slate-400 dark:text-stone-500 transition-colors hover:bg-red-50 dark:hover:bg-red-500/10 hover:text-red-500 dark:hover:text-red-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+        </div>
+      )}
 
-      <div className="flex items-start gap-3 pr-14">
+      {/* 右侧留白只在有操作按钮时才需要，否则标题白白少 56px 宽 */}
+      <div className={cn("flex items-start gap-3", kb.can_manage && "pr-14")}>
         <KbIconDisplay
           icon={kb.icon}
           name={kb.name}

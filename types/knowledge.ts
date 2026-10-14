@@ -29,7 +29,7 @@ export interface KnowledgeBase {
    * 能否往库里写内容（上传文档 / 触发 URL 抓取）：owner / editor 成员 / 超管。
    * **与 can_manage 不是一回事** —— editor 能写内容但不能管库。
    * 详情页的「导入知识」入口看这个字段：只看 can_manage 会把 editor 的入口藏掉，
-   * 完全不看则会把 viewer 的入口放出来（点进去到提交才 403）。
+   * 完全不看则会把没有写权限的成员的入口放出来（点进去到提交才 403）。
    */
   can_write?: boolean;
   /**
@@ -75,6 +75,10 @@ export interface KnowledgeBaseCreate {
   description: string;
   icon?: KnowledgeBaseIcon;
   embedding_model_id?: number | null;
+  /** 可见范围（可选，不传 = 全校公开）。SCOPE 必须同时给 scope_type / scope_id */
+  visibility?: string | null;
+  scope_type?: string | null;
+  scope_id?: number | null;
 }
 
 /** 编辑知识库：名称与其它知识库重复时后端返回 409，message 里带具体提示 */
@@ -84,6 +88,14 @@ export interface KnowledgeBaseUpdate {
   icon: KnowledgeBaseIcon | null;
   /** 不传表示不改动；传 null 表示回退到模型中心的默认向量模型 */
   embedding_model_id?: number | null;
+  /**
+   * 可见范围：**不传 = 不改动**（旧客户端兼容）。
+   * 传了就整组生效 —— 切回「全校公开」要显式传 visibility=PUBLIC_TENANT，
+   * 后端会把 scope 一起清掉（否则会残留旧的 scope_id）。
+   */
+  visibility?: string | null;
+  scope_type?: string | null;
+  scope_id?: number | null;
 }
 
 export interface KnowledgeBaseListResponse {
@@ -158,6 +170,37 @@ export interface KgResultSummary {
   store?: string;
   warning?: string | null;
   error?: string | null;
+  /**
+   * 抽取过程中逐批失败的原因（部分批次失败以前是静默的）。
+   * 后端不再吞掉 LLM 报错，会原样带回来给用户看 —— 图谱照样建出来，
+   * 但用户要知道它缺了几批内容。
+   */
+  errors?: string[] | null;
+  /** 没对齐上、但有候选、已进「待人工复核」队列的知识点数 */
+  pending_review?: number | null;
+}
+
+/**
+ * 任务 result 里的全局宏观图谱摘要。
+ *
+ * 与微观图谱**同一次触发**（同一趟 enable_kg）构建：首次导入做冷启动，
+ * 之后每次导入增量并进去。status=skipped 表示这次的课程切片不够（不足 2 条）。
+ */
+export interface KgGlobalResultSummary {
+  status: "built" | "skipped" | "failed";
+  /** built 时的构建方式：冷启动 / 增量分流 */
+  mode?: "cold_start" | "incremental";
+  texts?: number;
+  clusters?: number;
+  summarized?: number | null;
+  llm_calls?: number | null;
+  hierarchy_levels?: number;
+  assigned?: number;
+  new_clusters?: number;
+  alerts?: number;
+  reason?: string;
+  error?: string;
+  errors?: string[];
 }
 
 export interface ImportTask {
@@ -203,6 +246,8 @@ export interface ImportTaskResultSummary {
   warning?: string | null;
   /** 知识图谱构建摘要；未开启图谱构建或旧任务为空 */
   kg?: KgResultSummary | null;
+  /** 全局宏观图谱摘要（与微观图谱同一次触发里构建）；未开启或旧任务为空 */
+  kg_global?: KgGlobalResultSummary | null;
 }
 
 /** 一条结构化知识点：主题 + 核心概念 + 论据（知识概览的组成块） */

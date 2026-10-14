@@ -78,7 +78,7 @@ interface ImportTaskListProps {
    *
    * 决定两件事：**删除导入记录**按钮是否显示、知识解读弹窗里能否生成产物。
    * 用 can_write 而不是 can_manage：编辑者（editor）能上传就能清理，属于同一档
-   * 内容写权限；viewer 只读，两者都不该看到。后端对这两个动作的判定与此一致。
+   * 内容写权限；没有写权限的成员两者都不该看到。后端对这两个动作的判定与此一致。
    */
   canWrite: boolean;
 }
