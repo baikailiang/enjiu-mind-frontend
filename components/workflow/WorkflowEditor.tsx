@@ -523,7 +523,7 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
   return (
     <div className="fixed inset-0 z-40 flex flex-col bg-[#f6f3ef] dark:bg-[#16110e]">
       {/* 顶栏 */}
-      <header className="z-20 flex h-12 shrink-0 items-center gap-2 overflow-x-auto border-b border-slate-200 bg-white px-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:px-3 dark:border-white/10 dark:bg-white/10">
+      <header className="z-20 flex h-14 shrink-0 items-center gap-2 overflow-x-auto border-b border-slate-200 bg-white px-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:px-3 dark:border-white/10 dark:bg-white/10">
         <Link
           href="/workflows"
           className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 dark:text-stone-400 dark:hover:bg-white/10"
@@ -540,44 +540,45 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
           onChange={(e) => setMeta({ name: e.target.value })}
           placeholder="工作流名称"
         />
-        <span className="shrink-0 whitespace-nowrap rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-500 dark:bg-white/5 dark:text-stone-400">
+        <span className="shrink-0 whitespace-nowrap rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-500 dark:bg-white/5 dark:text-stone-400">
           {isPublished ? `v${version} 已发布` : "草稿"}
         </span>
-        <span className="shrink-0 whitespace-nowrap text-[11px]">{saveIndicator}</span>
+        <span className="shrink-0 whitespace-nowrap text-[13px]">{saveIndicator}</span>
         {saveState === "error" && saveError && (
-          // 顶栏只放一个短入口，不塞原文（10px 长句挤在工具栏里根本读不了）。
+          // 顶栏只放一个短入口，不塞原文（长句挤在工具栏里根本读不了）。
           // hover 用 title 给出「一句话结论」，点开才展开完整的原因与改法。
           <button
             type="button"
             onClick={() => flash("err", saveError, "保存失败")}
             title={describeWorkflowError(saveError, "保存失败").title}
-            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-red-50 px-2 py-0.5 text-[10px] font-medium text-red-600 transition hover:bg-red-100 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950/70"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-red-50 px-2.5 py-1 text-xs font-medium text-red-600 transition hover:bg-red-100 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950/70"
           >
-            <AlertTriangle className="h-3 w-3" /> 查看原因
+            <AlertTriangle className="h-3.5 w-3.5" /> 查看原因
           </button>
         )}
         <div className="flex-1" />
 
-        <div className="relative shrink-0">
-          <button
-            type="button"
-            onClick={() => setMenuOpen((v) => !v)}
-            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 transition hover:border-brand-300 hover:bg-brand-50 dark:border-white/10 dark:text-stone-300 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15"
-          >
-            <Download className="h-3.5 w-3.5" />
-            DSL
-            <ChevronDown className="h-3 w-3" />
-          </button>
+        <div className="flex shrink-0 items-center gap-1 rounded-2xl bg-slate-100/70 p-1 shadow-sm dark:bg-white/[0.04] dark:shadow-none">
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setMenuOpen((v) => !v)}
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-violet-50 px-3.5 py-2 text-sm font-medium text-violet-700 transition hover:bg-violet-100 hover:shadow-sm active:scale-[0.97] dark:bg-violet-500/10 dark:text-violet-300 dark:hover:bg-violet-500/20"
+            >
+              <Download className="h-4 w-4" />
+              DSL
+              <ChevronDown className="h-4 w-4" />
+            </button>
           {menuOpen && (
-            <div className="absolute right-0 top-9 z-50 w-56 rounded-xl border border-slate-200 bg-white p-1.5 shadow-warm-lg dark:border-white/10 dark:bg-stone-800" onMouseLeave={() => setMenuOpen(false)}>
-              <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-slate-600 hover:bg-brand-50 dark:text-stone-300 dark:hover:bg-brand-500/15" onClick={() => void onExport("yaml")}>
-                <Download className="h-3.5 w-3.5" /> 导出 YAML
+            <div className="absolute right-0 top-11 z-50 w-64 rounded-xl border border-slate-200 bg-white p-1.5 shadow-warm-lg dark:border-white/10 dark:bg-stone-800" onMouseLeave={() => setMenuOpen(false)}>
+              <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-slate-600 hover:bg-brand-50 dark:text-stone-300 dark:hover:bg-brand-500/15" onClick={() => void onExport("yaml")}>
+                <Download className="h-4 w-4" /> 导出 YAML
               </button>
-              <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-slate-600 hover:bg-brand-50 dark:text-stone-300 dark:hover:bg-brand-500/15" onClick={() => void onExport("json")}>
-                <Download className="h-3.5 w-3.5" /> 导出 JSON
+              <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-slate-600 hover:bg-brand-50 dark:text-stone-300 dark:hover:bg-brand-500/15" onClick={() => void onExport("json")}>
+                <Download className="h-4 w-4" /> 导出 JSON
               </button>
-              <label className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-slate-600 hover:bg-brand-50 dark:text-stone-300 dark:hover:bg-brand-500/15">
-                <Upload className="h-3.5 w-3.5" /> 导入文件（YAML/JSON）
+              <label className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-slate-600 hover:bg-brand-50 dark:text-stone-300 dark:hover:bg-brand-500/15">
+                <Upload className="h-4 w-4" /> 导入文件（YAML/JSON）
                 <input
                   type="file"
                   accept=".yaml,.yml,.json,.txt"
@@ -591,13 +592,13 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
               </label>
               <button
                 type="button"
-                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-slate-600 hover:bg-brand-50 dark:text-stone-300 dark:hover:bg-brand-500/15"
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-slate-600 hover:bg-brand-50 dark:text-stone-300 dark:hover:bg-brand-500/15"
                 onClick={() => {
                   setMenuOpen(false);
                   setPasteOpen(true);
                 }}
               >
-                <Upload className="h-3.5 w-3.5" /> 粘贴 DSL 导入
+                <Upload className="h-4 w-4" /> 粘贴 DSL 导入
               </button>
             </div>
           )}
@@ -605,11 +606,13 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
 
         <button
           type="button"
-          onClick={() => void openVersions()}
-          className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 transition hover:border-brand-300 hover:bg-brand-50 dark:border-white/10 dark:text-stone-300 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15"
+          onClick={() => setGlobalVarsOpen(true)}
+          title="声明 features.global_variables（变量赋值节点的目标）"
+          className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-emerald-50 px-3.5 py-2 text-sm font-medium text-emerald-700 transition hover:bg-emerald-100 hover:shadow-sm active:scale-[0.97] dark:bg-emerald-500/10 dark:text-emerald-300 dark:hover:bg-emerald-500/20"
         >
-          <History className="h-3.5 w-3.5" /> 版本
+          <Braces className="h-4 w-4" /> 全局变量
         </button>
+
 
         {/* 运行记录的入口。
             每次「试运行」后端都已落库（wf_workflow_runs），但调试面板一关就没有入口能
@@ -622,44 +625,45 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
             setDebugOpen(true);
           }}
           title="查看历次运行记录（每次「试运行」都已保存在服务端）"
-          className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 transition hover:border-brand-300 hover:bg-brand-50 dark:border-white/10 dark:text-stone-300 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15"
+          className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-sky-50 px-3.5 py-2 text-sm font-medium text-sky-700 transition hover:bg-sky-100 hover:shadow-sm active:scale-[0.97] dark:bg-sky-500/10 dark:text-sky-300 dark:hover:bg-sky-500/20"
         >
-          <ListChecks className="h-3.5 w-3.5" /> 运行记录
+          <ListChecks className="h-4 w-4" /> 运行记录
         </button>
+
 
         <button
           type="button"
-          onClick={() => setGlobalVarsOpen(true)}
-          title="声明 features.global_variables（变量赋值节点的目标）"
-          className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 transition hover:border-brand-300 hover:bg-brand-50 dark:border-white/10 dark:text-stone-300 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15"
+          onClick={() => void openVersions()}
+          className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-amber-50 px-3.5 py-2 text-sm font-medium text-amber-700 transition hover:bg-amber-100 hover:shadow-sm active:scale-[0.97] dark:bg-amber-500/10 dark:text-amber-300 dark:hover:bg-amber-500/20"
         >
-          <Braces className="h-3.5 w-3.5" /> 全局变量
+          <History className="h-4 w-4" /> 版本
         </button>
 
         <button
           type="button"
           onClick={() => void save()}
-          className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 transition hover:border-brand-300 hover:bg-brand-50 dark:border-white/10 dark:text-stone-300 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15"
+          className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-brand-100 px-4 py-2 text-sm font-semibold text-brand-800 shadow-sm transition hover:bg-brand-200 hover:shadow active:scale-[0.97] dark:bg-brand-500/15 dark:text-brand-300 dark:hover:bg-brand-500/25"
           title="Ctrl+S"
         >
-          <Save className="h-3.5 w-3.5" /> 保存
+          <Save className="h-4 w-4" /> 保存
         </button>
+        </div>
 
         <button
           type="button"
           onClick={onRunClick}
-          className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-medium text-white transition ${
+          className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-sm font-medium text-white transition ${
             runStatus === "running" ? "bg-red-500 hover:bg-red-600" : "bg-slate-800 hover:bg-slate-900"
           }`}
           title="Ctrl+Enter"
         >
           {runStatus === "running" ? (
             <>
-              <Square className="h-3 w-3" /> 停止
+              <Square className="h-3.5 w-3.5" /> 停止
             </>
           ) : (
             <>
-              <Play className="h-3 w-3" /> 试运行
+              <Play className="h-3.5 w-3.5" /> 试运行
             </>
           )}
         </button>
@@ -667,7 +671,7 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
         <button
           type="button"
           onClick={() => void onPublish()}
-          className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl bg-brand-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-brand-700 dark:bg-brand-700 dark:hover:bg-brand-600"
+          className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-brand-600 px-3.5 py-2 text-sm font-medium text-white transition hover:bg-brand-700 dark:bg-brand-700 dark:hover:bg-brand-600"
         >
           发布
         </button>
