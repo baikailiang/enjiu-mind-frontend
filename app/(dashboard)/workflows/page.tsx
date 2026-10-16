@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Loader2, Plus, Search, Sparkles, Workflow as WorkflowIcon, Trash2 } from "lucide-react";
+import { ArrowRight, Loader2, Plus, Search, Sparkles, Workflow as WorkflowIcon, Trash2 } from "lucide-react";
 
 import { createWorkflow, deleteWorkflow, listWorkflows } from "@/lib/api";
 import { ApiError } from "@/lib/api";
@@ -339,16 +339,14 @@ export default function WorkflowsPage() {
               <Link
                 key={wf.id}
                 href={`/workflows/${wf.id}`}
-                /* 悬停用 App 里那张公共的「可点击卡片」样式（抬一点 + 描边变色 + 阴影），
-                   不再各页自己写一套 hover:shadow —— 卡片的手感在整站才是一致的。
+                /* 悬停沿用全站那张公共的「可点击卡片」样式（抬 2px + 描边变色 + 阴影），
+                   卡片内部再补自己的 hover 细节（图标块微亮、右侧箭头滑出）。
                    用 <Link> 而不是 <div onClick>：div 不可聚焦，键盘用户根本打不开工作流；
-                   补上 focus-visible 焦点环，和智库空间的卡片同一套。 */
-                className="glass-panel glass-panel-hover group relative cursor-pointer p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
+                   focus-visible 焦点环与智库空间卡片同一套。 */
+                className="glass-panel glass-panel-hover group relative flex cursor-pointer flex-col p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
               >
-                {/* 删除按钮改成绝对定位的浮层：原先它留在内容流里，即使 opacity-0
-                    也一直占着 28px，标题和描述的可用宽度被白白吃掉。
-                    另加 focus-within:opacity-100 —— 键盘 Tab 到它时必须能看见。 */}
-                <div className="absolute right-2 top-2 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                {/* 删除按钮：绝对定位浮层（不进内容流、不占标题宽度），hover / 键盘聚焦时才可见 */}
+                <div className="absolute right-2.5 top-2.5 z-10 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
                   <button
                     type="button"
                     title="删除"
@@ -364,35 +362,74 @@ export default function WorkflowsPage() {
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>
-                <div className="flex items-start gap-3">
-                  <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-50 dark:bg-brand-500/15 text-lg ring-1 ring-inset ring-brand-100/80 dark:ring-brand-500/20">{iconOf.get(wf.id) ?? wf.icon}</span>
-                  {/* pr-7：给右上角那个 hover 才出现的删除按钮留出位置，
-                      否则长标题会从它底下穿过去 */}
-                  <div className="min-w-0 flex-1 pr-7">
-                    <p className="truncate text-sm font-semibold text-slate-800 dark:text-stone-200">{wf.name}</p>
-                    <p className="mt-0.5 line-clamp-2 min-h-8 text-xs leading-4 text-slate-500 dark:text-stone-400">{wf.description || "暂无描述"}</p>
+
+                {/* ① 门面：图标磁贴 + 标题 + 描述
+                    图标块从「纯色小方块」升级成有厚度感的渐变磁贴（渐变 + 内高光 + 内描边 + 落影），
+                    尺寸 40→52px、emoji 18→24px，卡片一眼有主体。 */}
+                <div className="flex items-start gap-3.5">
+                  <span className="flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-[18px] bg-gradient-to-br from-brand-100 to-brand-200 text-[24px] leading-none shadow-[inset_0_1px_0_rgba(255,255,255,0.75),0_3px_8px_-3px_rgba(180,91,63,0.45)] ring-1 ring-inset ring-white/70 transition group-hover:brightness-[1.03] dark:from-brand-500/30 dark:to-brand-700/30 dark:ring-white/10 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.09)]">
+                    {iconOf.get(wf.id) ?? wf.icon}
+                  </span>
+                  {/* pr-6：给右上角 hover 才出现的删除按钮让位，长标题不会从它底下穿过去 */}
+                  <div className="min-w-0 flex-1 pr-6">
+                    {/* 字号/字距/行高与全站卡片（知识库等）同款：标题不加 tracking-tight
+                        （中文字形会被压紧），描述用 text-xs + leading-relaxed，
+                        长描述两行也留足行距，不再发闷。
+                        「暂无描述」用斜体浅色，与真描述区分。
+                        两者都带 title，悬停可看被截断的全文。 */}
+                    <h3
+                      className="truncate text-base font-semibold leading-6 text-slate-800 dark:text-stone-100"
+                      title={wf.name}
+                    >
+                      {wf.name}
+                    </h3>
+                    <p
+                      className={`mt-1 line-clamp-2 text-xs leading-relaxed ${
+                        wf.description
+                          ? "text-slate-500 dark:text-stone-400"
+                          : "italic text-slate-400 dark:text-stone-500"
+                      }`}
+                      title={wf.description || undefined}
+                    >
+                      {wf.description || "暂无描述"}
+                    </p>
                   </div>
                 </div>
-                <div className="mt-3 flex items-center gap-2 text-[11px]">
-                  <span
-                    className={`rounded-full px-2 py-0.5 font-medium ${
-                      wf.is_published ? "bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400" : "bg-slate-100 text-slate-500 dark:bg-white/5 dark:text-stone-400"
-                    }`}
-                  >
-                    {wf.is_published ? `已发布 v${wf.version}` : "草稿"}
-                  </span>
-                  {/* 时间只到分钟：toLocaleString 默认会把秒也带上（09:30:00），
-                      卡片里这一行是次要信息，多那 3 位只是噪音 */}
-                  <span className="text-slate-400 dark:text-stone-500">
-                    更新于{" "}
-                    {new Date(wf.updated_at).toLocaleString("zh-CN", {
-                      year: "numeric",
-                      month: "2-digit",
-                      day: "2-digit",
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })}
-                  </span>
+
+                {/* ② 分隔线 + ③ 底部信息条：两者一起吸在卡片底部（mt-auto），
+                    描述一行/两行的卡片、分隔线与底部那行都会对齐，不会上下错位。 */}
+                <div className="mt-auto pt-4">
+                  <div className="border-t border-slate-900/[0.07] dark:border-white/[0.07]" />
+                  <div className="mt-3 flex items-center gap-2">
+                    {/* 状态做成「小圆点 + 文字」的胶囊：一眼看出发布态，不再是一个没头没脑的灰块 */}
+                    <span
+                      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-[3px] text-[11px] font-medium ${
+                        wf.is_published
+                          ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"
+                          : "bg-slate-100 text-slate-600 dark:bg-white/[0.07] dark:text-stone-300"
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          wf.is_published ? "bg-emerald-500" : "bg-slate-400 dark:bg-stone-400"
+                        }`}
+                      />
+                      {wf.is_published ? `已发布 v${wf.version}` : "草稿"}
+                    </span>
+                    {/* 时间只到分钟（多那 3 位秒是噪音）；tabular-nums 让各卡片数字等宽对齐 */}
+                    <span className="ml-auto truncate text-[11px] tabular-nums text-slate-400 dark:text-stone-500">
+                      更新于{" "}
+                      {new Date(wf.updated_at).toLocaleString("zh-CN", {
+                        year: "numeric",
+                        month: "2-digit",
+                        day: "2-digit",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </span>
+                    {/* hover 才滑出的方向箭头：只做位移/透明度，不挤占布局 */}
+                    <ArrowRight className="h-3.5 w-3.5 shrink-0 -translate-x-1 text-brand-500 opacity-0 transition-all duration-200 group-hover:translate-x-0 group-hover:opacity-100 dark:text-brand-400" />
+                  </div>
                 </div>
               </Link>
             );

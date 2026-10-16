@@ -4,7 +4,7 @@
  * 画布节点组件库：全部节点类型的统一外壳 + 差异化内容。
  * 状态高亮由 nodeStates（SSE 驱动）决定。
  */
-import { memo } from "react";
+import { memo, useMemo } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import {
   AlertTriangle,
@@ -18,8 +18,8 @@ import {
 } from "lucide-react";
 import type { EditorNodeData } from "@/components/workflow/store";
 import { isNodeConfigured, nodeMeta, RUN_STATUS_STYLE, startTriggerOf } from "@/components/workflow/constants";
-import { useWorkflowStore } from "@/components/workflow/store";
-import type { RunNodeState } from "@/types/workflow";
+import { globalVariablesOf, useWorkflowStore } from "@/components/workflow/store";
+import type { RunNodeState, VarDecl } from "@/types/workflow";
 
 function useRunState(nodeId: string): RunNodeState | undefined {
   return useWorkflowStore((s) => s.nodeStates[nodeId]);
@@ -69,8 +69,16 @@ function NodeShell({ id, selected, children, showSource = true, showTarget = tru
   return (
     // 卡片本体：浅色下是实心白卡片，暗色下也应该是实心面而不是 10% 白——
     // 半透明会让节点和画布糊在一起，节点边界读不出来。
+    //
+    // 根元素即拖拽把手（wf-node-drag-handle）：所有节点的 dragHandle 都是这个 class
+    // （见 store 的 nodesFromGraph / addNode），ReactFlow 判定「能否拖动」时从鼠标按下的
+    // 元素沿 DOM 向上找它，命中才起拖。早先只有页眉那一行带这个 class，卡片正文
+    // （参数摘要区，占卡片大半）按下去毫无反应 —— 用户以为「这个节点不能拖」，
+    // 偶尔按到页眉又拖得动，成了「有时能拖、有时不能拖」。放在根上 = 整个节点本体可拖。
+    // 卡片内的交互元素（连线端点 Handle 自带 nodrag、流式输出滚动框、引导按钮）用
+    // nodrag 排除，点击、滚动、拉线都不受影响。
     <div
-      className={`w-64 rounded-2xl border bg-white dark:bg-[#29221e] shadow-warm transition-all ${ring} ${
+      className={`wf-node-drag-handle w-64 cursor-grab active:cursor-grabbing rounded-2xl border bg-white dark:bg-[#29221e] shadow-warm transition-all ${ring} ${
         selected ? "border-brand-500 shadow-warm-lg" : unconfigured ? "border-amber-300 dark:border-amber-500/30" : "border-slate-200 dark:border-white/10"
       } ${dimmed ? "opacity-50" : ""} ${className || ""}`}
     >
@@ -81,7 +89,7 @@ function NodeShell({ id, selected, children, showSource = true, showTarget = tru
           className="!h-3 !w-3 !border-2 !border-white !bg-brand-400"
         />
       )}
-      <div className={`wf-node-drag-handle flex cursor-grab items-center gap-2 rounded-t-2xl border-b px-3 py-2 ${meta.headerClass}`}>
+      <div className={`flex items-center gap-2 rounded-t-2xl border-b px-3 py-2 ${meta.headerClass}`}>
         <span className={`flex h-6 w-6 items-center justify-center rounded-lg ${meta.iconClass}`}>
           <Icon className="h-3.5 w-3.5" />
         </span>
@@ -124,7 +132,8 @@ const START_NODE_CARD_TITLE = "工作流开始";
  *
  * 拖拽把手是**整个节点本体**（见 return 里根元素的 wf-node-drag-handle）：早先只有标题栏
  * 带这个 class，必须把光标精确移到「开始」标题上才能拖动节点，很难找到；现在按下卡片
- * 任意位置即可拖（交互元素用 nodrag 排除，见下）。
+ * 任意位置即可拖（交互元素用 nodrag 排除，见下）。通用卡片 NodeShell 后来也统一成
+ * 「整个节点本体可拖」，两种版式的拖拽手感现在完全一致。
  */
 function StartNodeShell({ id, selected, children, extraHandles }: ShellProps) {
   const title = useWorkflowStore((s) => s.nodes.find((n) => n.id === id)?.data.title || "");
@@ -143,8 +152,10 @@ function StartNodeShell({ id, selected, children, extraHandles }: ShellProps) {
   // 点击与连线不受影响。
   return (
     <div className={`wf-node-drag-handle w-64 cursor-grab ${dimmed ? "opacity-50" : ""}`}>
-      {/* 标题栏 = 节点名 + 更多（整个节点本体均可拖拽，这里不再是指定把手） */}
-      <div className="wf-node-drag-handle flex cursor-grab items-center gap-1 rounded-lg bg-slate-100/80 px-2.5 py-1.5 dark:bg-white/5">
+      {/* 标题栏 = 节点名 + 更多。整块卡片都是拖拽把手（见根元素），
+          这里不再重复挂 wf-node-drag-handle —— 一个节点只留一个把手元素，
+          既省得两处 class 各自漂移，也让「把手 == 卡片根元素」这条不变量可被测试断言。 */}
+      <div className="flex cursor-grab items-center gap-1 rounded-lg bg-slate-100/80 px-2.5 py-1.5 dark:bg-white/5">
         <span className="flex-1 truncate text-xs font-medium text-slate-500 dark:text-stone-400">{title}</span>
         <button
           type="button"
@@ -208,11 +219,133 @@ function Field({ label, value, mono }: { label: string; value: string; mono?: bo
   );
 }
 
+const SUMMARY_LIMIT = 3;
+
+/** 全局变量类型的展示名（与「全局变量」弹窗里的类型选项同一套说法） */
+const GLOBAL_TYPE_LABEL: Record<string, string> = {
+  string: "文本",
+  number: "数字",
+  boolean: "布尔",
+  object: "对象",
+  array: "数组",
+};
+
+/**
+ * 变量赋值节点的「动作」说明。
+ *
+ * 卡片上原先直接印后端枚举（`overwrite → counter`）：用户不知道谁赋给谁，
+ * 更不知道 append 到底是「加」还是「拼」（它按变量类型有三种语义）。
+ * 这里按**声明的类型**把它说成人话。
+ */
+function assignActionText(action: string, declaredType?: string): string {
+  const typeLabel = declaredType ? GLOBAL_TYPE_LABEL[declaredType] || declaredType : "";
+  if (action === "clear") return "清空（置为空值）";
+  if (action === "overwrite") return typeLabel ? `覆盖为新的${typeLabel}` : "覆盖为新值";
+  if (action === "append") {
+    if (declaredType === "number") return "在原数字上相加";
+    if (declaredType === "string") return "拼接到原文本末尾";
+    if (declaredType === "object" || declaredType === "array") return "在末尾追加一项";
+    return "追加到原值";
+  }
+  return action;
+}
+
+function SummarySection({ label, count, emptyText, children }: {
+  label: string;
+  count: number;
+  emptyText: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section aria-label={label} className="min-w-0 space-y-1.5">
+      {/* 标题只留 label：右侧原先那枚「N 项」是冗余信息 ——
+          下面最多列 3 行，条数一眼能数出来；为 0 时紧跟着就是空态文案。
+          真正有用的「还有几项没显示」在下一条（仅 count > 3 时出现），保留。 */}
+      <div className="text-[10px] text-slate-500 dark:text-stone-400">{label}</div>
+      {count ? children : <p className="text-[11px] text-slate-500 dark:text-stone-400">{emptyText}</p>}
+      {count > SUMMARY_LIMIT && (
+        <p className="text-[10px] text-slate-500 dark:text-stone-400">另有 {count - SUMMARY_LIMIT} 项，点击节点查看</p>
+      )}
+    </section>
+  );
+}
+
+function literalSummary(value: unknown): string {
+  if (value === "") return '""（空字符串）';
+  return JSON.stringify(value) ?? "未设置";
+}
+
+function DeclarationSummary({ label, variables, input = false }: { label: string; variables: VarDecl[]; input?: boolean }) {
+  return (
+    <SummarySection label={label} count={variables.length} emptyText={input ? "无需输入参数" : "未声明输出，以代码返回值为准"}>
+      <div className="space-y-1">
+        {variables.slice(0, SUMMARY_LIMIT).map((variable, index) => (
+          <div key={index} className="min-w-0 rounded-md bg-slate-50 px-2 py-1.5 dark:bg-white/5">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="min-w-0 flex-1 truncate font-mono text-[11px] font-medium text-slate-700 dark:text-stone-200" title={variable.name || "未命名"}>
+                {variable.name || "未命名"}
+              </span>
+              {input && variable.required && <span className="shrink-0 text-[10px] text-rose-500 dark:text-rose-400">必填</span>}
+              <span className="max-w-[72px] shrink-0 truncate rounded bg-slate-200/60 px-1 py-0.5 font-mono text-[10px] text-slate-500 dark:bg-white/10 dark:text-stone-400" title={variable.type || "string"}>
+                {variable.type || "string"}
+              </span>
+            </div>
+            {variable.description && <p className="mt-0.5 truncate text-[10px] text-slate-500 dark:text-stone-400" title={variable.description}>{variable.description}</p>}
+            {input && variable.default != null && (
+              <p className="mt-0.5 truncate text-[10px] text-slate-500 dark:text-stone-400" title={`默认值：${literalSummary(variable.default)}`}>
+                默认值：{literalSummary(variable.default)}
+              </p>
+            )}
+          </div>
+        ))}
+      </div>
+    </SummarySection>
+  );
+}
+
+function BindingValue({ value }: { value: unknown }) {
+  const hasReference = typeof value === "string" && /\{\{#([^#{}]+)#\}\}/.test(value);
+  const label = hasReference ? (/^\s*\{\{#([^#{}]+)#\}\}\s*$/.test(value as string) ? "引用" : "模板") : "固定值";
+  const display = useWorkflowStore((s) => {
+    if (!hasReference) return literalSummary(value);
+    return (value as string).replace(/\{\{#([^#{}]+)#\}\}/g, (token, reference: string) => {
+      const [nodeId, ...path] = reference.trim().split(".");
+      const source = s.nodes.find((node) => node.id === nodeId);
+      return source && path.length ? `${source.data.title || nodeId} · ${path.join(".")}` : token;
+    });
+  });
+  return (
+    <div className="mt-1 flex min-w-0 items-center gap-1.5 text-[10px]">
+      <span className="shrink-0 text-slate-500 dark:text-stone-400">{value === undefined ? "值" : label}</span>
+      <span className={`min-w-0 flex-1 truncate font-mono ${hasReference ? "text-sky-600 dark:text-sky-300" : "text-slate-500 dark:text-stone-400"}`} title={hasReference ? `${display}\n${value}` : display}>
+        {display}
+      </span>
+    </div>
+  );
+}
+
+function BindingSummary({ label, items, emptyText }: { label: string; items: { name: string; value?: unknown }[]; emptyText: string }) {
+  return (
+    <SummarySection label={label} count={items.length} emptyText={emptyText}>
+      <div className="space-y-1">
+        {items.slice(0, SUMMARY_LIMIT).map((item, index) => (
+          <div key={index} className="min-w-0 rounded-md bg-slate-50 px-2 py-1.5 dark:bg-white/5">
+            <div className="truncate font-mono text-[11px] font-medium text-slate-700 dark:text-stone-200" title={item.name || "未命名"}>{item.name || "未命名"}</div>
+            <BindingValue value={item.value} />
+          </div>
+        ))}
+      </div>
+    </SummarySection>
+  );
+}
+
 function StreamingText({ nodeId }: { nodeId: string }) {
   const text = useWorkflowStore((s) => s.nodeStates[nodeId]?.stream_text);
   if (!text) return null;
   return (
-    <div className="mt-1 max-h-24 overflow-y-auto whitespace-pre-wrap rounded-lg bg-slate-50 dark:bg-white/5 px-2 py-1 font-mono text-[10px] text-slate-700 dark:text-stone-200">
+    // nodrag：这块是 max-h-24 的可滚动区，而整个节点卡片现在是拖拽把手。
+    // 不加 nodrag 的话，想在框里滚动看完整流式输出会变成拖走节点。
+    <div className="nodrag mt-1 max-h-24 overflow-y-auto whitespace-pre-wrap rounded-lg bg-slate-50 dark:bg-white/5 px-2 py-1 font-mono text-[10px] text-slate-700 dark:text-stone-200">
       {text}
       <span className="animate-pulse text-brand-500 dark:text-brand-400">▌</span>
     </div>
@@ -223,6 +356,10 @@ const NodeWrapper = memo(function WfNodeCard({ id, data, selected }: NodeProps) 
   const nodeType = (data as unknown as EditorNodeData).nodeType;
   const payload = (data as unknown as EditorNodeData).data || {};
   const select = useWorkflowStore((s) => s.select);
+  // 全局变量声明（供赋值节点卡片显示「这个变量是什么类型 / 有没有声明过」）。
+  // 订阅 features（引用稳定）再用 useMemo 派生列表，避免 useSyncExternalStore 拿到新数组死循环。
+  const features = useWorkflowStore((s) => s.features);
+  const globalVars = useMemo(() => globalVariablesOf(features), [features]);
   const children = (() => {
     switch (nodeType) {
       case "start": {
@@ -246,28 +383,10 @@ const NodeWrapper = memo(function WfNodeCard({ id, data, selected }: NodeProps) 
             </button>
           );
         }
-        const vars = (payload.variables as { name: string; type: string; required?: boolean }[]) || [];
-        return vars.length ? (
-          <div className="space-y-0.5">
-            {vars.map((v) => (
-              <Field key={v.name} label="·" value={`${v.name}${v.required ? " *" : ""}（${v.type}）`} mono />
-            ))}
-          </div>
-        ) : (
-          <span className="text-slate-400 dark:text-stone-500">从右侧面板添加输入参数</span>
-        );
+        return <DeclarationSummary label="输入参数" variables={(payload.variables as VarDecl[]) || []} input />;
       }
       case "end": {
-        const outs = (payload.outputs as { name: string }[]) || [];
-        return outs.length ? (
-          <div className="space-y-0.5">
-            {outs.map((o) => (
-              <Field key={o.name} label="→" value={o.name} mono />
-            ))}
-          </div>
-        ) : (
-          <span className="text-slate-400 dark:text-stone-500">未定义输出</span>
-        );
+        return <BindingSummary label="输出变量" items={(payload.outputs as { name: string; value?: unknown }[]) || []} emptyText="未配置输出，返回空对象" />;
       }
       case "llm": {
         return (
@@ -279,11 +398,19 @@ const NodeWrapper = memo(function WfNodeCard({ id, data, selected }: NodeProps) 
         );
       }
       case "code": {
-        const code = String(payload.code || "").split("\n")[0] || "";
+        const variables = (payload.variables || []) as { name: string; value?: unknown }[] | Record<string, unknown>;
+        const inputs = Array.isArray(variables) ? variables : Object.entries(variables).map(([name, value]) => ({ name, value }));
         return (
-          <div>
-            <Field label="语言" value={payload.language === "javascript" ? "JavaScript" : "Python"} />
-            <Field label="代码" value={code.slice(0, 40) || "-"} mono />
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-[10px]">
+              <span className="text-slate-500 dark:text-stone-400">运行语言</span>
+              <span className="rounded bg-sky-50 px-1.5 py-0.5 font-medium text-sky-700 dark:bg-sky-500/15 dark:text-sky-300">
+                {payload.language === "javascript" ? "JavaScript" : "Python 3"}
+              </span>
+            </div>
+            {!String(payload.code || "").trim() && <p className="text-[11px] text-amber-600 dark:text-amber-400">尚未编写代码</p>}
+            <BindingSummary label="输入变量" items={inputs} emptyText="未配置输入变量" />
+            <DeclarationSummary label="输出变量" variables={(payload.outputs as VarDecl[]) || []} />
           </div>
         );
       }
@@ -304,15 +431,47 @@ const NodeWrapper = memo(function WfNodeCard({ id, data, selected }: NodeProps) 
       }
       case "iteration": {
         const sub = (payload.subgraph as { nodes?: unknown[] }) || { nodes: [] };
+        // 并发默认就是 1：没设过就别在卡片上挂一个「并发 1」——和「N 项」一样是没信息量的默认值展示
+        const concurrency = Number(payload.concurrency ?? 1);
         return (
           <div>
             <Field label="输入" value={String(payload.items || "").slice(0, 34) || "-"} mono />
-            <Field label="子图" value={`${(sub.nodes || []).length} 节点 · 并发 ${payload.concurrency ?? 1}`} />
+            <Field
+              label="子图"
+              value={`${(sub.nodes || []).length} 节点${concurrency !== 1 ? ` · 并发 ${concurrency}` : ""}`}
+            />
           </div>
         );
       }
-      case "variable_assigner":
-        return <Field label="赋值" value={`${payload.action || "overwrite"} → ${payload.target || "-"}`} mono />;
+      case "variable_assigner": {
+        // 说清三件事：赋值给谁、做什么动作、用什么值。
+        // （原先只有一行 `overwrite → counter`，英文枚举 + 箭头方向都不直观，用户看不懂。）
+        const target = String(payload.target || "").trim();
+        const action = String(payload.action || "overwrite");
+        if (!target) {
+          return <p className="text-[11px] text-amber-600 dark:text-amber-400">尚未选择要赋值的全局变量</p>;
+        }
+        const declared = globalVars.find((v) => v.name === target);
+        const valueText = String(payload.value ?? "").trim();
+        return (
+          <div className="space-y-0.5">
+            <div className="flex items-start gap-1 leading-5">
+              <span className="shrink-0 text-slate-400 dark:text-stone-500">变量</span>
+              <span className="truncate font-mono text-[11px]">{target}</span>
+              {!declared && (
+                <span
+                  className="shrink-0 rounded bg-amber-50 px-1 text-[10px] font-medium text-amber-700 dark:bg-amber-500/15 dark:text-amber-300"
+                  title="这个变量没有在图级「全局变量」里声明，运行时会报「目标变量未声明」"
+                >
+                  未声明
+                </span>
+              )}
+            </div>
+            <Field label="动作" value={assignActionText(action, declared?.type)} />
+            {action !== "clear" && <Field label="值" value={valueText || "（空值）"} mono />}
+          </div>
+        );
+      }
       case "question_classifier": {
         const classes = (payload.classes as { id: string; name: string }[]) || [];
         return (
@@ -337,7 +496,9 @@ const NodeWrapper = memo(function WfNodeCard({ id, data, selected }: NodeProps) 
             {fields.slice(0, 3).map((f) => (
               <Field key={f.name} label="·" value={`${f.name}（${f.type || "string"}）`} mono />
             ))}
-            {fields.length > 3 && <span className="text-slate-400 dark:text-stone-500">…共 {fields.length} 个字段</span>}
+            {fields.length > 3 && (
+              <span className="text-slate-400 dark:text-stone-500">另有 {fields.length - 3} 个字段，点击节点查看</span>
+            )}
           </div>
         );
       }
@@ -378,7 +539,9 @@ const NodeWrapper = memo(function WfNodeCard({ id, data, selected }: NodeProps) 
             {refs.slice(0, 3).map((r, i) => (
               <Field key={`${r}-${i}`} label={`${i + 1}.`} value={r.replace(/[{}#]/g, "")} mono />
             ))}
-            {refs.length > 3 && <span className="text-slate-400 dark:text-stone-500">…共 {refs.length} 个</span>}
+            {refs.length > 3 && (
+              <span className="text-slate-400 dark:text-stone-500">另有 {refs.length - 3} 项，点击节点查看</span>
+            )}
           </div>
         ) : (
           <span className="text-slate-400 dark:text-stone-500">未配置聚合变量</span>
@@ -433,14 +596,16 @@ const NodeWrapper = memo(function WfNodeCard({ id, data, selected }: NodeProps) 
     // 分支节点不渲染默认 source handle：它的出边必须挂在 case-xxx / else 上
     // （后端 validate_graph 只认这些 handle）。默认 handle 拖出来的边 sourceHandle
     // 是 null，保存/发布时必然被 DSL 校验打回，等于给了一个永远存不下的连接点。
-    // 开始节点不渲染 target handle：后端 validate_graph 禁止「开始节点作为连线目标」；
-    // 且整个节点本体保持可拖拽（wf-node-drag-handle 追加在根元素上，与引导态手感一致）。
+    // 开始节点不渲染 target handle：后端 validate_graph 禁止「开始节点作为连线目标」。
+    //
+    // 两种版式的根元素**都**带 wf-node-drag-handle（NodeShell 的根、StartNodeShell 的根），
+    // 所以「整个节点本体可拖」对所有节点类型一致，不区分开始节点和其它节点 ——
+    // 原先只有开始节点享受这个待遇，其它节点仍要靠页眉那一条窄栏才拖得动。
     <Shell
       id={id}
       selected={selected}
       showSource={nodeType !== "if_else" && nodeType !== "question_classifier"}
       showTarget={!isStart}
-      className={isStart ? "wf-node-drag-handle cursor-grab" : undefined}
       extraHandles={extraHandles}
     >
       {children}

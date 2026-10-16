@@ -15,9 +15,9 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, Clock, Loader2, RefreshCw, RotateCcw, SkipForward, XCircle } from "lucide-react";
-import { ApiError, getWorkflowRun, listWorkflowRuns } from "@/lib/api";
+import { ApiError, getRunLogs, getWorkflowRun, listWorkflowRuns } from "@/lib/api";
 import { useWorkflowStore } from "@/components/workflow/store";
-import type { WorkflowRun } from "@/types/workflow";
+import type { NodeExecutionLog, WorkflowRun } from "@/types/workflow";
 
 const STATUS_META: Record<string, { label: string; className: string; icon: React.ReactNode }> = {
   succeeded: {
@@ -76,6 +76,7 @@ export default function RunHistoryPanel({
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [detail, setDetail] = useState<WorkflowRun | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [logs, setLogs] = useState<NodeExecutionLog[] | null>(null);
   /**
    * 当前是否有运行在进行。
    *
@@ -108,20 +109,29 @@ export default function RunHistoryPanel({
     if (expandedId === runId) {
       setExpandedId(null);
       setDetail(null);
+      setLogs(null);
       return;
     }
     setExpandedId(runId);
     setDetail(null);
+    setLogs(null);
     if (!workflowId) return;
     setDetailLoading(true);
     try {
-      setDetail(await getWorkflowRun(workflowId, runId));
+      const [runDetail, runLogs] = await Promise.all([
+        getWorkflowRun(workflowId, runId),
+        getRunLogs(workflowId, runId),
+      ]);
+      setDetail(runDetail);
+      setLogs(runLogs);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "加载运行明细失败");
     } finally {
       setDetailLoading(false);
     }
   };
+
+  const logByNodeId = new Map((logs ?? []).map((log) => [log.node_id, log]));
 
   if (!workflowId) {
     return <p className="py-6 text-center text-base text-slate-400 dark:text-stone-500">请先保存工作流，再查看运行历史</p>;
@@ -184,7 +194,14 @@ export default function RunHistoryPanel({
 
           {(run.error_message || run.error_code) && (
             <p className="border-t border-slate-100 px-3 py-2 text-sm text-red-500 dark:border-white/10 dark:text-red-400">
-              {run.error_code && <span className="mr-1.5 font-mono">{`[${run.error_code}]`}</span>}
+              {run.error_code && (
+                <span
+                  title="内部错误码（供排查参考）"
+                  className="mr-1.5 rounded bg-slate-100 px-1 font-mono text-xs text-slate-400 dark:bg-white/10 dark:text-stone-500"
+                >
+                  {run.error_code}
+                </span>
+              )}
               {run.error_message}
             </p>
           )}
@@ -207,6 +224,35 @@ export default function RunHistoryPanel({
                       {ne.error_message && (
                         <span className="w-full truncate text-sm text-red-500 dark:text-red-400">{ne.error_message}</span>
                       )}
+                      {(() => {
+                        const log = logByNodeId.get(ne.node_id);
+                        if (!log || log.status !== "failed") return null;
+                        return (
+                          <div className="mt-1.5 w-full rounded-lg border border-red-100 bg-red-50/70 p-2.5 dark:border-red-500/20 dark:bg-red-500/10">
+                            <p className="text-sm font-semibold text-red-700 dark:text-red-300">
+                              {log.error_type || "UNKNOWN_ERROR"}
+                            </p>
+                            {log.error_message && (
+                              <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-red-600 dark:text-red-300">
+                                {log.error_message}
+                              </p>
+                            )}
+                            {log.error_suggestion && (
+                              <p className="mt-1.5 whitespace-pre-wrap break-words text-sm leading-6 text-sky-700 dark:text-sky-300">
+                                建议：{log.error_suggestion}
+                              </p>
+                            )}
+                            {log.stack_trace && (
+                              <details className="mt-1.5">
+                                <summary className="cursor-pointer text-sm text-slate-500 dark:text-stone-400">查看原始堆栈</summary>
+                                <pre className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-slate-900 p-2 font-mono text-sm leading-6 text-slate-100">
+                                  {log.stack_trace}
+                                </pre>
+                              </details>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   ))}
                 </div>

@@ -3,7 +3,7 @@
 /**
  * 各节点类型的配置面板（在右侧 Drawer 中展示）。
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { ChevronRight, Plus, X } from "lucide-react";
 import type { UpstreamVarSource } from "@/types/workflow";
@@ -29,6 +29,7 @@ import {
 import { CONDITION_OPERATORS, START_TRIGGER_OPTIONS, startDefaultVariables, startTriggerOf } from "@/components/workflow/constants";
 import { LlmModelPicker } from "@/components/workflow/llm-model-picker";
 import { SubgraphEditor } from "@/components/workflow/subgraph-editor";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { globalVariablesOf, useWorkflowStore } from "@/components/workflow/store";
 import type {
   AggregatorData,
@@ -86,10 +87,37 @@ function AddButton({ onClick, label }: { onClick: () => void; label: string }) {
   );
 }
 
+/**
+ * 独立成行的开关：统一「圆角卡片 + 内边距」的外观。
+ *
+ * 原先各面板各写各的：「流式输出」包了卡片、「跟随重定向」「接口报错时继续」「流式推送」
+ * 是裸开关、「失败时继续执行下游节点」只包了一条分隔线。结果是同一屏里两个开关
+ * 一个缩进 13px（卡片边框 + 内边距）、一个贴着左边缘，看着就是没对齐。这里收口成一份。
+ */
+function SwitchRow({
+  checked,
+  onChange,
+  label,
+  hint,
+}: {
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  label: string;
+  /** 开关下面的一句说明（可选）。走全局提示色，别手写灰阶 */
+  hint?: string;
+}) {
+  return (
+    <div className="rounded-xl border border-slate-200 px-3 py-2.5 dark:border-white/10">
+      <Switch checked={checked} onChange={onChange} label={label} />
+      {hint && <p className={`mt-1 ${HINT_FONT} ${HINT_TONE.hint}`}>{hint}</p>}
+    </div>
+  );
+}
+
 function ContinueOnError({ data, onChange }: { data: Record<string, unknown>; onChange: (patch: Record<string, unknown>) => void }) {
   return (
     <div className="mt-4 border-t border-slate-100 pt-3 dark:border-white/10">
-      <Switch
+      <SwitchRow
         checked={data.continue_on_error === true}
         onChange={(v) => onChange({ continue_on_error: v })}
         label="失败时继续执行下游节点"
@@ -268,7 +296,7 @@ export function LlmPanel({ data, onChange, sources }: PanelProps) {
   const d = data as Partial<LlmData>;
   return (
     <div className="space-y-5">
-      <Section title="模型" hint="从模型中心选择">
+      <Section title="模型">
         <LlmModelPicker data={data} onChange={onChange} />
       </Section>
       <Section title="提示词">
@@ -308,7 +336,7 @@ export function LlmPanel({ data, onChange, sources }: PanelProps) {
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <Label hint="留空使用默认值（1024）">Max Tokens</Label>
+            <Label>Max Tokens</Label>
             <TextInput type="number" value={String(d.max_tokens ?? "")} onChange={(v) => onChange({ max_tokens: Number(v) || undefined })} />
           </div>
           <div>
@@ -316,9 +344,16 @@ export function LlmPanel({ data, onChange, sources }: PanelProps) {
             <TextInput type="number" value={String(d.timeout ?? 120)} onChange={(v) => onChange({ timeout: Number(v) || 120 })} />
           </div>
         </div>
-        <div className="rounded-xl border border-slate-200 px-3 py-2.5 dark:border-white/10">
-          <Switch checked={d.stream !== false} onChange={(stream) => onChange({ stream })} label="流式输出（调试时逐字显示）" />
-        </div>
+        <SwitchRow checked={d.stream !== false} onChange={(stream) => onChange({ stream })} label="流式输出" />
+        {/* 「输出给最终用户」：把生成内容推到 answer 通道。
+            只有 LLM 节点做得到**真**流式 —— answer / end 节点都在上游跑完之后才执行，
+            手里只有完整文本，只能切块「假装」逐字。 */}
+        <SwitchRow
+          checked={d.reply_to_user === true}
+          onChange={(reply_to_user) => onChange({ reply_to_user })}
+          label="输出给最终用户"
+          hint="打开后模型生成的内容会实时推给最终用户；要和上面的「流式输出」一起打开才有逐字效果。"
+        />
       </div>
       </Section>
       <ContinueOnError data={data} onChange={onChange} />
@@ -401,6 +436,14 @@ export function CodePanel({ data, onChange, sources }: PanelProps) {
 // ---------------- HTTP ----------------
 export function HttpPanel({ data, onChange, sources }: PanelProps) {
   const d = data as Partial<HttpData>;
+  /** URL 是否处于「展开成大输入框」状态（点一下展开、点到别处收回） */
+  const [urlExpanded, setUrlExpanded] = useState(false);
+  const urlBoxRef = useRef<HTMLDivElement>(null);
+  // 展开时单行 input 被换成 textarea，焦点会丢 —— 主动把光标放进大框，免得用户再点一次
+  useEffect(() => {
+    if (!urlExpanded) return;
+    urlBoxRef.current?.querySelector("textarea")?.focus();
+  }, [urlExpanded]);
   const headers = d.headers || [];
   const params = d.params || [];
   const hh = useListHelper<{ key: string; value: string }>(headers, (next) => onChange({ headers: next }));
@@ -414,9 +457,47 @@ export function HttpPanel({ data, onChange, sources }: PanelProps) {
             <Label>Method</Label>
             <Select value={d.method || "GET"} onChange={(method) => onChange({ method: method as HttpData["method"] })} options={HTTP_METHODS} />
           </div>
-          <div className="flex-1">
+          <div className="min-w-0 flex-1">
             <Label>URL</Label>
-            <VarRefInput value={String(d.url || "")} onChange={(url) => onChange({ url })} sources={sources} placeholder="https://api.example.com/v1?q={{#start_1.query#}}" mono />
+            {/* URL 常常长到一行显示不全（带一串查询参数 / {{#...#}} 引用时）。两个交互都要：
+                ① 悬停 → 浮层给出**完整 URL**（不用点开就能看全）；
+                ② 点一下输入框 → 就地展开成 5 行大输入框（完整内容、方便编辑），点到别处收回单行。
+                展开时元素从 input 换成 textarea、焦点会丢，所以下面用 effect 把光标放进大框里。 */}
+            <TooltipProvider delayDuration={150}>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <div
+                    ref={urlBoxRef}
+                    className="min-w-0"
+                    onFocusCapture={(e) => {
+                      const tag = (e.target as HTMLElement).tagName;
+                      if (tag === "INPUT" || tag === "TEXTAREA") setUrlExpanded(true);
+                    }}
+                    onBlurCapture={(e) => {
+                      // 焦点还在这一块内部（例如点了右侧「插入变量」按钮 / 弹层）就保持展开
+                      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setUrlExpanded(false);
+                    }}
+                  >
+                    <VarRefInput
+                      multiline={urlExpanded}
+                      rows={5}
+                      value={String(d.url || "")}
+                      onChange={(url) => onChange({ url })}
+                      sources={sources}
+                      placeholder="https://api.example.com/v1?q={{#start_1.query#}}"
+                      mono
+                    />
+                  </div>
+                </TooltipTrigger>
+                <TooltipContent
+                  side="bottom"
+                  align="start"
+                  className="max-w-[min(620px,85vw)] whitespace-pre-wrap break-all font-mono text-[11px] leading-5"
+                >
+                  {String(d.url || "").trim() || "尚未填写 URL"}
+                </TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
           </div>
         </div>
         <div className="w-32">
@@ -483,7 +564,7 @@ export function HttpPanel({ data, onChange, sources }: PanelProps) {
           <VarRefInput multiline rows={4} value={String(d.body ?? "")} onChange={(body) => onChange({ body })} sources={sources} mono />
         </div>
       )}
-      <Switch checked={d.follow_redirects !== false} onChange={(v) => onChange({ follow_redirects: v })} label="跟随重定向" />
+      <SwitchRow checked={d.follow_redirects !== false} onChange={(v) => onChange({ follow_redirects: v })} label="跟随重定向" />
       </Section>
       <ContinueOnError data={data} onChange={onChange} />
     </div>
@@ -1154,7 +1235,7 @@ export function ToolPanel({ data, onChange, sources }: PanelProps) {
           <TextInput value={String(data.response_key || "")} mono onChange={(response_key) => onChange({ response_key })} placeholder="data.temp" />
         </div>
       </Section>
-      <Switch checked={data.ignore_errors === true} onChange={(v) => onChange({ ignore_errors: v })} label="接口报错时继续（拿到原始响应）" />
+      <SwitchRow checked={data.ignore_errors === true} onChange={(v) => onChange({ ignore_errors: v })} label="接口报错时继续（拿到原始响应）" />
     </div>
   );
 }
@@ -1167,7 +1248,7 @@ export function AnswerPanel({ data, onChange, sources }: PanelProps) {
         <Label hint="支持变量引用；流式运行时逐字推送给用户">回复内容</Label>
         <VarRefInput multiline rows={5} value={String(data.answer || "")} onChange={(answer) => onChange({ answer })} sources={sources} placeholder="根据检索结果回答：{{#llm_1.text#}}" />
       </div>
-      <Switch checked={data.stream !== false} onChange={(stream) => onChange({ stream })} label="流式推送（打字机效果）" />
+      <SwitchRow checked={data.stream !== false} onChange={(stream) => onChange({ stream })} label="流式推送（打字机效果）" />
       <p className={`rounded-xl bg-brand-50 px-3 py-2 leading-5 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300 ${HINT_FONT}`}>
         回复节点常用于 Chatflow：放在 LLM/知识检索之后，执行到该节点时即时把内容推给用户，无需等整图结束。
       </p>

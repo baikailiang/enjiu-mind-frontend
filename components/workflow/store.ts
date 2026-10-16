@@ -80,6 +80,11 @@ export interface WorkflowEditorState {
   wfDescription: string;
   wfIcon: string;
   version: number;
+  /**
+   * 草稿修订号（来自服务端）。保存时回传，后端发现对不上就 409 —— 用来拦住
+   * 「另一个标签页拿着过期快照整份覆盖别人改动」。
+   */
+  revision: number;
   isPublished: boolean;
 
   // 画布
@@ -108,6 +113,13 @@ export interface WorkflowEditorState {
   globalVarsOpen: boolean;
   saveState: SaveState;
   saveError: string | null;
+  /**
+   * 「立刻落库」请求的时间戳（0 = 没有请求）。编辑器监听它，变化就立即保存一次。
+   *
+   * 为什么需要：自动保存有 800ms 防抖，而弹窗里点「保存」是用户的明确意图 ——
+   * 那段时间内重开弹窗/关页面，改动还没落库，看起来就像「删掉了其实没删」。
+   */
+  saveRequestedAt: number;
 
   // 运行态
   runStatus: RunStatus;
@@ -122,6 +134,10 @@ export interface WorkflowEditorState {
   // ---- actions ----
   init: (wf: WorkflowDetail) => void;
   setMeta: (patch: { name?: string; description?: string; icon?: string; version?: number; isPublished?: boolean }) => void;
+  /** 同步服务端的草稿修订号（保存成功 / 重新拉详情后调用） */
+  setRevision: (revision: number) => void;
+  /** 要求「立刻落库一次」，不要等自动保存的防抖（全局变量弹窗点保存时用） */
+  requestSave: () => void;
   setSaveState: (s: SaveState, error?: string | null) => void;
 
   onNodesChange: (changes: NodeChange<EditorNode>[]) => void;
@@ -250,6 +266,7 @@ export const useWorkflowStore = create<WorkflowEditorState>((set, get) => ({
   wfDescription: "",
   wfIcon: "",
   version: 0,
+  revision: 0,
   isPublished: false,
   nodes: [],
   edges: [],
@@ -264,6 +281,7 @@ export const useWorkflowStore = create<WorkflowEditorState>((set, get) => ({
   globalVarsOpen: false,
   saveState: "saved",
   saveError: null,
+  saveRequestedAt: 0,
   runStatus: "idle",
   runInfo: {},
   nodeStates: {},
@@ -278,6 +296,7 @@ export const useWorkflowStore = create<WorkflowEditorState>((set, get) => ({
       wfDescription: wf.description,
       wfIcon: wf.icon,
       version: wf.version,
+      revision: wf.revision ?? 0,
       isPublished: wf.is_published,
       ...nodesFromGraph(wf),
       // features 不参与画布渲染，但必须留着：保存时原样写回（见 toGraph）
@@ -313,6 +332,8 @@ export const useWorkflowStore = create<WorkflowEditorState>((set, get) => ({
   },
 
   setSaveState: (s, error = null) => set({ saveState: s, saveError: error }),
+  setRevision: (revision) => set({ revision }),
+  requestSave: () => set({ saveRequestedAt: Date.now() }),
 
   onNodesChange: (changes) => set((s) => ({ nodes: applyNodeChanges(changes, s.nodes) })),
   onEdgesChange: (changes) => set((s) => ({ edges: applyEdgeChanges(changes, s.edges) })),
@@ -717,6 +738,18 @@ function toGraphPure(
 
 /** 全局变量声明支持的类型（与后端 ai_model/assigner 的宽松转换口径一致） */
 const GLOBAL_VAR_TYPES: GlobalVariableDecl["type"][] = ["string", "number", "boolean", "object", "array"];
+
+/**
+ * 全局变量在运行期变量池里的命名空间。
+ *
+ * 它**不是画布上的节点**，而是引擎启动时按 `features.global_variables` 灌进变量池的
+ * 一个虚拟节点 ID（后端 `RESERVED_NODE_IDS` 里也钉了 `_global`，禁止真有节点叫这名）。
+ * 引用写法：`{{#_global.变量名#}}`。
+ *
+ * ⚠️ 必须与后端 `app/core/workflow_engine/executors/assigner.py` 的 `GLOBAL_NS` 一致，
+ * 改一边就得改另一边 —— 变量选择器靠这个常量拼插入的引用文本。
+ */
+export const GLOBAL_VAR_NAMESPACE = "_global";
 
 /**
  * 从 features 里取出全局变量声明。

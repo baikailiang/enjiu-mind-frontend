@@ -874,6 +874,7 @@ import type {
   WorkflowListResponse,
   WorkflowRun,
   WorkflowVersion,
+  WorkflowVersionDetail,
 } from "@/types/workflow";
 
 export interface WorkflowCreatePayload {
@@ -888,6 +889,8 @@ export interface WorkflowUpdatePayload {
   description?: string;
   icon?: string;
   graph_dsl?: GraphDSL | null;
+  /** 「我这份草稿基于哪一版」。对不上后端返回 409（别处已改过）；不传则不校验 */
+  expected_revision?: number;
 }
 
 export function listWorkflows(params?: { keyword?: string; page?: number; page_size?: number }): Promise<WorkflowListResponse> {
@@ -938,6 +941,11 @@ export function listWorkflowVersions(id: number | string): Promise<WorkflowVersi
   return request<WorkflowVersion[]>(`/workflows/${id}/versions`, { auth: true });
 }
 
+/** 单个版本的完整内容（含图快照）。列表只给摘要，展开时才拉这个。 */
+export function getWorkflowVersion(id: number | string, version: number): Promise<WorkflowVersionDetail> {
+  return request<WorkflowVersionDetail>(`/workflows/${id}/versions/${version}`, { auth: true });
+}
+
 export function rollbackWorkflow(id: number | string, version: number): Promise<WorkflowDetail> {
   return request<WorkflowDetail>(`/workflows/${id}/versions/${version}/rollback`, { method: "POST", auth: true });
 }
@@ -966,6 +974,9 @@ export function testWorkflowNode(payload: {
   node_type: string;
   data: Record<string, unknown>;
   inputs?: Record<string, unknown>;
+  /** 图级配置（`features.global_variables`）。不传的话试跑图里没有全局变量声明，
+   *  赋值节点会报「目标变量未声明」、引用 `{{#_global.x#}}` 会报变量不存在 */
+  features?: Record<string, unknown>;
 }): Promise<NodeTestResult> {
   return request<NodeTestResult>("/workflows/nodes/test", {
     method: "POST",
@@ -1402,4 +1413,222 @@ export function getKgraphHealth(refresh = false): Promise<KgraphHealth> {
     `/kgraph/health${refresh ? "?refresh=true" : ""}`,
     { auth: true },
   );
+}
+
+// =====================================================================
+// MCP 模块（完全隔离的新增区块，不改动上方任何既有逻辑）
+// =====================================================================
+import type {
+  McpRefreshResult,
+  McpServer,
+  McpServerCreate,
+  McpServerListResponse,
+  McpServerUpdate,
+  McpTestResult,
+  McpToolListResponse,
+} from "@/types/mcp";
+
+/** MCP 服务器列表（组织管理员） */
+export function listMcpServers(): Promise<McpServerListResponse> {
+  return request<McpServerListResponse>("/mcp/servers", { auth: true });
+}
+
+export function createMcpServer(payload: McpServerCreate): Promise<McpServer> {
+  return request<McpServer>("/mcp/servers", {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+/** 编辑服务器。请求里不回传明文令牌：`token` 不传即表示不改动鉴权。 */
+export function updateMcpServer(id: number, payload: McpServerUpdate): Promise<McpServer> {
+  return request<McpServer>(`/mcp/servers/${id}`, {
+    method: "PUT",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteMcpServer(id: number): Promise<void> {
+  return request<void>(`/mcp/servers/${id}`, { method: "DELETE", auth: true });
+}
+
+/** 测试连接：探活并返回远端工具数量（不写库） */
+export function testMcpServer(id: number): Promise<McpTestResult> {
+  return request<McpTestResult>(`/mcp/servers/${id}/test`, { method: "POST", auth: true });
+}
+
+/** 同步工具清单到注册表 */
+export function refreshMcpServer(id: number): Promise<McpRefreshResult> {
+  return request<McpRefreshResult>(`/mcp/servers/${id}/refresh`, { method: "POST", auth: true });
+}
+
+export function listMcpTools(id: number, includeInactive = true): Promise<McpToolListResponse> {
+  const qs = includeInactive ? "" : "?include_inactive=false";
+  return request<McpToolListResponse>(`/mcp/servers/${id}/tools${qs}`, { auth: true });
+}
+
+// =====================================================================
+// 技能包（Skill Packs）模块（完全隔离的新增区块，不改动上方任何既有逻辑）
+// =====================================================================
+import type {
+  SkillPack,
+  SkillPackAuthoredPayload,
+  SkillPackDetail,
+  SkillPackDraftResult,
+  SkillPackFileListResponse,
+  SkillPackGitImportPayload,
+  SkillPackListResponse,
+  SkillPackMarketSearchResponse,
+} from "@/types/skill-pack";
+
+/** 技能包列表（登录用户可读） */
+export function listSkillPacks(params?: {
+  keyword?: string;
+  source_type?: string;
+  status?: string;
+}): Promise<SkillPackListResponse> {
+  const q = new URLSearchParams();
+  if (params?.keyword) q.set("keyword", params.keyword);
+  if (params?.source_type) q.set("source_type", params.source_type);
+  if (params?.status) q.set("status", params.status);
+  const qs = q.toString();
+  return request<SkillPackListResponse>(`/skill-packs${qs ? `?${qs}` : ""}`, { auth: true });
+}
+
+export function getSkillPack(id: number): Promise<SkillPackDetail> {
+  return request<SkillPackDetail>(`/skill-packs/${id}`, { auth: true });
+}
+
+export function listSkillPackFiles(id: number): Promise<SkillPackFileListResponse> {
+  return request<SkillPackFileListResponse>(`/skill-packs/${id}/files`, { auth: true });
+}
+
+/** 自建技能包（后端据此生成标准 SKILL.md 包） */
+export function createSkillPack(payload: SkillPackAuthoredPayload): Promise<SkillPackDetail> {
+  return request<SkillPackDetail>("/skill-packs", {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+/** 编辑技能包。注意 name 不可改（是包目录名与唯一标识） */
+export function updateSkillPack(id: number, payload: SkillPackAuthoredPayload): Promise<SkillPackDetail> {
+  return request<SkillPackDetail>(`/skill-packs/${id}`, {
+    method: "PUT",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteSkillPack(id: number): Promise<void> {
+  return request<void>(`/skill-packs/${id}`, { method: "DELETE", auth: true });
+}
+
+/** 上传 zip 导入（multipart：不设 Content-Type，交给浏览器带 boundary） */
+export function importSkillPackZip(file: File): Promise<SkillPack> {
+  const form = new FormData();
+  form.append("file", file);
+  return request<SkillPack>("/skill-packs/import", { method: "POST", auth: true, body: form });
+}
+
+/** 从 git 仓库导入 */
+export function importSkillPackFromGit(payload: SkillPackGitImportPayload): Promise<SkillPack> {
+  return request<SkillPack>("/skill-packs/import/git", {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+/** 搜 skills.sh 市场（服务端代理） */
+export function searchSkillMarket(q: string, limit = 20): Promise<SkillPackMarketSearchResponse> {
+  const qs = new URLSearchParams({ q, limit: String(limit) });
+  return request<SkillPackMarketSearchResponse>(`/skill-packs/market/search?${qs}`, { auth: true });
+}
+
+/** 从市场安装（source 为 owner/repo） */
+export function installSkillPackFromMarket(payload: {
+  source: string;
+  skill_name?: string;
+}): Promise<SkillPack> {
+  return request<SkillPack>("/skill-packs/market/install", {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function enableSkillPack(id: number): Promise<SkillPack> {
+  return request<SkillPack>(`/skill-packs/${id}/enable`, { method: "POST", auth: true });
+}
+
+export function disableSkillPack(id: number): Promise<SkillPack> {
+  return request<SkillPack>(`/skill-packs/${id}/disable`, { method: "POST", auth: true });
+}
+
+/** 脚本开关（决策②：默认关，管理员逐技能开） */
+export function setSkillPackScriptPolicy(id: number, enabled: boolean): Promise<SkillPack> {
+  return request<SkillPack>(`/skill-packs/${id}/script-policy`, {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ enabled }),
+  });
+}
+
+/** 上传单个附件到技能包（path 为包内相对路径，如 references/ref.md） */
+export function uploadSkillPackAttachment(id: number, path: string, file: File): Promise<SkillPackDetail> {
+  const form = new FormData();
+  form.append("path", path);
+  form.append("file", file);
+  return request<SkillPackDetail>(`/skill-packs/${id}/attachments`, {
+    method: "POST",
+    auth: true,
+    body: form,
+  });
+}
+
+/** 从「示例 / 过程说明」反推技能包草稿（不落库，用户确认后再保存） */
+export function draftSkillPack(payload: {
+  source_text: string;
+  hints?: string;
+}): Promise<SkillPackDraftResult> {
+  return request<SkillPackDraftResult>("/skill-packs/draft", {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+/** 从录音 / 视频反推技能包草稿（后端转写后交给大模型） */
+export function draftSkillPackFromAudio(file: File, hints = ""): Promise<SkillPackDraftResult> {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("hints", hints);
+  return request<SkillPackDraftResult>("/skill-packs/draft/audio", {
+    method: "POST",
+    auth: true,
+    body: form,
+  });
+}
+
+/** 导出技能包 zip 并触发浏览器下载 */
+export async function downloadSkillPackZip(id: number, filename: string): Promise<void> {
+  const blob = await request<Blob>(`/skill-packs/${id}/download`, { auth: true, raw: true });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = `${filename}.zip`;
+  anchor.click();
+  URL.revokeObjectURL(url);
 }

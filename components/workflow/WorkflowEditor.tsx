@@ -19,7 +19,6 @@ import {
   ListChecks,
   Loader2,
   Play,
-  RotateCcw,
   Save,
   Square,
   Upload,
@@ -35,15 +34,16 @@ import GlobalVariablesDialog from "@/components/workflow/GlobalVariablesDialog";
 import WorkflowCanvas from "@/components/workflow/WorkflowCanvas";
 import { streamSSE } from "@/components/workflow/sse";
 import { Label, TextArea } from "@/components/workflow/controls";
+import VersionHistoryDialog from "@/components/workflow/VersionHistoryDialog";
 import {
+  ApiError,
   exportWorkflowDSLText,
-  listWorkflowVersions,
   publishWorkflow,
   rollbackWorkflow,
   updateWorkflow,
   workflowRunStreamUrl,
 } from "@/lib/api";
-import type { GraphDSL, WorkflowVersion } from "@/types/workflow";
+import type { GraphDSL } from "@/types/workflow";
 
 const SAVE_DEBOUNCE_MS = 1200;
 
@@ -94,17 +94,27 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
   const setDebugOpen = useWorkflowStore((s) => s.setDebugOpen);
   const setDebugView = useWorkflowStore((s) => s.setDebugView);
   const debugOpen = useWorkflowStore((s) => s.debugOpen);
-  const historyOpen = useWorkflowStore((s) => s.historyOpen);
   const setHistoryOpen = useWorkflowStore((s) => s.setHistoryOpen);
   const setGlobalVarsOpen = useWorkflowStore((s) => s.setGlobalVarsOpen);
+  // 并发冲突：这份草稿在别处被改过（后端 409）。拦住自动保存，等用户刷新或明确覆盖
+  const [conflict, setConflict] = useState(false);
   // 保存失败时用「定位到该节点」把出问题的节点选中并打开配置面板
   const select = useWorkflowStore((s) => s.select);
 
   const [menuOpen, setMenuOpen] = useState(false);
+  /**
+   * DSL 下拉菜单的视口坐标。
+   *
+   * 菜单**不能**用 `absolute`：顶栏带 `overflow-x-auto`，而 CSS 规定横竖两个方向只要
+   * 有一个不是 `visible`，另一个的 `visible` 会被强制算成 `auto` —— 顶栏因此变成裁剪
+   * 容器，把挂在按钮下方（top ≈ 按钮底 + 6px）的菜单整个裁掉，看起来像「点了没反应」。
+   * 所以改成 `fixed` + 点开时按按钮的 `getBoundingClientRect()` 现算坐标。
+   */
+  const [menuPos, setMenuPos] = useState<{ right: number; top: number } | null>(null);
+  const dslBtnRef = useRef<HTMLButtonElement>(null);
   const [toast, setToast] = useState<{ kind: "ok" | "err"; text: string; title?: string } | null>(null);
   const [pasteOpen, setPasteOpen] = useState(false);
   const [importText, setImportText] = useState("");
-  const [versions, setVersions] = useState<WorkflowVersion[] | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /**
@@ -114,6 +124,15 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
   const savedRef = useRef<{ id: number | null; sig: string } | null>(null);
   /** 被用户主动关掉过的错误文本；同一条不再自动弹出 */
   const dismissedErrorRef = useRef<string | null>(null);
+
+  // 菜单用的是 fixed 坐标，窗口尺寸一变算好的位置就偏了 —— 直接关掉最省事。
+  // （编辑器根节点是 fixed inset-0，页面本身不滚动，所以不用监听 scroll。）
+  useEffect(() => {
+    if (!menuOpen) return;
+    const close = () => setMenuOpen(false);
+    window.addEventListener("resize", close);
+    return () => window.removeEventListener("resize", close);
+  }, [menuOpen]);
 
   useEffect(() => {
     init(initialWorkflow);
@@ -153,8 +172,12 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
   const features = useWorkflowStore((s) => s.features);
   const setSaveState = useWorkflowStore((s) => s.setSaveState);
 
-  /** 单次落库请求：不含并发去重，失败时不更新基线（下次改动仍会重试） */
-  const performSave = useCallback(async () => {
+  /**
+   * 单次落库请求：不含并发去重，失败时不更新基线（下次改动仍会重试）。
+   *
+   * `force=true` 时不带 `expected_revision` —— 用户在冲突提示里明确选了「仍然覆盖」。
+   */
+  const performSave = useCallback(async (force = false) => {
     const st = useWorkflowStore.getState();
     if (!st.workflowId) return;
     setSaveState("saving");
@@ -168,12 +191,18 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
           return;
         }
       }
-      await updateWorkflow(st.workflowId, {
+      const saved = await updateWorkflow(st.workflowId, {
         name: st.wfName,
         description: st.wfDescription,
         icon: st.wfIcon,
         graph_dsl: graph,
+        // 「我这份草稿基于哪一版」：别处改过时后端返回 409，不让旧页面把新改动整份覆盖。
+        // 这是整份 PATCH 唯一的护栏 —— 没有它，覆盖是静默发生的。
+        ...(force ? {} : { expected_revision: st.revision }),
       });
+      // 服务端每次保存都会 +1，必须跟着同步，否则下一次保存会被自己的旧版本号拦住
+      useWorkflowStore.getState().setRevision(saved.revision ?? st.revision);
+      setConflict(false);
       // 记下这次落库的内容，自动保存据此判断「还有没有新改动」。
       // 放在 await 之后：失败时不更新基线，下次改动仍会重试
       savedRef.current = { id: st.workflowId, sig: documentSignature(st) };
@@ -181,6 +210,11 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
       // 保存成功说明问题已解决：清掉「已忽略」标记，下次再出同样的错还会提示
       dismissedErrorRef.current = null;
     } catch (err) {
+      // 409：别处已经改过这份草稿。停下来让用户处理（刷新页面，或点「仍然覆盖」），
+      // 不自动重试 —— 每次都 409，重试只会刷屏
+      if (err instanceof ApiError && err.status === 409) {
+        setConflict(true);
+      }
       const message = err instanceof Error ? err.message : "保存失败";
       setSaveState("error", message);
       // 顶栏那行放不下、也不该塞原文（10px 挤在工具栏里没人看得清），
@@ -208,7 +242,7 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
   const saveInFlight = useRef<Promise<void> | null>(null);
   const saveQueued = useRef(false);
 
-  const save = useCallback(async (): Promise<void> => {
+  const save = useCallback(async (force = false): Promise<void> => {
     if (saveInFlight.current) {
       saveQueued.current = true;
       return saveInFlight.current;
@@ -217,7 +251,7 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
       try {
         do {
           saveQueued.current = false;
-          await performSave();
+          await performSave(force);
         } while (saveQueued.current);
       } finally {
         saveInFlight.current = null;
@@ -245,6 +279,10 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
     // 只是测量/选中/运行态这类界面变化，文档内容没变 —— 不标脏、不保存
     if (cur.sig === signature) return;
 
+    // 有未解决的并发冲突（别处已改过这份草稿）：不自动重试，后端每次都 409。
+    // 用户刷新页面后冲突自然消失，或在顶栏点「仍然覆盖」明确表示要盖掉别人的改动。
+    if (conflict) return;
+
     setSaveState("dirty");
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => {
@@ -254,7 +292,19 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
       if (saveTimer.current) clearTimeout(saveTimer.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nodes, edges, wfName, wfDescription, wfIcon, features, workflowId]);
+  }, [nodes, edges, wfName, wfDescription, wfIcon, features, workflowId, conflict]);
+
+  // 弹窗点「保存」时要求立刻落库（不等自动保存防抖）。放在自动保存 effect 之后：
+  // 顺手把那一轮的防抖定时器清掉，避免同一份内容连发两次 PATCH。
+  const saveRequestedAt = useWorkflowStore((s) => s.saveRequestedAt);
+  useEffect(() => {
+    if (!saveRequestedAt) return;
+    if (saveTimer.current) {
+      clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+    }
+    void save();
+  }, [saveRequestedAt, save]);
 
   // ---------- 整图试运行（SSE） ----------
   const [runDialogOpen, setRunDialogOpen] = useState(false);
@@ -473,22 +523,13 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
     const st = useWorkflowStore.getState();
     if (!st.workflowId) return;
     try {
-      const { version: v } = await publishWorkflow(st.workflowId, "编辑器发布");
+      // 说明留空：后端会按图自动生成一句（如「5 个节点 · 4 条连线」）。
+      // 原先这里写死「编辑器发布」，导致每条版本说明都一模一样，等于没有说明。
+      const { version: v } = await publishWorkflow(st.workflowId, "");
       setMeta({ version: v, isPublished: true });
       flash("ok", `已发布版本 v${v}`);
     } catch (err) {
       flash("err", err instanceof Error ? err.message : "发布失败", "发布失败");
-    }
-  };
-
-  const openVersions = async () => {
-    setHistoryOpen(true);
-    const st = useWorkflowStore.getState();
-    if (!st.workflowId) return;
-    try {
-      setVersions(await listWorkflowVersions(st.workflowId));
-    } catch {
-      setVersions([]);
     }
   };
 
@@ -497,7 +538,10 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
     if (!st.workflowId) return;
     try {
       const detail = await rollbackWorkflow(st.workflowId, v);
-      useWorkflowStore.getState().replaceGraph((detail.graph_dsl || { version: "1.0", nodes: [], edges: [], features: {} }) as GraphDSL);
+      const store = useWorkflowStore.getState();
+      store.replaceGraph((detail.graph_dsl || { version: "1.0", nodes: [], edges: [], features: {} }) as GraphDSL);
+      // 回滚在服务端也把草稿改了（revision +1），本地要跟着同步，否则下一次保存必 409
+      store.setRevision(detail.revision ?? store.revision);
       setHistoryOpen(false);
       flash("ok", `已回滚到 v${v}（保存后生效）`);
     } catch (err) {
@@ -506,15 +550,31 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
   };
 
   // 节点级调试结果由调试面板展示，无需单独拉取历史 run
+  // 四种保存状态统一成「同形状的圆角胶囊 + 各自的语义色」，只改样式，不改判定逻辑。
+  // 原先四态都是裸文字：已保存=绿字、未保存=灰字、保存中=灰字，扫一眼分不出谁是谁。
+  const SAVE_PILL =
+    "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-medium ring-1 ring-inset";
   const saveIndicator = {
-    saved: <span className="text-emerald-600 dark:text-emerald-400">已保存</span>,
-    saving: (
-      <span className="inline-flex items-center gap-1 text-slate-400 dark:text-stone-500">
-        <Loader2 className="h-3 w-3 animate-spin" /> 保存中…
+    saved: (
+      <span className={`${SAVE_PILL} bg-emerald-50 text-emerald-700 ring-emerald-200/80 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-500/25`}>
+        已保存
       </span>
     ),
-    dirty: <span className="text-slate-400 dark:text-stone-500">未保存</span>,
-    error: <span className="text-red-500 dark:text-red-400">保存失败</span>,
+    saving: (
+      <span className={`${SAVE_PILL} bg-slate-100 text-slate-500 ring-slate-200/80 dark:bg-white/5 dark:text-stone-400 dark:ring-white/10`}>
+        <Loader2 className="h-3.5 w-3.5 animate-spin" /> 保存中…
+      </span>
+    ),
+    dirty: (
+      <span className={`${SAVE_PILL} bg-amber-50 text-amber-700 ring-amber-200/80 dark:bg-amber-500/10 dark:text-amber-300 dark:ring-amber-500/25`}>
+        未保存
+      </span>
+    ),
+    error: (
+      <span className={`${SAVE_PILL} bg-red-50 text-red-600 ring-red-200/80 dark:bg-red-500/10 dark:text-red-300 dark:ring-red-500/25`}>
+        保存失败
+      </span>
+    ),
   }[saveState];
 
   // 失败提示统一走文案映射：把后端/前端的诊断文本翻译成「哪里错 + 怎么改」
@@ -540,10 +600,23 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
           onChange={(e) => setMeta({ name: e.target.value })}
           placeholder="工作流名称"
         />
-        <span className="shrink-0 whitespace-nowrap rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-500 dark:bg-white/5 dark:text-stone-400">
+        {/* 版本徽标：草稿=中性灰、已发布=品牌色，配一个小圆点，一眼能分出状态。
+            只改样式，isPublished / version 的取值逻辑没动。 */}
+        <span
+          className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset ${
+            isPublished
+              ? "bg-brand-50 text-brand-700 ring-brand-200/80 dark:bg-brand-500/10 dark:text-brand-300 dark:ring-brand-500/25"
+              : "bg-slate-100 text-slate-500 ring-slate-200/80 dark:bg-white/5 dark:text-stone-400 dark:ring-white/10"
+          }`}
+        >
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${
+              isPublished ? "bg-brand-500" : "bg-slate-400 dark:bg-stone-500"
+            }`}
+          />
           {isPublished ? `v${version} 已发布` : "草稿"}
         </span>
-        <span className="shrink-0 whitespace-nowrap text-[13px]">{saveIndicator}</span>
+        <span className="inline-flex shrink-0 items-center whitespace-nowrap text-[13px]">{saveIndicator}</span>
         {saveState === "error" && saveError && (
           // 顶栏只放一个短入口，不塞原文（长句挤在工具栏里根本读不了）。
           // hover 用 title 给出「一句话结论」，点开才展开完整的原因与改法。
@@ -556,21 +629,49 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
             <AlertTriangle className="h-3.5 w-3.5" /> 查看原因
           </button>
         )}
+        {conflict && (
+          // 冲突时给一条出路：用户确认「我就是要用这页的内容覆盖服务端」才放行
+          <button
+            type="button"
+            onClick={() => void save(true)}
+            title="用你当前页面上的内容覆盖服务端（会丢掉别处刚做的改动）"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-700 transition hover:bg-amber-100 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/25"
+          >
+            <AlertTriangle className="h-3.5 w-3.5" /> 仍然覆盖
+          </button>
+        )}
         <div className="flex-1" />
 
         <div className="flex shrink-0 items-center gap-1 rounded-2xl bg-slate-100/70 p-1 shadow-sm dark:bg-white/[0.04] dark:shadow-none">
           <div className="relative">
             <button
+              ref={dslBtnRef}
               type="button"
-              onClick={() => setMenuOpen((v) => !v)}
+              onClick={() => {
+                if (menuOpen) {
+                  setMenuOpen(false);
+                  return;
+                }
+                // 点开前按按钮当前位置算菜单坐标：右边缘与按钮右边缘对齐，
+                // 上边缘落在按钮下方 6px。min 8px 兜底，防止贴到窗口最右侧。
+                const r = dslBtnRef.current?.getBoundingClientRect();
+                if (!r) return;
+                setMenuPos({ right: Math.max(8, window.innerWidth - r.right), top: r.bottom + 6 });
+                setMenuOpen(true);
+              }}
               className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-violet-50 px-3.5 py-2 text-sm font-medium text-violet-700 transition hover:bg-violet-100 hover:shadow-sm active:scale-[0.97] dark:bg-violet-500/10 dark:text-violet-300 dark:hover:bg-violet-500/20"
             >
               <Download className="h-4 w-4" />
               DSL
               <ChevronDown className="h-4 w-4" />
             </button>
-          {menuOpen && (
-            <div className="absolute right-0 top-11 z-50 w-64 rounded-xl border border-slate-200 bg-white p-1.5 shadow-warm-lg dark:border-white/10 dark:bg-stone-800" onMouseLeave={() => setMenuOpen(false)}>
+          {menuOpen && menuPos && (
+            <div
+              // fixed + 现算坐标：绕开顶栏 overflow-x-auto 造成的裁剪（见 menuPos 的说明）
+              style={{ right: menuPos.right, top: menuPos.top }}
+              className="fixed z-50 w-64 rounded-xl border border-slate-200 bg-white p-1.5 shadow-warm-lg dark:border-white/10 dark:bg-stone-800"
+              onMouseLeave={() => setMenuOpen(false)}
+            >
               <button type="button" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-slate-600 hover:bg-brand-50 dark:text-stone-300 dark:hover:bg-brand-500/15" onClick={() => void onExport("yaml")}>
                 <Download className="h-4 w-4" /> 导出 YAML
               </button>
@@ -607,7 +708,7 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
         <button
           type="button"
           onClick={() => setGlobalVarsOpen(true)}
-          title="声明 features.global_variables（变量赋值节点的目标）"
+          title="声明工作流运行中要用的变量（「变量赋值」节点只能改这里声明过的）"
           className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-emerald-50 px-3.5 py-2 text-sm font-medium text-emerald-700 transition hover:bg-emerald-100 hover:shadow-sm active:scale-[0.97] dark:bg-emerald-500/10 dark:text-emerald-300 dark:hover:bg-emerald-500/20"
         >
           <Braces className="h-4 w-4" /> 全局变量
@@ -633,7 +734,7 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
 
         <button
           type="button"
-          onClick={() => void openVersions()}
+          onClick={() => setHistoryOpen(true)}
           className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-amber-50 px-3.5 py-2 text-sm font-medium text-amber-700 transition hover:bg-amber-100 hover:shadow-sm active:scale-[0.97] dark:bg-amber-500/10 dark:text-amber-300 dark:hover:bg-amber-500/20"
         >
           <History className="h-4 w-4" /> 版本
@@ -804,40 +905,8 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
         </Dialog.Portal>
       </Dialog.Root>
 
-      {/* 版本历史对话框 */}
-      <Dialog.Root open={historyOpen} onOpenChange={setHistoryOpen}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-900/30 backdrop-blur-sm dark:bg-black/60" />
-          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[70vh] w-[min(460px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl outline-none dark:bg-stone-800">
-            <Dialog.Title className="text-sm font-semibold text-slate-800 dark:text-stone-200">版本历史</Dialog.Title>
-            <div className="mt-3 space-y-2">
-              {versions === null && <p className="py-4 text-center text-xs text-slate-400 dark:text-stone-500">加载中…</p>}
-              {versions?.length === 0 && <p className="py-4 text-center text-xs text-slate-400 dark:text-stone-500">还没有发布过版本</p>}
-              {versions?.map((v) => (
-                <div key={v.id} className="flex items-center gap-3 rounded-xl border border-slate-100 px-3 py-2 dark:border-white/10">
-                  <span className="rounded-lg bg-brand-50 px-2 py-0.5 text-xs font-semibold text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">v{v.version}</span>
-                  <div className="flex-1">
-                    <p className="text-xs text-slate-700 dark:text-stone-200">{v.note || "—"}</p>
-                    <p className="text-[10px] text-slate-400 dark:text-stone-500">{new Date(v.created_at).toLocaleString("zh-CN")}</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void onRollback(v.version)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-[11px] text-slate-600 hover:border-brand-300 hover:bg-brand-50 dark:border-white/10 dark:text-stone-300 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15"
-                  >
-                    <RotateCcw className="h-3 w-3" /> 回滚
-                  </button>
-                </div>
-              ))}
-            </div>
-            <div className="mt-4 flex justify-end">
-              <button type="button" className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs text-slate-600 dark:border-white/10 dark:text-stone-300" onClick={() => setHistoryOpen(false)}>
-                <X className="h-3 w-3" /> 关闭
-              </button>
-            </div>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+      {/* 版本历史对话框（列表摘要 / 展开看配置 / 与上一版对比 / 回滚） */}
+      <VersionHistoryDialog onRollback={onRollback} />
 
       {/* 全局变量编辑对话框（features.global_variables） */}
       <GlobalVariablesDialog />

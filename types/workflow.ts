@@ -78,6 +78,10 @@ export interface LlmData {
   max_tokens?: number;
   timeout?: number;
   stream?: boolean;
+  /** 把生成内容实时推送给最终用户（answer 通道）。只有 LLM 节点做得到真流式：
+   *  answer / end 节点都在上游跑完之后才执行，只能切块「假装」逐字。
+   *  新建节点默认 **true**（见 constants.tsx 的 llm defaultData）；历史节点没这个字段时按 false 处理。 */
+  reply_to_user?: boolean;
   continue_on_error?: boolean;
 }
 
@@ -377,6 +381,13 @@ export interface WorkflowDetail extends WorkflowSummary {
   graph_dsl: GraphDSL | null;
   published_graph_dsl: GraphDSL | null;
   created_by: number;
+  /**
+   * 草稿修订号：草稿每被保存一次 +1。
+   *
+   * 保存时原样回传（`expected_revision`），后端发现对不上就返回 409 ——
+   * 用来拦住「另一个标签页/旧页面拿着过期快照，一保存就把别人的改动整份覆盖」。
+   */
+  revision?: number;
 }
 
 export interface WorkflowListResponse {
@@ -386,12 +397,30 @@ export interface WorkflowListResponse {
   size: number;
 }
 
+/** 版本快照里的一个节点（列表展示用，不含完整配置） */
+export interface VersionNodeBrief {
+  id: string;
+  type: string;
+  /** 用户在画布上改过的节点名；为空时前端按 type 兜底成「代码执行」这类中文名 */
+  title: string;
+}
+
 export interface WorkflowVersion {
   id: number;
   version: number;
   note: string;
   created_at: string;
   created_by: number;
+  // ---- 内容摘要：不用点开就能看出「这一版有什么」 ----
+  node_count: number;
+  edge_count: number;
+  global_variables: string[];
+  nodes: VersionNodeBrief[];
+}
+
+/** 版本详情：在列表字段之外多带一份完整图快照，供「看节点配置 + 与上一版对比」 */
+export interface WorkflowVersionDetail extends WorkflowVersion {
+  graph_dsl: GraphDSL;
 }
 
 export interface NodeExecution {
@@ -479,10 +508,19 @@ export interface NodeTestResult {
 }
 
 export interface UpstreamVarSource {
+  /** 变量池里的命名空间：普通节点就是节点 id；全局变量这一组固定是 `_global` */
   node_id: string;
   title: string;
-  type: WorkflowNodeType;
+  /** 画布节点类型。全局变量不是画布上的节点，所以没有这个字段 */
+  type?: WorkflowNodeType;
   variables: { name: string; type: string; description?: string }[];
+  /**
+   * 这一组是「全局变量」而不是画布节点。
+   *
+   * 变量选择器里要区别展示（它不是靠连线推导出来的，任何节点都能读），
+   * 插入的引用形如 `{{#_global.变量名#}}`。
+   */
+  is_global?: boolean;
 }
 
 export interface TenantInfo {

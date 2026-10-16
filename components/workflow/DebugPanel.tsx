@@ -17,6 +17,7 @@
  * **不要再写 `text-[10px]` / `text-[11px]` / `text-xs`**。
  */
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   AlertTriangle,
@@ -30,11 +31,13 @@ import {
   Minimize2,
   Reply,
   SkipForward,
+  Sparkles,
   X,
   Zap,
 } from "lucide-react";
 import { useWorkflowStore } from "@/components/workflow/store";
-import { nodeMeta } from "@/components/workflow/constants";
+import {
+  CONDITION_OPERATORS, nodeMeta } from "@/components/workflow/constants";
 import RunHistoryPanel from "@/components/workflow/RunHistoryPanel";
 import type { RunNodeState } from "@/types/workflow";
 
@@ -50,37 +53,6 @@ interface PanelRect {
 const RECT_STORAGE_KEY = "enjiu_wf_debug_panel_rect_v1";
 const MIN_W = 360;
 const MIN_H = 180;
-
-// ---- 字体缩放（拖上边缘调节）----
-const FONT_STORAGE_KEY = "enjiu_wf_debug_panel_font_v1";
-const FONT_MIN = 0.7;
-const FONT_MAX = 2.5;
-/** 拖动多少像素算 1 倍字号：240px ≈ ±1.0，手感比较跟手 */
-const FONT_PX_PER_UNIT = 240;
-
-function clampFont(v: number): number {
-  return Math.min(FONT_MAX, Math.max(FONT_MIN, v));
-}
-
-function loadFontScale(): number {
-  if (typeof window === "undefined") return 1;
-  try {
-    const raw = window.localStorage.getItem(FONT_STORAGE_KEY);
-    const n = raw ? Number(raw) : NaN;
-    if (Number.isFinite(n)) return clampFont(n);
-  } catch {
-    /* 存储不可用：用默认 1 倍 */
-  }
-  return 1;
-}
-
-function saveFontScale(v: number) {
-  try {
-    window.localStorage.setItem(FONT_STORAGE_KEY, String(v));
-  } catch {
-    /* 存不下就算了，不影响使用 */
-  }
-}
 
 function loadRect(): PanelRect | null {
   // 服务端没有 window：首帧一律按默认贴底，水合后再读
@@ -200,16 +172,374 @@ function TimelineRow({ nodeId, onOpen }: { nodeId: string; onOpen: (id: string) 
   );
 }
 
+// ---------------- 执行元数据 ----------------
+/** 条件分支节点 evaluated 里每条条件的形状（见后端 IfElseExecutor 的 metadata） */
+interface EvaluatedCondition {
+  left?: unknown;
+  operator?: string;
+  right?: unknown;
+  passed?: boolean;
+}
+interface EvaluatedCase {
+  case_id: string;
+  title?: string;
+  passed?: boolean;
+  conditions?: EvaluatedCondition[];
+}
+
+/** 不需要右值的运算符（与条件分支面板里「隐藏右值框」的判断保持一致） */
+const NO_RIGHT_OPS = new Set(["empty", "not_empty", "null", "not_null", "true", "false"]);
+
+// —— 通用字段名 → 中文（覆盖所有节点 execution_metadata 里的 key）——
+const META_LABELS: Record<string, string> = {
+  // 请求类（HTTP / 工具调用）
+  method: "请求方法",
+  url: "请求地址",
+  actual_url: "实际请求地址",
+  response_bytes: "响应大小",
+  headers: "请求头（已掩码）",
+  params: "查询参数",
+  body_type: "正文类型",
+  body: "请求正文",
+  response_key: "取响应字段",
+  auth_type: "认证方式",
+  // 模型类（LLM / 分类 / 提取）
+  model: "模型",
+  provider: "服务商",
+  stream: "流式输出",
+  reply_to_user: "推送给最终用户",
+  temperature: "温度",
+  system_prompt: "系统提示词",
+  prompt: "提示词",
+  finish_reason: "结束原因",
+  usage: "Token 用量",
+  // 知识库检索
+  kb_id: "知识库",
+  query: "查询内容",
+  top_k: "召回条数",
+  score_threshold: "分数阈值",
+  max_chars: "最大字符数",
+  raw_hit_count: "原始命中数",
+  filtered_by_threshold: "被阈值过滤数",
+  // 分类 / 提取
+  branch: "走的分支",
+  classes: "候选类别",
+  raw_output: "模型原文",
+  fields: "提取字段",
+  input: "输入内容",
+  // 代码执行
+  language: "语言",
+  logs: "日志",
+  timeout: "超时（秒）",
+  // 变量赋值 / 聚合
+  target: "目标变量",
+  action: "操作",
+  variable_type: "变量类型",
+  refs: "候选变量",
+  tried: "尝试过的变量",
+  chosen: "最终采用",
+  // 迭代
+  items_count: "条目数",
+  concurrency: "并发",
+  error_policy: "失败策略",
+  error_count: "失败次数",
+  truncated: "已截断",
+  input_items: "输入条目数",
+  input_count: "输入条数",
+  // 列表操作
+  steps: "操作步骤",
+  // 文档提取
+  bytes: "文件大小",
+  content_length: "内容长度",
+  download_truncated: "下载被截断",
+  // 开始 / 结束 / 回复 / 模板
+  declared: "声明变量数",
+  output_names: "输出字段",
+  char_count: "字符数",
+  // 引擎附加
+  skip_reason: "跳过原因",
+};
+
+/** 需要按「字节」格式化的数值字段 */
+const BYTE_KEYS = new Set(["response_bytes", "bytes", "content_length"]);
+/** 变量赋值节点 action 的人话 */
+const ASSIGN_ACTIONS: Record<string, string> = {
+  overwrite: "覆盖",
+  append: "追加",
+  increment: "自增",
+  decrement: "自减",
+};
+/** 引擎打的跳过原因（英文枚举） */
+const SKIP_REASON_LABELS: Record<string, string> = {
+  no_active_upstream: "上游分支未激活（走了别的分支）",
+  cancelled: "被取消",
+  run_aborted: "运行中止",
+};
+
+function fmtBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(2)} MB`;
+}
+
+/** 长文本折叠：默认前 200 字，点开看全量 */
+function ExpandableText({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const TRUNC = 200;
+  if (text.length <= TRUNC) return <>{text}</>;
+  return (
+    <span>
+      {open ? text : `${text.slice(0, TRUNC)}…`}
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="ml-1 text-xs text-brand-600 underline-offset-2 hover:underline dark:text-brand-400"
+      >
+        {open ? "收起" : `展开（共 ${text.length} 字）`}
+      </button>
+    </span>
+  );
+}
+
+/** 值格式化：布尔→是/否、字节→KB/MB、空→（空）、长文本折叠、对象/数组转 JSON */
+function fmtMetaValue(key: string, v: unknown): ReactNode {
+  if (v === null || v === undefined) {
+    return <span className="italic text-slate-400 dark:text-stone-500">（空）</span>;
+  }
+  if (typeof v === "boolean") return v ? "是" : "否";
+  if (typeof v === "number") {
+    if (BYTE_KEYS.has(key)) return fmtBytes(v);
+    return String(v);
+  }
+  if (typeof v === "string") {
+    if (v === "") return <span className="italic text-slate-400 dark:text-stone-500">（空）</span>;
+    if (key === "skip_reason") return SKIP_REASON_LABELS[v] ?? v;
+    if (key === "action") return ASSIGN_ACTIONS[v] ?? v;
+    return <ExpandableText text={v} />;
+  }
+  // 对象 / 数组
+  return <ExpandableText text={JSON.stringify(v)} />;
+}
+
+/** 把 metadata 里的 inputs.* 拍平到顶层（多数节点把关键信息塞在 inputs 里） */
+function flattenMeta(meta: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(meta)) {
+    if (k === "inputs" && v && typeof v === "object" && !Array.isArray(v)) {
+      Object.assign(out, v as Record<string, unknown>);
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+/** 各节点的「一句话摘要」；没有专属摘要时返回 null（走键值清单） */
+function nodeSummary(nodeType: string, flat: Record<string, unknown>): ReactNode | null {
+  const s = (k: string) => (flat[k] === undefined || flat[k] === null ? "" : String(flat[k]));
+  const b = (k: string) => (flat[k] === true ? "是" : flat[k] === false ? "否" : "—");
+  switch (nodeType) {
+    case "http_request":
+    case "tool_call":
+      return (
+        <span>
+          <b>{s("method") || "GET"}</b> 请求 · {s("url") || s("actual_url") || "—"} · 响应 {fmtBytes(Number(flat.response_bytes ?? 0))}
+        </span>
+      );
+    case "knowledge_retrieval":
+      return (
+        <span>
+          召回 <b>{s("raw_hit_count") || "0"}</b> 条
+          {Number(flat.filtered_by_threshold) > 0 ? `，其中 ${s("filtered_by_threshold")} 条被分数阈值过滤` : ""}
+          {` · TopK ${s("top_k") || "—"} / 阈值 ${s("score_threshold") || "—"}`}
+        </span>
+      );
+    case "llm":
+      return (
+        <span>
+          模型 <b>{s("model") || "—"}</b> · 温度 {s("temperature") || "—"} · 流式 {b("stream")} · 推给用户 {b("reply_to_user")}
+        </span>
+      );
+    case "question_classifier":
+      return (
+        <span>
+          分到「<b>{s("branch") || "否则"}</b>」· 模型 {s("model") || "—"}
+        </span>
+      );
+    case "extractor":
+      return <span>提取 <b>{Array.isArray(flat.fields) ? (flat.fields as unknown[]).length : "—"}</b> 个字段</span>;
+    case "code":
+      return (
+        <span>
+          <b>{s("language") || "—"}</b> · {Array.isArray(flat.logs) ? `${(flat.logs as unknown[]).length} 条日志` : "日志"}
+        </span>
+      );
+    case "variable_assigner":
+      return (
+        <span>
+          {ASSIGN_ACTIONS[s("action")] || s("action") || "赋值"} 变量「<b>{s("target") || "—"}</b>」
+        </span>
+      );
+    case "aggregator":
+      return <span>按优先级取第一个非空 → 「{s("chosen") || "（都没取到）"}」</span>;
+    case "iteration":
+      return (
+        <span>
+          共 <b>{s("items_count") || "—"}</b> 条 · 并发 {s("concurrency") || "—"} · 失败 {s("error_count") || "0"}
+          {flat.truncated ? " · 已截断" : ""}
+        </span>
+      );
+    case "list_operator":
+      return <span>输入 <b>{s("input_count") || "—"}</b> 条</span>;
+    case "document_extractor":
+      return (
+        <span>
+          文件 {fmtBytes(Number(flat.bytes ?? 0))} · {flat.truncated ? "内容已截断" : "内容未截断"}
+        </span>
+      );
+    case "start":
+      return <span>接收 <b>{s("declared") || "—"}</b> 个输入</span>;
+    case "end":
+      return <span>输出 <b>{Array.isArray(flat.output_names) ? (flat.output_names as unknown[]).length : "—"}</b> 个字段</span>;
+    case "answer":
+      return <span>回复 {s("char_count") || "—"} 字 · 流式 {b("stream")}</span>;
+    default:
+      return null;
+  }
+}
+
+/**
+ * 执行元数据（执行器自己写的附加信息）。
+ *
+ * 分层展示，让用户一眼看懂：
+ *  1. 条件分支节点（有 branch + evaluated）→ 走专有的「走了哪条分支 + 逐条求值」渲染；
+ *  2. 其它节点 → 先给一句人话摘要，再列「字段名→中文」的键值清单，长内容折叠可展开；
+ *  3. 底部保留「原始 JSON」折叠区（默认收起，供排查）。
+ */
+export function MetadataView({
+  nodeType,
+  metadata,
+}: {
+  nodeType?: string;
+  metadata?: Record<string, unknown> | null;
+}) {
+  if (!metadata || Object.keys(metadata).length === 0) {
+    return <p className="py-4 text-center text-slate-400 dark:text-stone-500">该节点没有执行元数据</p>;
+  }
+
+  const branch = typeof metadata.branch === "string" ? metadata.branch : null;
+  const evaluated = Array.isArray(metadata.evaluated) ? (metadata.evaluated as EvaluatedCase[]) : null;
+
+  // —— 条件分支节点：专有渲染 ——
+  if (branch && evaluated) {
+    const opLabel = (key?: string) => CONDITION_OPERATORS.find((o) => o.value === key)?.label ?? key ?? "";
+    const show = (v: unknown) => {
+      if (v === null || v === undefined) return "（空）";
+      if (typeof v === "object") return JSON.stringify(v);
+      return String(v) === "" ? "（空）" : String(v);
+    };
+    const takenCase = branch === "else" ? null : evaluated.find((c) => `case-${c.case_id}` === branch);
+    return (
+      <div className="space-y-3">
+        <div className="rounded-xl border border-brand-200/70 bg-brand-50/60 px-3 py-2 dark:border-brand-500/30 dark:bg-brand-500/10">
+          <p className="text-sm text-slate-500 dark:text-stone-400">走的分支</p>
+          <p className="mt-0.5 text-base font-semibold text-brand-700 dark:text-brand-300">
+            {branch === "else" ? "否则" : `${takenCase?.title || branch}（${branch}）`}
+          </p>
+        </div>
+        {evaluated.map((c) => (
+          <div key={c.case_id} className="rounded-xl border border-slate-200 p-3 dark:border-white/10">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`rounded px-1.5 py-0.5 text-sm font-medium ${
+                  c.passed
+                    ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"
+                    : "bg-slate-100 text-slate-500 dark:bg-white/5 dark:text-stone-400"
+                }`}
+              >
+                {c.passed ? "命中" : "未命中"}
+              </span>
+              <span className="text-sm font-medium text-slate-700 dark:text-stone-200">{c.title || c.case_id}</span>
+              <span className="font-mono text-[11px] text-slate-400 dark:text-stone-500">case-{c.case_id}</span>
+            </div>
+            {(c.conditions ?? []).map((cond, i) => (
+              <div key={i} className="mt-1.5 flex flex-wrap items-center gap-1.5 text-sm">
+                <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-700 dark:bg-white/10 dark:text-stone-200">
+                  {show(cond.left)}
+                </code>
+                <span className="text-slate-500 dark:text-stone-400">{opLabel(cond.operator)}</span>
+                {!NO_RIGHT_OPS.has(cond.operator ?? "") && (
+                  <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-700 dark:bg-white/10 dark:text-stone-200">
+                    {show(cond.right)}
+                  </code>
+                )}
+                <span className={cond.passed ? "text-emerald-600 dark:text-emerald-400" : "text-red-500 dark:text-red-400"}>
+                  {cond.passed ? "通过" : "不通过"}
+                </span>
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  // —— 其它节点：摘要 + 中文键值清单 + 原始 JSON ——
+  const flat = flattenMeta(metadata);
+  const summary = nodeType ? nodeSummary(nodeType, flat) : null;
+  const entries = Object.entries(flat);
+
+  return (
+    <div className="space-y-3">
+      {summary && (
+        <div className="rounded-xl border border-brand-200/70 bg-brand-50/60 px-3 py-2 text-sm leading-6 text-slate-700 dark:border-brand-500/30 dark:bg-brand-500/10 dark:text-stone-200">
+          {summary}
+        </div>
+      )}
+
+      {entries.length > 0 && (
+        <div className="rounded-xl border border-slate-200 p-3 dark:border-white/10">
+          <p className="text-sm font-medium text-slate-600 dark:text-stone-300">执行信息</p>
+          <div className="mt-1.5 space-y-1.5">
+            {entries.map(([k, v]) => (
+              <div key={k} className="flex gap-2 text-sm">
+                <span className="w-32 shrink-0 text-slate-500 dark:text-stone-400">{META_LABELS[k] ?? k}</span>
+                <span className="min-w-0 flex-1 break-all text-slate-800 dark:text-stone-200">{fmtMetaValue(k, v)}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <details className="rounded-xl border border-slate-200 dark:border-white/10">
+        <summary className="cursor-pointer select-none px-3 py-2 text-sm text-slate-500 dark:text-stone-400 hover:text-slate-700 dark:hover:text-stone-200">
+          原始 JSON（排查用）
+        </summary>
+        <div className="max-h-72 overflow-auto px-2 pb-2">
+          <PrettyJson data={metadata} />
+        </div>
+      </details>
+    </div>
+  );
+}
+
+
 // ---------------- 节点详情抽屉 ----------------
 function DetailDrawer({ nodeId, onClose }: { nodeId: string; onClose: () => void }) {
   const node = useWorkflowStore((s) => s.nodes.find((n) => n.id === nodeId));
   const state = useWorkflowStore((s) => s.nodeStates[nodeId]);
-  const [tab, setTab] = useState<"inputs" | "outputs" | "diagnosis">("inputs");
+  const [tab, setTab] = useState<"inputs" | "outputs" | "metadata" | "diagnosis">("inputs");
 
   useEffect(() => {
     // 失败节点自动定位到排错诊断 Tab
     if (state?.status === "failed") setTab("diagnosis");
   }, [state?.status, nodeId]);
+
+  useEffect(() => {
+    // 条件分支节点没有任何输出变量，它的「结果」就是走了哪条分支 —— 那信息在 metadata 里，
+    // 所以打开它时默认停在「执行元数据」，不用用户再点一下。
+    if (node?.data.nodeType === "if_else" && state?.status === "succeeded") setTab("metadata");
+  }, [node?.data.nodeType, state?.status, nodeId]);
 
   if (!node) return null;
   const meta = nodeMeta(node.data.nodeType);
@@ -217,6 +547,7 @@ function DetailDrawer({ nodeId, onClose }: { nodeId: string; onClose: () => void
   const tabs = [
     { key: "inputs" as const, label: "输入参数" },
     { key: "outputs" as const, label: "输出结果" },
+    { key: "metadata" as const, label: "执行元数据" },
     { key: "diagnosis" as const, label: "排错诊断" },
   ];
 
@@ -262,6 +593,7 @@ function DetailDrawer({ nodeId, onClose }: { nodeId: string; onClose: () => void
             <p className="py-4 text-center text-slate-400 dark:text-stone-500">暂无输出（节点尚未完成）</p>
           )
         )}
+        {tab === "metadata" && <MetadataView nodeType={node.data.nodeType} metadata={state?.execution_metadata} />}
         {tab === "diagnosis" && (
           <DiagnosisView state={state} />
         )}
@@ -365,15 +697,12 @@ export default function DebugPanel({ onRerun }: DebugPanelProps = {}) {
   // ---- 拖动 / 缩放 ----
   // rect 为 null = 默认贴底（用 class 定位）；一旦拖动或改尺寸就切到显式像素定位。
   const [rect, setRect] = useState<PanelRect | null>(loadRect);
-  /** 字体倍率：拖面板上边缘调它（往上变大 / 往下变小） */
-  const [fontScale, setFontScale] = useState<number>(loadFontScale);
   const panelRef = useRef<HTMLDivElement>(null);
   const gestureRef = useRef<{
-    mode: "move" | "resize" | "font";
+    mode: "move" | "resize" | "resize-top";
     sx: number;
     sy: number;
     base: PanelRect;
-    baseScale: number;
   } | null>(null);
 
   /** 面板当前的实际几何（相对定位父容器） */
@@ -392,16 +721,15 @@ export default function DebugPanel({ onRerun }: DebugPanelProps = {}) {
     return { w: parent?.clientWidth ?? 0, h: parent?.clientHeight ?? 0 };
   };
 
-  const startGesture = (e: React.PointerEvent, mode: "move" | "resize" | "font") => {
+  const startGesture = (e: React.PointerEvent, mode: "move" | "resize" | "resize-top") => {
     // 标题栏上还有一堆按钮：从按钮上按下时不启动拖动
     if (mode === "move" && (e.target as HTMLElement).closest("button, input, select, textarea, a")) return;
     const base = rect ?? measure();
     if (!base) return;
     e.preventDefault();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    gestureRef.current = { mode, sx: e.clientX, sy: e.clientY, base, baseScale: fontScale };
-    // 字体缩放不动面板几何，所以不必把贴底切成像素定位
-    if (mode !== "font" && !rect) setRect(base);
+    gestureRef.current = { mode, sx: e.clientX, sy: e.clientY, base };
+    if (!rect) setRect(base);
   };
 
   const moveGesture = (e: React.PointerEvent) => {
@@ -410,9 +738,10 @@ export default function DebugPanel({ onRerun }: DebugPanelProps = {}) {
     const dx = e.clientX - g.sx;
     const dy = e.clientY - g.sy;
     const b = bounds();
-    if (g.mode === "font") {
-      // 向上拖（dy 为负）→ 倍率变大；向下拖 → 变小
-      setFontScale(clampFont(g.baseScale - dy / FONT_PX_PER_UNIT));
+    if (g.mode === "resize-top") {
+      const bottom = Math.min(b.h, g.base.y + g.base.h);
+      const top = Math.max(0, Math.min(g.base.y + dy, bottom - Math.min(MIN_H, bottom)));
+      setRect({ ...g.base, y: top, h: bottom - top });
     } else if (g.mode === "move") {
       setRect({
         ...g.base,
@@ -438,16 +767,10 @@ export default function DebugPanel({ onRerun }: DebugPanelProps = {}) {
     }
   };
 
-  /** 还原默认：位置回贴底、字体回 1 倍 */
   const resetLayout = () => {
     setRect(null);
     saveRect(null);
-    setFontScale(1);
-    saveFontScale(1);
   };
-
-  const fontChanged = Math.abs(fontScale - 1) > 0.01;
-  const layoutChanged = Boolean(rect) || fontChanged;
 
   // 拖动过程中不写存储（一次拖动会触发几十次），停手 300ms 后再落盘
   useEffect(() => {
@@ -455,12 +778,6 @@ export default function DebugPanel({ onRerun }: DebugPanelProps = {}) {
     const timer = window.setTimeout(() => saveRect(rect), 300);
     return () => window.clearTimeout(timer);
   }, [rect]);
-
-  // 字体倍率同理：拖动中不写，停手后再落盘
-  useEffect(() => {
-    const timer = window.setTimeout(() => saveFontScale(fontScale), 300);
-    return () => window.clearTimeout(timer);
-  }, [fontScale]);
 
   // 窗口变小后把面板拉回可视区，避免它飘到画布外面
   useEffect(() => {
@@ -491,6 +808,28 @@ export default function DebugPanel({ onRerun }: DebugPanelProps = {}) {
     [nodes, nodeStates],
   );
 
+  /**
+   * 有流式文本的 LLM 节点。
+   *
+   * `stream_text` 是 SSE `node.delta` 逐字累积出来的（节点完成时用 `outputs.text` 兜底），
+   * 原先只渲染在**画布节点卡片**上，调试面板完全没用它 —— 于是用户开了「流式输出」，
+   * 面板里却只能看到最后那坨 JSON。这里把它也摊到面板上。
+   *
+   * 跑完不清空（`stream_text` 只在下次 `startRun` 时重置），所以运行结束后这段就是
+   * 「模型回复」，不用再去 JSON 里翻。
+   */
+  const streamingModels = useMemo(
+    () =>
+      nodes
+        .filter((n) => n.data.nodeType === "llm" && (nodeStates[n.id]?.stream_text ?? "") !== "")
+        .map((n) => ({
+          id: n.id,
+          title: n.data.title || nodeMeta(n.data.nodeType).label,
+          text: String(nodeStates[n.id]?.stream_text ?? ""),
+        })),
+    [nodes, nodeStates],
+  );
+
   // 日志自动滚动
   useEffect(() => {
     if (view === "logs" && logBoxRef.current) {
@@ -503,10 +842,12 @@ export default function DebugPanel({ onRerun }: DebugPanelProps = {}) {
   return (
     <div
       ref={panelRef}
+      role="region"
+      aria-label="运行调试面板"
       onPointerMove={moveGesture}
       onPointerUp={endGesture}
       onPointerCancel={endGesture}
-      style={rect ? { left: rect.x, top: rect.y, width: rect.w, height: rect.h } : undefined}
+      style={rect ? { left: rect.x, top: rect.y, width: rect.w, height: expanded ? rect.h : undefined } : undefined}
       className={
         rect
           ? "pointer-events-auto absolute z-30 flex flex-col overflow-hidden rounded-2xl border border-slate-200 dark:border-white/10 bg-white/95 dark:bg-white/10 shadow-warm-lg backdrop-blur"
@@ -516,14 +857,15 @@ export default function DebugPanel({ onRerun }: DebugPanelProps = {}) {
       <header
         onPointerDown={(e) => startGesture(e, "move")}
         title="按住拖动面板"
-        style={{ zoom: fontScale }}
-        className="flex cursor-grab touch-none select-none items-center gap-2 border-b border-slate-100 px-4 py-2.5 active:cursor-grabbing dark:border-white/10"
+        className="flex shrink-0 cursor-grab touch-none select-none flex-wrap items-center gap-2 border-b border-slate-100 px-4 py-2.5 active:cursor-grabbing dark:border-white/10"
       >
         <Zap className={`h-4 w-4 ${runStatus === "running" ? "animate-pulse text-amber-500 dark:text-amber-400" : "text-brand-500 dark:text-brand-400"}`} />
         <span className="shrink-0 text-base font-semibold text-slate-700 dark:text-stone-200">运行调试</span>
         {runStatus === "running" && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-amber-500 dark:text-amber-400" />}
         {runStatus === "done" && (
           <span className="inline-flex min-w-0 items-center gap-2 text-sm text-slate-500 dark:text-stone-400">
+            {runInfo.elapsedTime !== undefined && `${(runInfo.elapsedTime * 1000).toFixed(0)}ms`}
+            {runInfo.totalTokens ? `· ${runInfo.totalTokens} tokens` : ""}
             {runInfo.status === "succeeded" && (
               <span className="inline-flex shrink-0 items-center gap-1 text-emerald-600 dark:text-emerald-400">
                 <CheckCircle2 className="h-3.5 w-3.5" /> 成功
@@ -533,22 +875,20 @@ export default function DebugPanel({ onRerun }: DebugPanelProps = {}) {
               <span className="inline-flex items-center gap-1 text-red-600 dark:text-red-300">
                 <AlertTriangle className="h-3.5 w-3.5" /> 失败
                 {runInfo.errorCode && (
-                  <span className="rounded bg-red-50 dark:bg-red-500/15 px-1 font-mono text-sm">{runInfo.errorCode}</span>
+                  <span
+                    title="内部错误码（供排查参考）"
+                    className="rounded bg-slate-100 px-1 font-mono text-xs text-slate-400 dark:bg-white/10 dark:text-stone-500"
+                  >
+                    {runInfo.errorCode}
+                  </span>
                 )}
               </span>
             )}
             {runInfo.status === "stopped" && <span className="text-slate-400 dark:text-stone-500">已停止</span>}
-            {runInfo.elapsedTime !== undefined && `${(runInfo.elapsedTime * 1000).toFixed(0)}ms`}
-            {runInfo.totalTokens ? `· ${runInfo.totalTokens} tokens` : ""}
           </span>
         )}
         {runInfo.error && <span className="min-w-0 truncate text-sm text-red-500 dark:text-red-400">{runInfo.error}</span>}
         <div className="flex-1" />
-        {runInfo.outputs && Object.keys(runInfo.outputs).length > 0 && (
-          <pre className="hidden max-w-md overflow-x-auto whitespace-pre-wrap rounded-lg bg-emerald-50 dark:bg-emerald-500/15 px-2 py-1 font-mono text-sm text-emerald-700 dark:text-emerald-400 md:block">
-            {JSON.stringify(runInfo.outputs)}
-          </pre>
-        )}
         <div className="flex shrink-0 overflow-hidden rounded-lg border border-slate-200 dark:border-white/10">
           <button
             type="button"
@@ -572,46 +912,61 @@ export default function DebugPanel({ onRerun }: DebugPanelProps = {}) {
             运行历史
           </button>
         </div>
-        {fontChanged && (
-          <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-sm tabular-nums text-slate-500 dark:bg-white/10 dark:text-stone-400">
-            {Math.round(fontScale * 100)}%
-          </span>
-        )}
-        {layoutChanged && (
+        {rect && (
           <button
             type="button"
             onClick={resetLayout}
-            title="还原默认（位置 + 字体大小）"
+            title="还原默认（位置 + 大小）"
             className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 dark:text-stone-500 dark:hover:bg-white/10"
           >
             <Minimize2 className="h-4 w-4" />
           </button>
         )}
-        <button type="button" onClick={() => setExpanded((v) => !v)} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 dark:text-stone-500 hover:bg-slate-100 dark:hover:bg-white/10">
+        <button type="button" onClick={() => setExpanded((v) => !v)} aria-label={expanded ? "收起运行结果" : "展开运行结果"} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 dark:text-stone-500 hover:bg-slate-100 dark:hover:bg-white/10">
           {expanded ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
         </button>
-        <button type="button" onClick={() => setDebugOpen(false)} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 dark:text-stone-500 hover:bg-slate-100 dark:hover:bg-white/10">
+        <button type="button" onClick={() => setDebugOpen(false)} aria-label="关闭运行结果" className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 dark:text-stone-500 hover:bg-slate-100 dark:hover:bg-white/10">
           <X className="h-4 w-4" />
         </button>
       </header>
 
-      {/* 上边缘：**字体缩放**把手。
-          向上拖 = 内容整体放大，向下拖 = 缩小。
-          它压在标题栏顶部、且**不在 <header> 里** —— 所以从它按下走的是缩放，
-          不会触发标题栏的拖动（事件不会冒泡到 header）。 */}
-      <div
-        onPointerDown={(e) => startGesture(e, "font")}
-        title="向上拖动放大字体，向下拖动缩小"
-        className="group absolute left-0 right-0 top-0 z-10 flex h-2.5 cursor-ns-resize touch-none items-start justify-center"
-      >
-        <span className="mt-0.5 h-1 w-12 rounded-full bg-slate-300/80 transition group-hover:bg-brand-500 dark:bg-white/20 dark:group-hover:bg-brand-400" />
-      </div>
+      {expanded && (
+        <div
+          onPointerDown={(e) => startGesture(e, "resize-top")}
+          title="向上拖动增高面板，向下拖动缩小"
+          className="group absolute left-0 right-0 top-0 z-10 flex h-2.5 cursor-ns-resize touch-none items-start justify-center"
+        >
+          <span className="mt-0.5 h-1 w-12 rounded-full bg-slate-300/80 transition group-hover:bg-brand-500 dark:bg-white/20 dark:group-hover:bg-brand-400" />
+        </div>
+      )}
 
       {expanded && (
-        // 外层是**不受缩放影响**的滚动容器，内层才套 zoom：
-        // zoom 套在 flex-1 元素上会让它的盒尺寸也一起放大，面板会被撑破。
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <div style={{ zoom: fontScale }} className="p-4">
+        <div ref={logBoxRef} className="min-h-0 flex-1 overflow-y-auto">
+          <div className="flex min-h-full flex-col p-4">
+          {view === "timeline" && streamingModels.length > 0 && (
+            <section aria-label="模型输出（流式）" className="mb-3 shrink-0 space-y-2">
+              {streamingModels.map((m) => (
+                <div
+                  key={m.id}
+                  className="rounded-xl border border-sky-200 bg-sky-50 p-3 dark:border-sky-500/30 dark:bg-sky-500/15"
+                >
+                  <p className="mb-1.5 flex items-center gap-1.5 text-sm font-semibold text-sky-700 dark:text-sky-400">
+                    <Sparkles className="h-3.5 w-3.5" />
+                    模型输出（流式）· {m.title}
+                  </p>
+                  <p className="whitespace-pre-wrap text-base leading-6 text-slate-800 dark:text-stone-200">
+                    {m.text}
+                  </p>
+                </div>
+              ))}
+            </section>
+          )}
+          {view === "timeline" && runInfo.outputs && Object.keys(runInfo.outputs).length > 0 && (
+            <section aria-label="运行结果" className="mb-3 shrink-0 rounded-xl bg-emerald-50 p-3 dark:bg-emerald-500/15">
+              <p className="mb-1.5 text-sm font-semibold text-emerald-700 dark:text-emerald-400">运行结果</p>
+              <pre className="whitespace-pre-wrap break-words font-mono text-sm leading-6 text-emerald-700 dark:text-emerald-400">{JSON.stringify(runInfo.outputs, null, 2)}</pre>
+            </section>
+          )}
           {answerText && (
             <div className="mb-3 rounded-xl border border-brand-200 dark:border-brand-500/30 bg-brand-50/70 dark:bg-brand-500/15 p-3">
               <p className="mb-1.5 flex items-center gap-1.5 text-sm font-semibold text-brand-600 dark:text-brand-300">
@@ -630,7 +985,7 @@ export default function DebugPanel({ onRerun }: DebugPanelProps = {}) {
               ))}
             </div>
           ) : view === "logs" ? (
-            <div ref={logBoxRef} className="h-full max-h-64 overflow-y-auto rounded-xl bg-slate-900 p-2.5 font-mono text-sm leading-6">
+            <div className="flex-1 rounded-xl bg-slate-900 p-2.5 font-mono text-sm leading-6">
               {liveLogs.length === 0 && <p className="py-4 text-center text-slate-500 dark:text-stone-400">暂无日志（试运行时实时输出每一步打点）</p>}
               {liveLogs.map((l, i) => (
                 <div key={i} className="flex gap-2">
@@ -646,20 +1001,23 @@ export default function DebugPanel({ onRerun }: DebugPanelProps = {}) {
           ) : (
             <RunHistoryPanel workflowId={workflowId} onRerun={onRerun} />
           )}
+          </div>
         </div>
       )}
 
       {/* 右下角拉伸把手 */}
-      <div
-        onPointerDown={(e) => startGesture(e, "resize")}
-        title="拖动调整面板大小"
-        className="absolute bottom-0 right-0 flex h-5 w-5 cursor-nwse-resize touch-none items-end justify-end p-1 text-slate-300 transition hover:text-brand-500 dark:text-stone-600 dark:hover:text-brand-400"
-      >
-        <svg viewBox="0 0 10 10" className="h-2.5 w-2.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
-          <path d="M9 1 1 9" />
-          <path d="M9 5 5 9" />
-        </svg>
-      </div>
+      {expanded && (
+        <div
+          onPointerDown={(e) => startGesture(e, "resize")}
+          title="拖动调整面板大小"
+          className="absolute bottom-0 right-0 flex h-5 w-5 cursor-nwse-resize touch-none items-end justify-end p-1 text-slate-300 transition hover:text-brand-500 dark:text-stone-600 dark:hover:text-brand-400"
+        >
+          <svg viewBox="0 0 10 10" className="h-2.5 w-2.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
+            <path d="M9 1 1 9" />
+            <path d="M9 5 5 9" />
+          </svg>
+        </div>
+      )}
 
       {/* 节点详情抽屉 */}
       <Dialog.Root open={selectedLogNodeId !== null} onOpenChange={(o) => !o && setSelectedLogNode(null)}>

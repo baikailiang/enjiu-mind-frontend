@@ -4,6 +4,7 @@
  * 配置面板共享控件 + 变量引用选择器（{{#node_id.var#}} 深度选择）。
  */
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Braces, ChevronDown, ChevronRight, X } from "lucide-react";
 import {
   SECRET_MASKED_CLASS,
@@ -283,14 +284,21 @@ export function IconButton({ onClick, title, children, disabled }: { onClick: ()
 }
 
 // ---------------- 变量选择器 ----------------
+/** 变量弹层的尺寸（与下面的 w-80 / max-h-80 对应）：用来算「下方放不下就向上弹」，以及右对齐时别越出视口 */
+const PICKER_W = 320;
+const PICKER_MAX_H = 336;
+
 function VarPickerPopover({
   sources,
   onPick,
   onClose,
+  style,
 }: {
   sources: UpstreamVarSource[];
   onPick: (ref: string) => void;
   onClose: () => void;
+  /** 由调用方按按钮位置算好的视口坐标（弹层是 fixed 定位，见 VarRefInput 的注释） */
+  style?: React.CSSProperties;
 }) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set(sources.slice(0, 1).map((s) => s.node_id)));
   const ref = useRef<HTMLDivElement>(null);
@@ -305,7 +313,7 @@ function VarPickerPopover({
 
   if (!sources.length) {
     return (
-      <div ref={ref} className="absolute right-0 top-9 z-50 w-64 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#241d19] p-3 text-sm text-slate-500 dark:text-stone-400 shadow-warm-lg">
+      <div ref={ref} style={style} className="fixed z-[60] w-64 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#241d19] p-3 text-sm text-slate-500 dark:text-stone-400 shadow-warm-lg">
         <p className="font-medium text-slate-600 dark:text-stone-300">暂无可用变量</p>
         <p className="mt-1 leading-5">先从上游节点连线到当前节点，即可引用它们的输出。</p>
       </div>
@@ -313,7 +321,7 @@ function VarPickerPopover({
   }
 
   return (
-    <div ref={ref} className="absolute right-0 top-8 z-50 max-h-80 w-80 overflow-y-auto rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#241d19] p-1.5 shadow-warm-lg">
+    <div ref={ref} style={style} className="fixed z-[60] max-h-80 w-80 overflow-y-auto rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#241d19] p-1.5 shadow-warm-lg">
       {sources.map((src) => (
         <div key={src.node_id}>
           <button
@@ -382,30 +390,73 @@ export function VarRefInput({
   mono?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  /** 弹层坐标（视口坐标）。配置抽屉主体是 overflow-y-auto，弹层若用 absolute 挂在里面会被裁掉 ——
+   *  左值/右值那种「按钮贴着抽屉右缘」的字段，弹层向左伸出去的那 88px 直接看不见（实测）。
+   *  所以改成 createPortal 到 body + position: fixed，坐标按按钮 getBoundingClientRect 现算；
+   *  与 model-select.tsx 的模型下拉同一套打法。 */
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  const btnRef = useRef<HTMLButtonElement>(null);
+
+  /** 贴着按钮右缘显示；下方放不下就向上弹（弹层高度按源码里的 max-h-80 估） */
+  const openPicker = () => {
+    const r = btnRef.current?.getBoundingClientRect();
+    if (!r) return;
+    const below = window.innerHeight - r.bottom;
+    const top = below < PICKER_MAX_H + 12 ? Math.max(8, r.top - PICKER_MAX_H - 8) : r.bottom + 6;
+    const left = Math.max(8, Math.min(r.right - PICKER_W, window.innerWidth - PICKER_W - 8));
+    setPos({ top, left });
+    setOpen(true);
+  };
+
+  // 弹层是 fixed 定位：抽屉一滚就与按钮脱位（改窗口大小同理），直接关掉最省事
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setOpen(false);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [open]);
+
   const picker = (
     <div className="relative">
       <button
+        ref={btnRef}
         type="button"
         title="插入上游变量（多行输入框内按 / 也可唤起）"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => (open ? setOpen(false) : openPicker())}
         className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-500 transition hover:border-brand-300 hover:bg-brand-50 hover:text-brand-600 dark:border-white/10 dark:text-stone-400 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15 dark:hover:text-brand-300"
       >
         <Braces className="h-4 w-4" />
       </button>
-      {open && <VarPickerPopover sources={sources} onPick={(ref) => onChange(value ? `${value}${ref}` : ref)} onClose={() => setOpen(false)} />}
+      {open &&
+        pos &&
+        createPortal(
+          <VarPickerPopover
+            sources={sources}
+            onPick={(ref) => onChange(value ? `${value}${ref}` : ref)}
+            onClose={() => setOpen(false)}
+            style={{ top: pos.top, left: pos.left }}
+          />,
+          document.body,
+        )}
     </div>
   );
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "/" && !open) {
       e.preventDefault(); // 不落斜杠，直接唤起变量树
-      setOpen(true);
+      openPicker();
     }
   };
 
   return (
     <div className="flex items-start gap-1.5">
-      <div className="flex-1" onKeyDown={handleKeyDown}>
+      {/* min-w-0 必须有：flex 项默认 min-width:auto，会被内部 <input> 的 min-content 撑住不让缩，
+          窄面板（如右侧配置抽屉）里整行就会横向溢出、出现横向滚动条 */}
+      <div className="min-w-0 flex-1" onKeyDown={handleKeyDown}>
         {multiline ? (
           <TextArea value={value} onChange={onChange} rows={rows} placeholder={placeholder} mono={mono} />
         ) : (
@@ -441,7 +492,7 @@ export function NamedValueRow({
         placeholder="变量名"
         onChange={(e) => onChange({ ...item, name: e.target.value })}
       />
-      <div className="flex-1">
+      <div className="min-w-0 flex-1">
         <VarRefInput value={item.value} onChange={(v) => onChange({ ...item, value: v })} sources={sources} placeholder={valuePlaceholder} />
       </div>
       <IconButton onClick={onRemove} title="删除">
@@ -475,14 +526,18 @@ export function KeyValueRow({
     <div>
       <div className="flex items-center gap-1.5">
         <input
-          className={`${inputClass} w-28 shrink-0`}
+          /* !w-28 的「!」不能省：inputClass 里带 w-full，而 w-full 与 w-28 是同一属性，
+             Tailwind 生成 CSS 的先后顺序决定谁赢（实测 w-full 赢）→ Key 框会撑满整行，
+             把值那一列挤成 0 宽、整行横向溢出（配置抽屉里就必须左右拖着才能看全）。
+             加 ! 让宽度确实是 7rem。 */
+          className={`${inputClass} !w-28 shrink-0`}
           autoComplete="off"
           data-form-type="other"
           value={item.key}
           placeholder={keyPlaceholder}
           onChange={(e) => onChange({ ...item, key: e.target.value })}
         />
-        <div className="flex-1">
+        <div className="min-w-0 flex-1">
           <VarRefInput value={item.value} onChange={(v) => onChange({ ...item, value: v })} sources={sources} />
         </div>
         <IconButton onClick={onRemove} title="删除">

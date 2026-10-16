@@ -13,7 +13,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { CircleAlert, CircleCheck, FlaskConical, Loader2, X } from "lucide-react";
 import { useMemo, useState } from "react";
-import { useWorkflowStore } from "@/components/workflow/store";
+import { GLOBAL_VAR_NAMESPACE, globalVariablesOf, useWorkflowStore } from "@/components/workflow/store";
 import { isNodeConfigured, nodeMeta, START_TRIGGER_OPTIONS, startTriggerOf } from "@/components/workflow/constants";
 import { HINT_FONT, HINT_TONE } from "@/components/workflow/controls";
 import { nodeOutputVariables } from "@/components/workflow/dsl-vars";
@@ -63,8 +63,28 @@ const PANEL_MAP: Partial<Record<WorkflowNodeType, React.ComponentType<import("@/
 export function useUpstreamSources(nodeId: string | null): UpstreamVarSource[] {
   const nodes = useWorkflowStore((s) => s.nodes);
   const edges = useWorkflowStore((s) => s.edges);
+  // 全局变量也存在 `features.global_variables` 里，必须一起订阅 —— 声明改动后
+  // 选择器要立刻能看到（订阅 features 而不是派生结果：派生结果每次都是新数组，
+  // zustand v5 比引用会判定「一直在变」，见 panels.tsx 里那段踩坑说明）
+  const features = useWorkflowStore((s) => s.features);
   return useMemo(() => {
-    if (!nodeId) return [];
+    // 全局变量与连线无关（任何节点都能读），单独作为一组放在**最前面**。
+    // 放首位还有个实际好处：选择器默认展开第一组，点开就能直接看到它。
+    const globals = globalVariablesOf(features);
+    const globalSource: UpstreamVarSource[] = globals.length
+      ? [{
+          node_id: GLOBAL_VAR_NAMESPACE,
+          title: "全局变量",
+          variables: globals.map((v) => ({
+            name: v.name,
+            type: v.type,
+            description: v.description,
+          })),
+          is_global: true,
+        }]
+      : [];
+
+    if (!nodeId) return globalSource;
     const ancestors = new Set<string>();
     const stack = edges.filter((e) => e.target === nodeId).map((e) => e.source);
     while (stack.length) {
@@ -73,7 +93,7 @@ export function useUpstreamSources(nodeId: string | null): UpstreamVarSource[] {
       ancestors.add(cur);
       for (const e of edges) if (e.target === cur) stack.push(e.source);
     }
-    return [...ancestors]
+    const upstream = [...ancestors]
       .map((id) => nodes.find((n) => n.id === id))
       .filter((n): n is NonNullable<typeof n> => Boolean(n))
       .map((n) => ({
@@ -82,7 +102,8 @@ export function useUpstreamSources(nodeId: string | null): UpstreamVarSource[] {
         type: n.data.nodeType,
         variables: nodeOutputVariables(n.data.nodeType, n.data.data),
       }));
-  }, [nodes, edges, nodeId]);
+    return [...globalSource, ...upstream];
+  }, [nodes, edges, features, nodeId]);
 }
 
 export default function ConfigDrawer() {
@@ -92,6 +113,8 @@ export default function ConfigDrawer() {
   const nodes = useWorkflowStore((s) => s.nodes);
   const updateNodeData = useWorkflowStore((s) => s.updateNodeData);
   const renameNode = useWorkflowStore((s) => s.renameNode);
+  // 试跑要带上图级配置（全局变量声明），否则赋值节点 / 引用全局变量的节点试跑必失败
+  const features = useWorkflowStore((s) => s.features);
   const sources = useUpstreamSources(selectedNodeId);
 
   const node = nodes.find((n) => n.id === selectedNodeId);
@@ -118,6 +141,10 @@ export default function ConfigDrawer() {
         node_type: node.data.nodeType,
         data: node.data.data,
         inputs: Object.keys(pool).length ? { pool } : {},
+        // 把图级配置一起带上：试跑是后端临时造的单节点图，不带声明的话
+        // 「变量赋值」节点必失败（目标变量未声明），引用 {{#_global.x#}} 的节点
+        // 也会报变量不存在 —— 而这两件事在整图运行里都正常。
+        features,
       });
       setTestResult(result);
     } catch (err) {

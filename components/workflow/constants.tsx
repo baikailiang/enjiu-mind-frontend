@@ -80,6 +80,9 @@ export const NODE_TYPE_LIST: NodeTypeMeta[] = [
       temperature: 0.7,
       max_tokens: 1024,
       stream: true,
+      // 默认开：这个开关就是把模型生成内容推给「最终用户」的通道（answer / 流式）。
+      // 工作流基本都是给人用的，默认打开更符合预期；不需要的（纯内部处理链）手动关掉即可。
+      reply_to_user: true,
       timeout: 120,
     }),
   },
