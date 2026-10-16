@@ -70,8 +70,11 @@ export const NODE_TYPE_LIST: NodeTypeMeta[] = [
     headerClass: "bg-violet-50 dark:bg-violet-500/15 text-violet-700 dark:text-violet-400 border-violet-200 dark:border-violet-500/30",
     iconClass: "bg-violet-100 dark:bg-violet-500/15 text-violet-600 dark:text-violet-400",
     defaultData: () => ({
-      provider: "qwen",
-      model: "qwen-plus",
+      // 模型不再预填占位值（qwen/qwen-plus）：预填值不在模型中心会让配置面板
+      // 一打开就显示「不在模型中心」的警告。留空 → 面板显示引导文案，
+      // 由用户从下拉框显式选择模型中心的模型
+      provider: "",
+      model: "",
       system_prompt: "你是一个乐于助人的助手。",
       prompt: "",
       temperature: 0.7,

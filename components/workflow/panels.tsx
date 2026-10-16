@@ -3,7 +3,7 @@
 /**
  * 各节点类型的配置面板（在右侧 Drawer 中展示）。
  */
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { ChevronRight, Plus, X } from "lucide-react";
 import type { UpstreamVarSource } from "@/types/workflow";
@@ -273,18 +273,24 @@ export function LlmPanel({ data, onChange, sources }: PanelProps) {
       </Section>
       <Section title="提示词">
         <div>
-          <Label>System Prompt</Label>
-          <VarRefInput multiline value={String(d.system_prompt || "")} onChange={(system_prompt) => onChange({ system_prompt })} sources={sources} rows={3} />
+          <Label hint="设定模型的角色与行为约束">System Prompt</Label>
+          <VarRefInput multiline value={String(d.system_prompt || "")} onChange={(system_prompt) => onChange({ system_prompt })} sources={sources} rows={6} />
         </div>
         <div>
           <Label hint="点 {x} 插入上游变量，或按 / 唤起">User Prompt</Label>
-          <VarRefInput multiline value={String(d.prompt || "")} onChange={(prompt) => onChange({ prompt })} sources={sources} rows={4} />
+          <VarRefInput multiline value={String(d.prompt || "")} onChange={(prompt) => onChange({ prompt })} sources={sources} rows={8} />
         </div>
       </Section>
       <Section title="生成参数">
-      <div className="grid grid-cols-3 gap-2">
-        <div>
-          <Label>温度 {String(d.temperature ?? 0.7)}</Label>
+      <div className="space-y-3">
+        {/* 温度：独立卡片，当前值以徽标实时跟随滑杆 */}
+        <div className="rounded-xl border border-slate-200 p-3 dark:border-white/10">
+          <div className="flex items-center justify-between">
+            <Label hint="越低越精确稳定，越高越发散有创造性">温度</Label>
+            <span className="rounded-lg bg-brand-50 px-2 py-0.5 text-sm font-semibold tabular-nums text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">
+              {Number(d.temperature ?? 0.7).toFixed(1)}
+            </span>
+          </div>
           <input
             type="range"
             min={0}
@@ -292,19 +298,28 @@ export function LlmPanel({ data, onChange, sources }: PanelProps) {
             step={0.1}
             value={Number(d.temperature ?? 0.7)}
             onChange={(e) => onChange({ temperature: Number(e.target.value) })}
-            className="w-full accent-brand-600 dark:accent-brand-500"
+            className="mt-2.5 w-full accent-brand-600 dark:accent-brand-500"
           />
+          <div className="mt-1 flex justify-between text-xs text-slate-400 dark:text-stone-500">
+            <span>精确</span>
+            <span>平衡</span>
+            <span>发散</span>
+          </div>
         </div>
-        <div>
-          <Label>Max Tokens</Label>
-          <TextInput type="number" value={String(d.max_tokens ?? "")} onChange={(v) => onChange({ max_tokens: Number(v) || undefined })} />
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <Label hint="留空使用默认值（1024）">Max Tokens</Label>
+            <TextInput type="number" value={String(d.max_tokens ?? "")} onChange={(v) => onChange({ max_tokens: Number(v) || undefined })} />
+          </div>
+          <div>
+            <Label>超时(秒)</Label>
+            <TextInput type="number" value={String(d.timeout ?? 120)} onChange={(v) => onChange({ timeout: Number(v) || 120 })} />
+          </div>
         </div>
-        <div>
-          <Label>超时(秒)</Label>
-          <TextInput type="number" value={String(d.timeout ?? 120)} onChange={(v) => onChange({ timeout: Number(v) || 120 })} />
+        <div className="rounded-xl border border-slate-200 px-3 py-2.5 dark:border-white/10">
+          <Switch checked={d.stream !== false} onChange={(stream) => onChange({ stream })} label="流式输出（调试时逐字显示）" />
         </div>
       </div>
-      <Switch checked={d.stream !== false} onChange={(stream) => onChange({ stream })} label="流式输出（调试时逐字显示）" />
       </Section>
       <ContinueOnError data={data} onChange={onChange} />
     </div>
@@ -738,9 +753,34 @@ export function AssignerPanel({ data, onChange, sources }: PanelProps) {
   // 已声明的全局变量（features.global_variables）。后端会校验 target 必须是其中之一，
   // 这里能列出来就别让用户手打名字——打错了要到运行时才报
   // VARIABLE_ASSIGN_TARGET_NOT_DECLARED。
-  const declared = useWorkflowStore((s) => globalVariablesOf(s.features));
+  //
+  // ⚠️ 必须「先订阅 features（引用稳定）+ useMemo 派生列表」，不能写成
+  // `useWorkflowStore((s) => globalVariablesOf(s.features))`：后者每次调用都返回
+  // **新数组**，而 zustand v5 用 useSyncExternalStore 直接比对快照引用，新引用永远
+  // 「不相等」→ 渲染时发现快照变了 → 再渲染，于是拖入变量赋值节点就炸
+  // 「Maximum update depth exceeded」。回归见 config-drawer.test.tsx。
+  const features = useWorkflowStore((s) => s.features);
+  const declared = useMemo(() => globalVariablesOf(features), [features]);
   const setGlobalVarsOpen = useWorkflowStore((s) => s.setGlobalVarsOpen);
   const target = String(data.target || "");
+
+  // 「值」的选择器里要**排掉目标变量自己**：读自己语法上合法，但实际几乎总是误操作 ——
+  // overwrite 选自己 = 值不变（白写一次），append 选自己 = 数字翻倍 / 字符串自我拼接，
+  // 而且**运行时不报错**，静默把数据搞乱；界面上也没法区分「我要写的那个变量」和
+  // 「我能读的变量」。只过滤全局变量那一组：上游节点输出里的同名变量是另一回事
+  // （引用写法不同：{{#code_1.counter#}}）。
+  // 过滤后这一组空了就整组不显示，免得出现「全局变量 0 项」的空壳。
+  const valueSources = useMemo(
+    () =>
+      sources
+        .map((s) =>
+          s.is_global
+            ? { ...s, variables: s.variables.filter((v) => v.name !== target) }
+            : s
+        )
+        .filter((s) => !s.is_global || s.variables.length > 0),
+    [sources, target]
+  );
   return (
     <div className="space-y-3">
       {declared.length > 0 ? (
@@ -764,7 +804,7 @@ export function AssignerPanel({ data, onChange, sources }: PanelProps) {
             ]}
           />
         ) : (
-          <TextInput value={target} onChange={(v) => onChange({ target: v })} mono placeholder="counter" />
+          <TextInput value={target} onChange={(v) => onChange({ target: v })} mono placeholder="英文变量名" />
         )}
       </div>
       <button
@@ -789,7 +829,7 @@ export function AssignerPanel({ data, onChange, sources }: PanelProps) {
       {data.action !== "clear" && (
         <div>
           <Label>值</Label>
-          <VarRefInput value={String(data.value ?? "")} onChange={(value) => onChange({ value })} sources={sources} />
+          <VarRefInput value={String(data.value ?? "")} onChange={(value) => onChange({ value })} sources={valueSources} />
         </div>
       )}
     </div>

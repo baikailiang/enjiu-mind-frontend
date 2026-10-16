@@ -202,13 +202,21 @@ export function Select({
   value,
   onChange,
   options,
+  placeholder,
 }: {
   value: string;
   onChange: (v: string) => void;
   options: { value: string; label: string }[];
+  /** value 为空串时显示的占位项（禁用且不可选中） */
+  placeholder?: string;
 }) {
   return (
     <select className={inputClass} value={value} onChange={(e) => onChange(e.target.value)}>
+      {placeholder ? (
+        <option value="" disabled hidden>
+          {placeholder}
+        </option>
+      ) : null}
       {options.map((o) => (
         <option key={o.value} value={o.value}>
           {o.label}
@@ -322,6 +330,10 @@ function VarPickerPopover({
           >
             {expanded.has(src.node_id) ? <ChevronDown className="h-3 w-3 text-slate-400 dark:text-stone-500" /> : <ChevronRight className="h-3 w-3 text-slate-400 dark:text-stone-500" />}
             <span className="flex-1 truncate">{src.title}</span>
+            {/* 全局变量不是画布节点，标一下「运行时」，免得用户去画布上找一个不存在的节点 */}
+            {src.is_global && (
+              <span className={`${HINT_FONT} ${HINT_TONE.meta}`}>运行时</span>
+            )}
             <span className={`${HINT_FONT} ${HINT_TONE.meta}`}>{src.variables.length} 项</span>
           </button>
           {expanded.has(src.node_id) && (
