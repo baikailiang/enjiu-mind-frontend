@@ -1349,7 +1349,7 @@ export function UserManagement() {
               设置模型角色
             </DialogTitle>
             <DialogDescription>
-              给「{modelRoleTarget?.username}」指定模型权限。"模型角色"只影响模型，不影响知识库。
+              给「{modelRoleTarget?.username}」指定模型权限。「模型角色」只影响模型，不影响知识库。
             </DialogDescription>
           </DialogHeader>
           <Select value={modelRolePick} onValueChange={setModelRolePick}>

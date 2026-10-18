@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import {
   AlertCircle,
   Boxes,
@@ -257,10 +258,45 @@ function VendorPanel({
 
 // ── 页面 ────────────────────────────────────────────────────────────────────
 
+/** 三类用途的标识，与后端 model_catalog 的 value 一致（顺序即页签顺序） */
+const MODEL_TYPES: ModelType[] = ["embedding", "llm", "vlm"];
+
+/** `?type=` 认得出就返回，缺失或拼错返回 null（调用方自己决定回落成什么） */
+function toModelType(value: string | null): ModelType | null {
+  return MODEL_TYPES.includes(value as ModelType) ? (value as ModelType) : null;
+}
+
+/**
+ * 地址栏里的 `?type=`，让页面外部能直接落到指定页签。
+ *
+ * 工作台的「平台就绪」里，深度思考 / 向量模型 / 视觉理解三行各自链到这里，
+ * 点哪一行就该停在哪个页签上 —— 全都落在默认的向量模型，等于没跳。
+ *
+ * 认的是 `useSearchParams()` 的值，而不是 `window.location`：路由切换时
+ * 前者先更新、后者滞后（点侧栏「模型中心」那一刻，地址栏已经清空了，
+ * `window.location.search` 还留着上一个页签的参数，照它判断就会留在原地）。
+ */
 export default function ModelsPage() {
+  /* `useSearchParams()` 必须包在 Suspense 里，否则 `next build` 静态预渲染
+     这一页时会直接报错。外面这层只是给构建器看的，客户端不产生额外等待 */
+  return (
+    <Suspense fallback={null}>
+      <ModelsPageContent />
+    </Suspense>
+  );
+}
+
+function ModelsPageContent() {
+  /** 地址栏里的查询串，是「页签该停在哪」的准绳 */
+  const searchParams = useSearchParams();
+  const searchKey = searchParams.toString();
+  const urlType = toModelType(searchParams.get("type"));
+
   const [catalog, setCatalog] = useState<ModelCatalog | null>(null);
   const [models, setModels] = useState<AiModel[]>([]);
-  const [activeType, setActiveType] = useState<ModelType>("embedding");
+  const [activeType, setActiveType] = useState<ModelType>(urlType ?? "embedding");
+  /** 上一次对齐过的查询串，用来认出「地址栏换了」这件事 */
+  const [syncedKey, setSyncedKey] = useState(searchKey);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState<number | null>(null);
@@ -285,6 +321,25 @@ export default function ModelsPage() {
       alive = false;
     };
   }, []);
+
+  /**
+   * 页签跟着地址栏走。
+   *
+   * 三种进入方式都要落在对的页签上：
+   * - 硬刷新 / 直接粘链接：上面的初始值就读到了；
+   * - 从工作台点「深度思考 / 视觉理解」：这个组件是在路由切过去之后才挂载的，
+   *   初始值同样读得到；
+   * - 从 `?type=vlm` 点侧栏「模型中心」：同一条路由只换了查询串，组件不重建，
+   *   靠下面这段认出地址栏变了，并回落到默认的向量模型 —— 否则地址栏已经
+   *   清干净了，视图还停在视觉理解，刷新一下又跳回去，两边对不上。
+   *
+   * 校正放在渲染期（而不是 `useEffect`）：这一帧直接算出正确页签，不会先画出
+   * 错的那个再改，点侧栏时看不到闪一下。
+   */
+  if (searchKey !== syncedKey) {
+    setSyncedKey(searchKey);
+    setActiveType(urlType ?? "embedding");
+  }
 
   const perms = useMemo(
     () => new Set(orgCtx?.model_permissions ?? []),
@@ -380,6 +435,22 @@ export default function ModelsPage() {
 
   /** 一级就是厂商 */
   const vendorGroups = useMemo(() => groupByVendor(visibleModels), [groupByVendor, visibleModels]);
+
+  /**
+   * 切页签，并把选择写回地址栏。
+   *
+   * 写回是为了「刷新 / 复制链接 / 从工作台再进来」都停在同一个页签；
+   * 用 `history.replaceState` 而不是 `router.replace`：换页签只是换本地视图，
+   * 没必要为它走一次路由渲染。Next 14.1 起原生 History API 与路由是打通的，
+   * 这样改地址栏同样会同步到路由状态。它只替换当前记录，不新增历史条目。
+   */
+  function selectType(next: ModelType) {
+    setActiveType(next);
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    url.searchParams.set("type", next);
+    window.history.replaceState(null, "", url.toString());
+  }
 
   async function handleSetDefault(model: AiModel) {
     setBusyId(model.id);
@@ -510,7 +581,7 @@ export default function ModelsPage() {
               <button
                 key={type.value}
                 type="button"
-                onClick={() => setActiveType(type.value)}
+                onClick={() => selectType(type.value)}
                 className={cn(
                   "flex shrink-0 items-center gap-2 rounded-xl border px-4 py-2.5 text-sm transition-all duration-200",
                   active

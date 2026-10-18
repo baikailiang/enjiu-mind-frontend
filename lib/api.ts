@@ -83,10 +83,24 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     if (token) finalHeaders["Authorization"] = `Bearer ${token}`;
   }
 
-  const res = await fetch(`${API_BASE_URL}${API_PREFIX}${path}`, {
-    ...rest,
-    headers: finalHeaders,
-  });
+  const url = `${API_BASE_URL}${API_PREFIX}${path}`;
+  const method = (rest.method || "GET").toUpperCase();
+
+  let res: Response;
+  try {
+    res = await fetch(url, { ...rest, headers: finalHeaders });
+  } catch (err) {
+    // fetch 只在**一个响应都没拿到**时抛 TypeError，而 message 恒为
+    // "Failed to fetch" —— 它不区分「服务没启动」「端口不对」「断网」
+    // 「被跨域策略拦下」这几种情况，等于什么都没说。
+    // 这里至少补上「方法 + 完整地址」，用户和排查者才知道是哪个请求、连的哪台机器。
+    if ((err as Error)?.name === "AbortError") throw err; // 主动取消不是错误
+    throw new ApiError(
+      `网络连接失败：${method} ${url} 没有拿到任何响应` +
+        `（浏览器原始报错：${(err as Error)?.message || "Failed to fetch"}）`,
+      0,
+    );
+  }
 
   if (!res.ok) {
     if (auth && res.status === 401 && typeof window !== "undefined") {
@@ -989,9 +1003,20 @@ export function testWorkflowNode(payload: {
 /** 导出的 DSL 文本（YAML/JSON）。文本响应不能走 request()（它固定 res.json()），单独 fetch */
 export async function exportWorkflowDSLText(id: number | string, format: "yaml" | "json"): Promise<string> {
   const token = typeof window !== "undefined" ? window.localStorage.getItem("enjiu_token") : null;
-  const res = await fetch(`${API_BASE_URL}${API_PREFIX}/workflows/${id}/export?format=${format}`, {
-    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-  });
+  const url = `${API_BASE_URL}${API_PREFIX}/workflows/${id}/export?format=${format}`;
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    });
+  } catch (err) {
+    // 同 request()：把「连不上」和「服务端拒绝」区分开，别把 TypeError 直接甩给用户
+    throw new ApiError(
+      `网络连接失败：GET ${url} 没有拿到任何响应` +
+        `（浏览器原始报错：${(err as Error)?.message || "Failed to fetch"}）`,
+      0,
+    );
+  }
   if (!res.ok) {
     throw new ApiError(`导出失败 (${res.status})`, res.status);
   }

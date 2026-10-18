@@ -67,6 +67,105 @@ function branchHandlesOf(node: WfNode): string[] {
   return [...handles].sort();
 }
 
+export interface GraphWarning {
+  nodeId: string;
+  title: string;
+  message: string;
+}
+
+/**
+ * 「变量聚合」节点的供线体检（保存 / 试运行 / 发布时的非阻断提醒）。
+ *
+ * 背景（真机测试实测）：引擎里「节点执行」的前提是至少一条入边被激活。条件分支
+ * 的出口线是否激活取决于运行期判断——如果聚合节点的输入**全部**来自这些出口线，
+ * 一旦分支全都没命中（典型：条件分支没连「否则」），所有分支节点被跳过，聚合
+ * 节点自己也会被跳过，下游引用到的是空值而运行仍显示成功，问题非常隐蔽。
+ *
+ * 判定口径（保守、可解释，只报「确定有风险」的图）：
+ *   安全一：至少一条入边来自「必然执行」的节点。从开始节点沿无条件连线
+ *          （sourceHandle 为空）能走到的节点必然执行——分支节点的每条出边都带
+ *          sourceHandle，所以这条传播链不会穿过分支节点，口径不会被「分支后面
+ *          的下游」污染。
+ *   安全二：存在一个条件分支节点，把它的每一个出口（含「否则」）都连到了
+ *          「能流入本聚合节点」的节点上。运行时该分支必然恰好命中一个出口，
+ *          无论命中哪个，聚合节点都能拿到至少一条激活的输入线。
+ *   两条都不满足才报警告，正常的「分支全覆盖」画法（case→甲→聚合，否则→乙→聚合）
+ *   不会误报。
+ */
+export function aggregatorFeederWarnings(graph: GraphDSL): GraphWarning[] {
+  const warnings: GraphWarning[] = [];
+  const aggs = graph.nodes.filter((n) => n.type === "variable_aggregator");
+  if (!aggs.length) return warnings;
+
+  // 必然执行集：从开始节点沿无条件连线 BFS
+  const alwaysRuns = new Set<string>();
+  const start = graph.nodes.find((n) => n.type === "start");
+  if (start) {
+    alwaysRuns.add(start.id);
+    const queue = [start.id];
+    while (queue.length) {
+      const cur = queue.shift()!;
+      for (const e of graph.edges) {
+        if (e.source === cur && e.sourceHandle == null && !alwaysRuns.has(e.target)) {
+          alwaysRuns.add(e.target);
+          queue.push(e.target);
+        }
+      }
+    }
+  }
+
+  for (const agg of aggs) {
+    const inEdges = graph.edges.filter((e) => e.target === agg.id);
+    if (!inEdges.length) continue; // 完全没连线的由「未配置聚合变量」提示负责
+    if (inEdges.some((e) => alwaysRuns.has(e.source))) continue;
+
+    // 能流入本节点的节点集：从本节点沿无条件连线反向 BFS
+    const flowsIn = new Set<string>([agg.id]);
+    const queue = [agg.id];
+    while (queue.length) {
+      const cur = queue.shift()!;
+      for (const e of graph.edges) {
+        if (e.target === cur && e.sourceHandle == null && !flowsIn.has(e.source)) {
+          flowsIn.add(e.source);
+          queue.push(e.source);
+        }
+      }
+    }
+
+    // 某个分支节点的所有出口都指向「能流入本节点」→ 必有输入线激活
+    let covered = false;
+    for (const src of graph.nodes) {
+      if (!BRANCH_NODE_TYPES.has(src.type)) continue;
+      const handles = branchHandlesOf(src);
+      const byHandle = new Map<string, string>();
+      for (const e of graph.edges) {
+        if (e.source === src.id) byHandle.set(e.sourceHandle ?? "", e.target);
+      }
+      if (handles.every((h) => {
+        const t = byHandle.get(h);
+        return t != null && flowsIn.has(t);
+      })) {
+        covered = true;
+        break;
+      }
+    }
+    if (covered) continue;
+
+    const label = agg.title || agg.id;
+    warnings.push({
+      nodeId: agg.id,
+      title: "条件不满足时，「变量聚合」不会有结果",
+      message:
+        `「${label}」的所有输入都连在条件分支后面。如果用户输入不满足任何条件，所有分支都不会执行，` +
+        "这里和最终回复都会是空的，而且不会报错。\n" +
+        "改法任选其一：\n" +
+        "① 给条件分支加一条「否则」连线，连到本节点；\n" +
+        "② 或从「开始」接一个「模板转换」节点，写上一句默认回复，再连到本节点。",
+    });
+  }
+  return warnings;
+}
+
 /** 轻量结构校验（提交后端前的前置反馈；权威校验在后端 parse_graph） */
 export function validateGraph(graph: GraphDSL): string[] {
   const errors: string[] = [];

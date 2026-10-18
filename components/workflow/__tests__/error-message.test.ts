@@ -77,4 +77,62 @@ describe("describeWorkflowError", () => {
     expect(describeWorkflowError("画布为空，请先添加节点").title).toContain("空");
     expect(describeWorkflowError("存在循环依赖，请检查连线").title).toBe("连线形成了环");
   });
+
+  // ---- 网络层：原文最没用、最需要翻译的一类 ----
+  // 用户反馈：「只报错 Failed to fetch，这报错内容是什么意思？看见这个也没法知道要怎么调整」
+  describe("网络层失败", () => {
+    it("裸的 Failed to fetch 也要说清是什么、怎么查", () => {
+      const r = describeWorkflowError("Failed to fetch");
+
+      expect(r.title).toBe("没能连上服务器");
+      // 必须解释这句话的含义，而不是把英文原样丢回去
+      expect(r.detail).toContain("没有拿到任何响应");
+      // 兜底那句「按上面的提示调整」在这里毫无意义，不能出现
+      expect(r.hint).not.toContain("按上面的提示调整");
+      expect(r.hint).toContain("确认后端服务在运行");
+      // 要让用户知道这不是自己配置错了
+      expect(r.hint).toContain("不是工作流配置的问题");
+    });
+
+    it("带地址时把方法、地址和探活地址都点出来", () => {
+      const r = describeWorkflowError(
+        "网络连接失败：PATCH http://localhost:8000/api/v1/workflows/23 没有拿到任何响应（浏览器原始报错：Failed to fetch）"
+      );
+
+      expect(r.detail).toContain("PATCH http://localhost:8000/api/v1/workflows/23");
+      expect(r.hint).toContain("http://localhost:8000/docs");
+    });
+
+    it("各浏览器/封装层的不同措辞都认得", () => {
+      for (const raw of ["NetworkError when attempting to fetch resource.", "Load failed", "fetch failed"]) {
+        expect(describeWorkflowError(raw).title).toBe("没能连上服务器");
+      }
+    });
+
+    it("超时单独一条，和连不上区分开", () => {
+      expect(describeWorkflowError("请求超时").title).toBe("请求超时了");
+      expect(describeWorkflowError("connect ETIMEDOUT").title).toBe("请求超时了");
+    });
+  });
+
+  // ---- 响应不是 JSON 时前端只剩状态码，也得翻成人话 ----
+  describe("HTTP 状态码", () => {
+    it("5xx 明确告诉用户不是自己的配置问题", () => {
+      const r = describeWorkflowError("请求失败 (500)");
+      expect(r.title).toBe("服务端出错了");
+      expect(r.detail).toContain("不是你的配置问题");
+    });
+
+    it("403 / 404 / 409 各有可执行的说法", () => {
+      expect(describeWorkflowError("请求失败 (403)").title).toContain("没有权限");
+      expect(describeWorkflowError("请求失败 (404)").title).toContain("找不到");
+      expect(describeWorkflowError("请求失败 (409)").title).toContain("冲突");
+    });
+
+    it("节点调外部接口失败时，不能被说成「我们的服务端出错」", () => {
+      // 后端 HTTP 节点执行失败的原文，冒号是全角、也没有状态码括号
+      const r = describeWorkflowError("HTTP 请求失败：Connection refused");
+      expect(r.title).not.toBe("服务端出错了");
+    });
+  });
 });

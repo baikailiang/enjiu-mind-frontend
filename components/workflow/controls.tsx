@@ -5,7 +5,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Braces, ChevronDown, ChevronRight, X } from "lucide-react";
+import { Braces, Check, ChevronDown, ChevronRight, Copy, X } from "lucide-react";
 import {
   SECRET_MASKED_CLASS,
   SecretRevealButton,
@@ -67,7 +67,7 @@ export function HintText({
   return <span className={`${HINT_FONT} ${HINT_TONE[tone]} ${className}`}>{children}</span>;
 }
 
-export function Label({ children, hint }: { children: React.ReactNode; hint?: string }) {
+export function Label({ children, hint }: { children: React.ReactNode; hint?: React.ReactNode }) {
   return (
     <label className="mb-1.5 block text-sm font-medium text-slate-600 dark:text-stone-300">
       {children}
@@ -288,17 +288,97 @@ export function IconButton({ onClick, title, children, disabled }: { onClick: ()
 const PICKER_W = 320;
 const PICKER_MAX_H = 336;
 
+/**
+ * 「已插入变量」的配色。
+ *
+ * 同一个变量（同一个 ref）始终同色 —— 插两次也是同色，一眼能认出「这是同一个」；
+ * 不同变量按首次出现的顺序取色，超过 6 个循环。色相拉开（陶土 / 蓝 / 绿 / 紫 / 粉 / 琥珀），
+ * 在浅色和深色底上都能分辨，也不和旁边的品牌橙撞成一片。
+ */
+const TOKEN_TONES = [
+  "bg-brand-50 text-brand-700 ring-brand-200 dark:bg-brand-500/15 dark:text-brand-300 dark:ring-brand-500/30",
+  "bg-sky-50 text-sky-700 ring-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:ring-sky-500/30",
+  "bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-500/30",
+  "bg-violet-50 text-violet-700 ring-violet-200 dark:bg-violet-500/15 dark:text-violet-300 dark:ring-violet-500/30",
+  "bg-pink-50 text-pink-700 ring-pink-200 dark:bg-pink-500/15 dark:text-pink-300 dark:ring-pink-500/30",
+  "bg-amber-50 text-amber-700 ring-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-500/30",
+] as const;
+
+/**
+ * 弹层顶部的「已插入变量」管理区。
+ *
+ * 原来这块是输入框下方常驻的一行标签，会把同一行的其它控件顶得高低不齐
+ * （模板变量那行的「变量名」输入框就被挤到下面去了）。挪进弹层后，输入框高度恒定，
+ * 行内所有控件自然齐平；按钮上的角标负责「已插入几个」的即时反馈。
+ *
+ * 单独抽出来是因为「上游连线已断、但输入框里还留着引用」时也要能删 ——
+ * 那种情况下弹层走的是「暂无可用变量」分支，同样得把这区显示出来。
+ */
+function InsertedTokens({
+  tokens,
+  sources,
+  onRemove,
+}: {
+  tokens: { ref: string; start: number; end: number }[];
+  sources: UpstreamVarSource[];
+  onRemove?: (index: number) => void;
+}) {
+  if (!tokens.length) return null;
+
+  /** ref → 配色下标，按首次出现顺序分配 */
+  const toneIndex = new Map<string, number>();
+  tokens.forEach((t) => {
+    if (!toneIndex.has(t.ref)) toneIndex.set(t.ref, toneIndex.size);
+  });
+
+  return (
+    <div className="mb-1 rounded-lg border border-slate-100 bg-slate-50/70 p-1.5 dark:border-white/10 dark:bg-white/5">
+      <div className="flex items-center justify-between px-1 pb-1.5">
+        <span className={`${HINT_FONT} ${HINT_TONE.meta}`}>已插入 {tokens.length} 个变量</span>
+        <span className={`${HINT_FONT} ${HINT_TONE.meta}`}>点 × 删除</span>
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        {tokens.map((t, i) => (
+          <span
+            key={`${t.ref}-${t.start}`}
+            className={`inline-flex max-w-full items-center gap-1 rounded-md px-2 py-1 text-[13px] font-medium ring-1 ${
+              TOKEN_TONES[(toneIndex.get(t.ref) ?? 0) % TOKEN_TONES.length]
+            }`}
+          >
+            <span className="max-w-44 truncate" title={t.ref}>
+              {varFriendlyName(t.ref, sources)}
+            </span>
+            <button
+              type="button"
+              title="删除这个变量"
+              className="ml-0.5 shrink-0 rounded p-0.5 opacity-60 transition hover:bg-black/5 hover:opacity-100 dark:hover:bg-white/15"
+              onClick={() => onRemove?.(i)}
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function VarPickerPopover({
   sources,
   onPick,
   onClose,
   style,
+  tokens = [],
+  onRemove,
 }: {
   sources: UpstreamVarSource[];
   onPick: (ref: string) => void;
   onClose: () => void;
   /** 由调用方按按钮位置算好的视口坐标（弹层是 fixed 定位，见 VarRefInput 的注释） */
   style?: React.CSSProperties;
+  /** 输入框里已有的变量（含位置），用于弹层顶部「已插入」管理区 */
+  tokens?: { ref: string; start: number; end: number }[];
+  onRemove?: (index: number) => void;
 }) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set(sources.slice(0, 1).map((s) => s.node_id)));
   const ref = useRef<HTMLDivElement>(null);
@@ -313,15 +393,20 @@ function VarPickerPopover({
 
   if (!sources.length) {
     return (
-      <div ref={ref} style={style} className="fixed z-[60] w-64 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#241d19] p-3 text-sm text-slate-500 dark:text-stone-400 shadow-warm-lg">
-        <p className="font-medium text-slate-600 dark:text-stone-300">暂无可用变量</p>
-        <p className="mt-1 leading-5">先从上游节点连线到当前节点，即可引用它们的输出。</p>
+      <div ref={ref} style={style} className="fixed z-[60] max-h-80 w-80 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 text-sm text-slate-500 shadow-warm-lg dark:border-white/10 dark:bg-[#241d19] dark:text-stone-400">
+        {/* 上游连线断了但值里还留着引用时，这里也要能删 —— 否则只能去输入框里手动圈选 */}
+        <InsertedTokens tokens={tokens} sources={sources} onRemove={onRemove} />
+        <div className="p-2">
+          <p className="font-medium text-slate-600 dark:text-stone-300">暂无可用变量</p>
+          <p className="mt-1 leading-5">先从上游节点连线到当前节点，即可引用它们的输出。</p>
+        </div>
       </div>
     );
   }
 
   return (
     <div ref={ref} style={style} className="fixed z-[60] max-h-80 w-80 overflow-y-auto rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#241d19] p-1.5 shadow-warm-lg">
+      <InsertedTokens tokens={tokens} sources={sources} onRemove={onRemove} />
       {sources.map((src) => (
         <div key={src.node_id}>
           <button
@@ -371,6 +456,204 @@ function VarPickerPopover({
   );
 }
 
+/** 变量引用 token：{{#节点.字段#}} / {{#_global.名字#}} */
+const VAR_TOKEN_RE = /\{\{#([^#{}]+)#\}\}/g;
+
+/** 解析值里所有变量引用的出现位置。同一变量出现多次各算一次——标签删除删的就是那一次 */
+function parseVarTokens(value: string): { ref: string; start: number; end: number }[] {
+  const out: { ref: string; start: number; end: number }[] = [];
+  VAR_TOKEN_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = VAR_TOKEN_RE.exec(value))) {
+    out.push({ ref: m[1].trim(), start: m.index, end: m.index + m[0].length });
+  }
+  return out;
+}
+
+/** 把引用翻译成「节点标题 · 字段」友好名，与变量选择弹框里的命名一致 */
+function varFriendlyName(ref: string, sources: UpstreamVarSource[]): string {
+  const dot = ref.indexOf(".");
+  if (dot === -1) return ref;
+  const nodeId = ref.slice(0, dot);
+  const field = ref.slice(dot + 1);
+  const src = sources.find((s) => s.node_id === nodeId);
+  return src ? `${src.title} · ${field}` : ref;
+}
+
+/** 高亮层内容：把变量 token 渲染成胶囊底色块（文字透明——真实文字由上层输入框显示） */
+function renderTokenPills(value: string): React.ReactNode[] {
+  const nodes: React.ReactNode[] = [];
+  const tokens = parseVarTokens(value);
+  let cur = 0;
+  tokens.forEach((t, i) => {
+    if (t.start > cur) nodes.push(<span key={`t${i}`}>{value.slice(cur, t.start)}</span>);
+    nodes.push(
+      <span key={`v${i}`} className="rounded bg-brand-100 px-0.5 text-transparent dark:bg-brand-500/25">
+        {value.slice(t.start, t.end)}
+      </span>,
+    );
+    cur = t.end;
+  });
+  if (cur < value.length) nodes.push(<span key="tail">{value.slice(cur)}</span>);
+  return nodes;
+}
+
+/**
+ * 带「变量胶囊高亮 + 悬浮全文」的字段本体（VarRefInput 内部用）。
+ *
+ * 高亮层垫在输入框下面，几何上完全对齐（同内边距/同字号/同字体），变量 token
+ * 的位置涂上胶囊底色；输入框文字保持可见、背景透明——这样删变量时能一眼看清
+ * 每个 {{#...#}} 的范围，不容易带错邻居。胶囊层文字透明、只留底色，避免与输入框
+ * 文字叠影。单行框内容横向溢出、多行框纵向溢出时，悬浮显示完整内容。
+ */
+function VarTokenField({
+  value,
+  onChange,
+  placeholder,
+  mono,
+  multiline,
+  rows = 3,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder?: string;
+  mono?: boolean;
+  multiline?: boolean;
+  rows?: number;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const taRef = useRef<HTMLTextAreaElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const [tip, setTip] = useState(false);
+  /** 浮层向上还是向下弹：输入框贴近抽屉顶部时向上弹会被裁掉，自动换向 */
+  const [placement, setPlacement] = useState<"top" | "bottom">("top");
+  const [copied, setCopied] = useState(false);
+
+  const syncScroll = () => {
+    const el = inputRef.current ?? taRef.current;
+    const ov = overlayRef.current;
+    if (el && ov) {
+      ov.scrollLeft = el.scrollLeft;
+      ov.scrollTop = el.scrollTop;
+    }
+  };
+  useEffect(syncScroll, [value]);
+
+  const hoverCheck = () => {
+    const el = inputRef.current ?? taRef.current;
+    if (!el) return;
+    setTip(el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1);
+    const rect = el.getBoundingClientRect();
+    const above = rect.top;
+    const below = window.innerHeight - rect.bottom;
+    setPlacement(above >= below ? "top" : "bottom");
+  };
+
+  const copyValue = async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      /* 剪贴板不可用（如非安全上下文）就静默失败，浮层本身仍可阅读 */
+    }
+  };
+
+  // 输入框背景必须透明，垫在下面的胶囊层才透得出来；文字保持可见，输入/选区/光标行为不变
+  const fieldClass = `${inputClass.replace("bg-white dark:bg-white/10", "bg-transparent dark:bg-transparent")} relative z-10 ${
+    mono ? "font-mono" : ""
+  } ${multiline ? "resize-y leading-5" : ""}`;
+
+  return (
+    <div className="relative" onMouseEnter={hoverCheck} onMouseLeave={() => setTip(false)}>
+      <div
+        ref={overlayRef}
+        aria-hidden
+        className={`pointer-events-none absolute inset-0 z-0 overflow-hidden rounded-xl border border-transparent px-3 py-2.5 text-sm text-transparent ${
+          mono ? "font-mono" : ""
+        } ${multiline ? "whitespace-pre-wrap break-words leading-5" : "whitespace-pre"}`}
+      >
+        {renderTokenPills(value)}
+      </div>
+      {multiline ? (
+        <textarea
+          ref={taRef}
+          autoComplete="off"
+          data-form-type="other"
+          className={fieldClass}
+          rows={rows}
+          value={value}
+          placeholder={placeholder}
+          onChange={(e) => onChange(e.target.value)}
+          onScroll={syncScroll}
+        />
+      ) : (
+        <input
+          ref={inputRef}
+          type="text"
+          autoComplete="off"
+          data-form-type="other"
+          className={fieldClass}
+          value={value}
+          placeholder={placeholder}
+          onChange={(e) => onChange(e.target.value)}
+          onScroll={syncScroll}
+        />
+      )}
+      {/* 内容超出可视区时，悬浮展示全文（绝对定位，不挤动布局）。
+          浮层里变量同样渲染成可见的品牌色胶囊 + 标题栏标明变量个数，并提供一键复制 */}
+      {tip && value && (
+        <div
+          className={`absolute left-0 z-30 w-max min-w-56 max-w-[440px] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-white/15 dark:bg-stone-800 ${
+            placement === "top" ? "bottom-full mb-1.5" : "top-full mt-1.5"
+          }`}
+        >
+          <div className="flex items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/70 px-3 py-1.5 dark:border-white/10 dark:bg-white/5">
+            <span className="text-[10px] font-semibold tracking-wide text-slate-500 dark:text-stone-400">
+              完整内容{parseVarTokens(value).length > 0 ? ` · ${parseVarTokens(value).length} 个变量` : ""}
+            </span>
+            <button
+              type="button"
+              onClick={() => void copyValue()}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-1.5 py-0.5 text-[10px] font-medium text-slate-500 transition hover:border-brand-300 hover:bg-brand-50 hover:text-brand-600 dark:border-white/10 dark:text-stone-400 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15 dark:hover:text-brand-300"
+            >
+              {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
+              {copied ? "已复制" : "复制"}
+            </button>
+          </div>
+          <div className="max-h-44 overflow-auto whitespace-pre-wrap px-3 py-2 text-xs leading-5 text-slate-700 [overflow-wrap:anywhere] dark:text-stone-200">
+            {(() => {
+              const tokens = parseVarTokens(value);
+              if (!tokens.length) return value;
+              const parts: React.ReactNode[] = [];
+              let cur = 0;
+              tokens.forEach((t, i) => {
+                if (t.start > cur) parts.push(<span key={`p${i}`}>{value.slice(cur, t.start)}</span>);
+                parts.push(
+                  <span
+                    key={`v${i}`}
+                    /* 必须是纯 inline：inline-block 无论里面套 inline 还是 block，基线都不等于
+                       文字基线（套 block 时取 block 底边，实测整体下沉 7px；套 overflow:hidden
+                       时取盒子底边），胶囊里的字就会和「前」「后」错开。纯 inline 与周围文字
+                       同处一个 line box，基线天然一致。代价是不能再 max-w/truncate ——
+                       变量 token 本身很短，tip 容器也有 overflow-wrap:anywhere 兜底换行 */
+                    className="mx-px rounded bg-brand-50 px-1 py-px font-mono text-[11px] text-brand-700 ring-1 ring-brand-200 dark:bg-brand-500/15 dark:text-brand-300 dark:ring-brand-500/30"
+                  >
+                    {`{{#${t.ref}#}}`}
+                  </span>,
+                );
+                cur = t.end;
+              });
+              if (cur < value.length) parts.push(<span key="tail">{value.slice(cur)}</span>);
+              return parts;
+            })()}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** 带变量选择器的输入框：点击 {x} 或在多行框内按 "/" 唤起上游变量树（MaxKB 交互对齐） */
 export function VarRefInput({
   value,
@@ -396,6 +679,17 @@ export function VarRefInput({
    *  与 model-select.tsx 的模型下拉同一套打法。 */
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
+
+  /** 当前值里的变量引用（含位置）：按钮角标、弹层里的「已插入」区都读这一份 */
+  const tokens = parseVarTokens(value);
+
+  /** 删掉第 index 个引用。按位置切片而不是按字符串替换 —— 同一个变量插两次时，
+      只有被点的那一处会消失 */
+  const removeToken = (index: number) => {
+    const t = tokens[index];
+    if (!t) return;
+    onChange(value.slice(0, t.start) + value.slice(t.end));
+  };
 
   /** 贴着按钮右缘显示；下方放不下就向上弹（弹层高度按源码里的 max-h-80 估） */
   const openPicker = () => {
@@ -425,17 +719,28 @@ export function VarRefInput({
       <button
         ref={btnRef}
         type="button"
-        title="插入上游变量（多行输入框内按 / 也可唤起）"
+        title={
+          tokens.length > 0
+            ? `已插入 ${tokens.length} 个变量，点此查看 / 删除或继续插入`
+            : "插入上游变量（多行输入框内按 / 也可唤起）"
+        }
         onClick={() => (open ? setOpen(false) : openPicker())}
-        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-500 transition hover:border-brand-300 hover:bg-brand-50 hover:text-brand-600 dark:border-white/10 dark:text-stone-400 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15 dark:hover:text-brand-300"
+        className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-500 transition hover:border-brand-300 hover:bg-brand-50 hover:text-brand-600 dark:border-white/10 dark:text-stone-400 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15 dark:hover:text-brand-300"
       >
         <Braces className="h-4 w-4" />
+        {tokens.length > 0 && (
+          <span className="pointer-events-none absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-brand-500 px-1 text-[10px] font-medium leading-none text-white ring-2 ring-white dark:ring-[#241d19]">
+            {tokens.length}
+          </span>
+        )}
       </button>
       {open &&
         pos &&
         createPortal(
           <VarPickerPopover
             sources={sources}
+            tokens={tokens}
+            onRemove={removeToken}
             onPick={(ref) => onChange(value ? `${value}${ref}` : ref)}
             onClose={() => setOpen(false)}
             style={{ top: pos.top, left: pos.left }}
@@ -457,11 +762,7 @@ export function VarRefInput({
       {/* min-w-0 必须有：flex 项默认 min-width:auto，会被内部 <input> 的 min-content 撑住不让缩，
           窄面板（如右侧配置抽屉）里整行就会横向溢出、出现横向滚动条 */}
       <div className="min-w-0 flex-1" onKeyDown={handleKeyDown}>
-        {multiline ? (
-          <TextArea value={value} onChange={onChange} rows={rows} placeholder={placeholder} mono={mono} />
-        ) : (
-          <TextInput value={value} onChange={onChange} placeholder={placeholder} mono={mono} />
-        )}
+        <VarTokenField value={value} onChange={onChange} placeholder={placeholder} mono={mono} multiline={multiline} rows={rows} />
       </div>
       {picker}
     </div>
@@ -485,7 +786,10 @@ export function NamedValueRow({
   return (
     <div className="flex items-center gap-1.5">
       <input
-        className={`${inputClass} flex-1`}
+        /* 固定宽度而不是 flex-1：变量名通常只有几个字符，和值平分宽度会让值框只剩
+           110px 左右（里面还要塞 {x} 按钮），引用一长就看不见、天天弹悬浮提示。
+           「!」不能省：inputClass 自带 w-full，同一属性谁后生成谁赢，实测 w-full 赢 */
+        className={`${inputClass} !w-28 shrink-0`}
         autoComplete="off"
         data-form-type="other"
         value={item.name}

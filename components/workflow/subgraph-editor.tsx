@@ -18,6 +18,7 @@
  * 原数据不丢——高级用户仍可直接编辑 JSON。
  */
 import { useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import { ArrowDown, ArrowUp, Braces, LayoutTemplate, Plus, Sparkles, Terminal, X } from "lucide-react";
 
 import {
@@ -32,6 +33,19 @@ import {
   VarRefInput,
 } from "@/components/workflow/controls";
 import { LlmModelPicker } from "@/components/workflow/llm-model-picker";
+
+/**
+ * 代码步骤的编辑器与「代码执行」节点面板完全一致（同一个 CodeMirror 组件）。
+ * 同样按需加载、不走 SSR：CodeMirror 只在客户端初始化。
+ */
+const CodeEditor = dynamic(() => import("@/components/workflow/code-editor"), {
+  ssr: false,
+  loading: () => (
+    <div className={`flex h-[160px] items-center justify-center rounded-xl border border-slate-700 bg-[#1e1e1e] text-slate-400 ${HINT_FONT}`}>
+      加载代码编辑器…
+    </div>
+  ),
+});
 
 /** 步骤卡支持的节点类型（迭代转换的常用三件套，覆盖绝大多数流水线） */
 type StepKind = "template" | "code" | "llm";
@@ -185,7 +199,9 @@ function buildSubgraph(edit: Editable): Subgraph {
         type: "template",
         data: {
           template: step.template || "",
-          variables: (step.bindings || []).filter((b) => b.name),
+          // 不能按 name 过滤：刚点「添加绑定」的新行名字还是空的，过滤掉就等于
+          // 这次点击被丢弃 —— 父组件重新 parse 后行会消失，表现为「点了没反应」。
+          variables: step.bindings || [],
         },
       });
     } else if (step.kind === "code") {
@@ -195,7 +211,8 @@ function buildSubgraph(edit: Editable): Subgraph {
         data: {
           language: step.language || "python3",
           code: step.code || "",
-          outputs: (step.outputs || []).filter((o) => o.name),
+          // 同上：空名字的新行必须留在 DSL 里，否则「添加」按钮点了立刻被丢掉
+          outputs: step.outputs || [],
         },
       });
     } else {
@@ -365,12 +382,10 @@ function StepCard({
             </div>
             <div>
               <Label hint="定义 main(variables) 并返回 dict">代码</Label>
-              <TextArea
-                rows={5}
-                mono
+              <CodeEditor
                 value={step.code || ""}
                 onChange={(code) => onChange({ ...step, code })}
-                placeholder={'def main(variables):\n    return {"output": variables["item"]}'}
+                language={step.language === "javascript" ? "javascript" : "python3"}
               />
             </div>
             <div>
@@ -576,30 +591,39 @@ export function SubgraphEditor({
         })}
       </div>
 
-      {/* 固定的结束说明 + 输出名 */}
-      <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white/60 px-3 py-2 dark:border-white/10 dark:bg-white/5">
-        <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 dark:bg-white/10 dark:text-stone-400">
-          结束
-        </span>
-        {last ? (
-          <>
-            <span className="text-[11px] text-slate-500 dark:text-stone-400">输出名</span>
-            <div className="w-28">
-              <TextInput
-                mono
-                value={editable.outputName}
-                placeholder="out"
-                onChange={(outputName) => commit({ ...editable, outputName })}
-              />
-            </div>
-            <span className={`min-w-0 flex-1 truncate font-mono ${HINT_FONT} ${HINT_TONE.meta}`}>
-              = {stepRef(editable.steps.length - 1, last)}（每项结果聚合为 results 数组）
-            </span>
-          </>
-        ) : (
-          <span className={`${HINT_FONT} ${HINT_TONE.hint}`}>
-            添加至少一个步骤后，每项的输出会聚合为 results 数组
+      {/* 固定的结束说明 + 输出名。
+          引用串单独占一行并允许换行：原先塞在输入框右边，剩余宽度不够时被
+          truncate 成省略号，用户看不到完整的 = {{#...}} 到底是什么。 */}
+      <div className="rounded-xl border border-slate-200 bg-white/60 px-3 py-2 dark:border-white/10 dark:bg-white/5">
+        <div className="flex items-center gap-2">
+          <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 dark:bg-white/10 dark:text-stone-400">
+            结束
           </span>
+          {last ? (
+            <>
+              <span className="text-[11px] text-slate-500 dark:text-stone-400">输出名</span>
+              <div className="w-24">
+                <TextInput
+                  mono
+                  value={editable.outputName}
+                  placeholder="out"
+                  onChange={(outputName) => commit({ ...editable, outputName })}
+                />
+              </div>
+            </>
+          ) : (
+            <span className={`${HINT_FONT} ${HINT_TONE.hint}`}>
+              添加至少一个步骤后，每项的输出会聚合为 results 数组
+            </span>
+          )}
+        </div>
+        {last && (
+          <p
+            title={`= ${stepRef(editable.steps.length - 1, last)}（每项结果聚合为 results 数组）`}
+            className={`mt-1.5 break-all font-mono leading-4 ${HINT_FONT} ${HINT_TONE.meta}`}
+          >
+            = {stepRef(editable.steps.length - 1, last)}（每项结果聚合为 results 数组）
+          </p>
         )}
       </div>
 

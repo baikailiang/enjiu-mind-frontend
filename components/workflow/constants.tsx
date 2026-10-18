@@ -234,11 +234,11 @@ export const NODE_TYPE_LIST: NodeTypeMeta[] = [
   {
     type: "answer",
     label: "直接回复",
-    description: "在执行中途向用户流式推送回答文本",
+    description: "把回复内容渲染进 answer 输出，供结束节点引用",
     icon: Reply,
     headerClass: "bg-brand-50 dark:bg-brand-500/15 text-brand-700 dark:text-brand-300 border-brand-200 dark:border-brand-500/30",
     iconClass: "bg-brand-100 dark:bg-brand-500/15 text-brand-600 dark:text-brand-300",
-    defaultData: () => ({ answer: "", stream: true }),
+    defaultData: () => ({ answer: "" }),
   },
   {
     type: "end",

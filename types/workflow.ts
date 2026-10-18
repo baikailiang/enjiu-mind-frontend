@@ -275,8 +275,6 @@ export interface ToolCallData {
 export interface AnswerData {
   /** 回复模板（支持变量引用） */
   answer: string;
-  /** 逐块推送到 SSE answer 事件 */
-  stream?: boolean;
   continue_on_error?: boolean;
 }
 

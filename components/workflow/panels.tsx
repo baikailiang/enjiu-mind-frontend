@@ -5,7 +5,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import { ChevronRight, Plus, X } from "lucide-react";
+import { ChevronRight, ExternalLink, Plus, X } from "lucide-react";
 import type { UpstreamVarSource } from "@/types/workflow";
 import type { AiModel } from "@/types/model";
 import type { PanelProps } from "@/components/workflow/controls";
@@ -210,7 +210,7 @@ export function StartPanel({ data, onChange }: PanelProps) {
                   onChange={(name) => h.update(i, { ...v, name })}
                 />
               </div>
-              <div className="w-24">
+              <div className="w-36 shrink-0">
                 <Select value={v.type || "string"} onChange={(t) => h.update(i, { ...v, type: t as VarDecl["type"] })} options={VAR_TYPE_OPTIONS} />
               </div>
               <IconButton onClick={() => h.remove(i)} title="删除">
@@ -413,7 +413,7 @@ export function CodePanel({ data, onChange, sources }: PanelProps) {
               <div className="flex-1">
                 <TextInput value={item.name} onChange={(name) => oh.update(i, { ...item, name })} placeholder="输出名" mono />
               </div>
-              <div className="w-24">
+              <div className="w-36 shrink-0">
                 <Select value={item.type || "string"} onChange={(t) => oh.update(i, { ...item, type: t as VarDecl["type"] })} options={VAR_TYPE_OPTIONS} />
               </div>
               <IconButton onClick={() => oh.remove(i)} title="删除">
@@ -692,6 +692,13 @@ export function AggregatorPanel({ data, onChange, sources }: PanelProps) {
 }
 
 // ---------------- 模板 ----------------
+/** 提示文案里的代码片段：等宽 + 整体不换行。
+ *  中文断行是逐字判断的，`{{ v if v is not none else '无' }}` 会被拆成两截、
+ *  看起来像语法写错了；nowrap 让它要么整段留在行尾，要么整体掉到下一行 */
+function HintCode({ children }: { children: string }) {
+  return <code className="whitespace-nowrap font-mono text-[0.92em]">{children}</code>;
+}
+
 export function TemplatePanel({ data, onChange, sources }: PanelProps) {
   const d = data as Partial<TemplateData>;
   const vars = d.variables || [];
@@ -699,8 +706,32 @@ export function TemplatePanel({ data, onChange, sources }: PanelProps) {
   return (
     <div className="space-y-3">
       <div>
-        <Label hint="Jinja2 语法，如 你好 {{ name }}">模板</Label>
+        <Label
+          hint={
+            /* 指向官方「Template Designer Documentation」：变量、过滤器、控制结构、表达式全在这页，
+               比链到首页更有用。官方没有中文版（/zh-cn/ 会无限重定向），只能给英文 */
+            <a
+              href="https://jinja.palletsprojects.com/en/stable/templates/"
+              target="_blank"
+              rel="noreferrer"
+              title="打开 Jinja2 官方语法文档（英文）"
+              className="inline-flex items-center gap-0.5 underline-offset-2 hover:underline"
+            >
+              Jinja2 语法
+              <ExternalLink className="h-3 w-3" />
+            </a>
+          }
+        >
+          模板
+        </Label>
         <TextArea rows={6} mono value={String(d.template || "")} onChange={(template) => onChange({ template })} />
+        {/* 只留最容易踩的一条：用户第一反应是往正文里写 {{#...#}}，必错（Jinja2 的 # 是非法字符）。
+            语法细节和 None / True 的渲染行为交给官方文档，不再在面板里堆文字 */}
+        <p className={`mt-1.5 ${HINT_FONT} ${HINT_TONE.hint}`}>
+          引用上游变量：先在下方「模板变量」加一行
+          <br />
+          如 <HintCode>{"q = {{#start_1.query#}}"}</HintCode>，正文写 <HintCode>{"{{ q }}"}</HintCode>
+        </p>
       </div>
       <div>
         <Label>模板变量</Label>
@@ -1009,7 +1040,7 @@ export function ExtractorPanel({ data, onChange, sources }: PanelProps) {
                 <div className="flex-1">
                   <TextInput value={f.name} placeholder="字段名" mono onChange={(name) => fh.update(i, { ...f, name })} />
                 </div>
-                <div className="w-24">
+                <div className="w-36 shrink-0">
                   <Select
                     value={f.type || "string"}
                     onChange={(t) => fh.update(i, { ...f, type: t })}
@@ -1245,13 +1276,9 @@ export function AnswerPanel({ data, onChange, sources }: PanelProps) {
   return (
     <div className="space-y-3">
       <div>
-        <Label hint="支持变量引用；流式运行时逐字推送给用户">回复内容</Label>
+        <Label hint="支持变量引用；渲染结果写入输出，供结束节点引用">回复内容</Label>
         <VarRefInput multiline rows={5} value={String(data.answer || "")} onChange={(answer) => onChange({ answer })} sources={sources} placeholder="根据检索结果回答：{{#llm_1.text#}}" />
       </div>
-      <SwitchRow checked={data.stream !== false} onChange={(stream) => onChange({ stream })} label="流式推送（打字机效果）" />
-      <p className={`rounded-xl bg-brand-50 px-3 py-2 leading-5 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300 ${HINT_FONT}`}>
-        回复节点常用于 Chatflow：放在 LLM/知识检索之后，执行到该节点时即时把内容推给用户，无需等整图结束。
-      </p>
     </div>
   );
 }

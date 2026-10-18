@@ -26,6 +26,11 @@ export interface FriendlyError {
   hint?: string;
   /** 能定位到具体节点时给出节点 ID */
   nodeId?: string;
+  /**
+   * 这次失败只是「没连上 / 超时 / 服务端一时抽风」，原样再试一次有意义。
+   * 界面据此给一个「重新保存」按钮 —— 网络类错误光看文字也难判断该不该重试。
+   */
+  retryable?: boolean;
 }
 
 /** 后端/前端会在消息前面挂的内部术语前缀，展示前剥掉 */
@@ -41,7 +46,11 @@ function stripJargon(raw: string): string {
   return text.trim();
 }
 
-type Rule = { re: RegExp; make: (m: RegExpMatchArray) => FriendlyError };
+type Rule = {
+  re: RegExp;
+  /** 第二个参数是完整原文：有些规则要从里面再抠一段（如请求地址）才说得清 */
+  make: (m: RegExpMatchArray, text: string) => FriendlyError;
+};
 
 /** 节点配置类：文案结构一致，用一张表生成 */
 const NODE_CONFIG_RULES: { re: RegExp; what: string; how: string }[] = [
@@ -112,7 +121,123 @@ const NODE_CONFIG_RULES: { re: RegExp; what: string; how: string }[] = [
   },
 ];
 
+/**
+ * 网络层失败的标志串。
+ *
+ * `Failed to fetch` 是浏览器 fetch() 在**一个响应都没拿到**时抛的通用错误，
+ * 它不区分「后端没启动」「端口写错」「断网」「被跨域策略拦下」——
+ * 也就是说这条消息本身不含任何可执行的信息。
+ * 所以它必须走专门的分支，绝不能落进「按上面的提示调整后重试」的兜底。
+ */
+const NETWORK_FAIL_RE =
+  /Failed to fetch|NetworkError|Load failed|fetch failed|Network request failed|网络连接失败|无法连接服务端/i;
+
+/** 从「POST http://host/api/v1/xxx 没有拿到…」里抠出方法与地址 */
+const REQUEST_RE = /\b(GET|POST|PUT|PATCH|DELETE|HEAD)\s+(https?:\/\/\S+)/i;
+
 const RULES: Rule[] = [
+  // ---------- 网络层：请求根本没到服务端 ----------
+  // 排在最前面：这类错误的原文最没用，最需要翻译。
+  {
+    re: NETWORK_FAIL_RE,
+    make: (_m, text) => {
+      const req = text.match(REQUEST_RE);
+      const addr = req ? `${req[1].toUpperCase()} ${req[2]}` : "";
+
+      // 有具体地址时，直接给出「该打开的探活地址」，用户点一下就能自证
+      let probe = "1. 先确认后端服务在运行：浏览器新开一个标签访问后端的 /docs 接口文档，打得开说明服务在跑。";
+      if (req) {
+        try {
+          const origin = new URL(req[2]).origin;
+          probe = `1. 先确认后端服务在运行：新标签页打开 ${origin}/docs ，打得开说明服务是活的。`;
+        } catch {
+          // 地址不是完整 URL：退回通用说法
+        }
+      }
+
+      return {
+        title: "没能连上服务器",
+        detail:
+          "请求没有拿到任何响应。Failed to fetch 是浏览器在这种情况下抛的通用错误，" +
+          "它不区分「后端没启动」「地址端口写错」「断网」「被跨域策略拦下」，所以光看它看不出原因。" +
+          (addr ? `出问题的请求：${addr}` : ""),
+        hint: [
+          probe,
+          "2. 打得开还是失败，多半是前端配的后端地址不对：核对 NEXT_PUBLIC_API_BASE_URL 与实际端口是否一致。",
+          "3. 地址没问题就查网络：是否断网、切换过 VPN、被浏览器插件拦截，然后刷新页面重试。",
+          "4. 这不是工作流配置的问题，画布上的改动还在本地，连上后重新保存即可。",
+        ].join("\n"),
+        retryable: true,
+      };
+    },
+  },
+  {
+    re: /请求超时|timed?\s?out|ETIMEDOUT/i,
+    make: () => ({
+      title: "请求超时了",
+      detail: "请求发出去了，但服务端在预期时间内没有返回。",
+      hint: [
+        "1. 模型调用、知识库检索这类节点本身就慢，先等一会儿再重试一次。",
+        "2. 反复超时说明后端卡住或网络很慢，去看后端日志与网络状况。",
+      ].join("\n"),
+      retryable: true,
+    }),
+  },
+
+  // ---------- 服务端 HTTP 状态码（响应不是 JSON 时前端只会拿到状态码） ----------
+  // 锚定开头：这条文案是 lib/api.ts 自己生成的「请求失败 (500)」。
+  // 不加锚点会误伤节点执行报错里的「HTTP 请求失败：…」——那是**被调用的外部接口**
+  // 返回的，说成「我们的服务端出错」会把人带偏。
+  {
+    re: /^请求失败 \((\d{3})\)/,
+    make: (m) => {
+      const code = Number(m[1]);
+      if (code === 401)
+        return {
+          title: "登录状态已失效",
+          detail: "服务端拒绝了这次请求（HTTP 401）",
+          hint: "重新登录后再试。",
+        };
+      if (code === 403)
+        return {
+          title: "没有权限做这个操作",
+          detail: "服务端拒绝了这次请求（HTTP 403）",
+          hint: "这个工作流可能属于别人，或者你的角色没有编辑权限；请联系管理员。",
+        };
+      if (code === 404)
+        return {
+          title: "服务端找不到这个接口或资源",
+          detail: "HTTP 404",
+          hint: "工作流可能已被删除；也可能是前后端版本不一致，刷新页面重试。",
+        };
+      if (code === 409)
+        return {
+          title: "有冲突，服务端拒绝了这次保存",
+          detail: "HTTP 409",
+          hint: "通常是被别处改过或重名，刷新页面拿到最新内容后再改。",
+        };
+      if (code === 413)
+        return {
+          title: "内容太大了",
+          detail: "HTTP 413",
+          hint: "工作流图太大或附件超限，先精简再试。",
+        };
+      if (code >= 500)
+        return {
+          title: "服务端出错了",
+          detail: `HTTP ${code}（这是后端内部异常，不是你的配置问题）`,
+          hint: [
+            "1. 先重试一次，偶发异常重试常常就好了。",
+            "2. 一直失败就去看后端日志里的 traceback，那里才有真正的原因。",
+          ].join("\n"),
+        };
+      return {
+        title: `请求被拒绝（HTTP ${code}）`,
+        detail: "服务端返回了一个前端无法解析的错误响应",
+        hint: "刷新页面重试；仍失败请把状态码和后端日志一起反馈。",
+      };
+    },
+  },
   // ---------- 开始节点数量 ----------
   {
     re: /工作流必须恰好有 1 个开始节点，当前 (\d+) 个/,
@@ -272,7 +397,7 @@ export function describeWorkflowError(raw: string, fallbackTitle = "保存失败
 
   for (const { re, make } of RULES) {
     const m = text.match(re);
-    if (m) return make(m);
+    if (m) return make(m, text);
   }
 
   // 兜底：剥掉内部前缀，原文照实展示，不编造解释。
@@ -282,6 +407,8 @@ export function describeWorkflowError(raw: string, fallbackTitle = "保存失败
   return {
     title: fallbackTitle,
     detail: cleaned || text,
-    hint: "按上面的提示调整后重试。",
+    // 兜底文案也得给一条能走的路：认不出来的原文用户多半也看不懂，
+    // 「按上面的提示调整」在那种情况下等于什么都没说。
+    hint: "按上面的提示调整后重试；看不出问题就打开浏览器控制台（F12 → Console），把红色报错一起反馈。",
   };
 }

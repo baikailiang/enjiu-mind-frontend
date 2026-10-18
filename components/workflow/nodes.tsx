@@ -18,8 +18,9 @@ import {
 } from "lucide-react";
 import type { EditorNodeData } from "@/components/workflow/store";
 import { isNodeConfigured, nodeMeta, RUN_STATUS_STYLE, startTriggerOf } from "@/components/workflow/constants";
+import { aggregatorFeederWarnings } from "@/components/workflow/dsl";
 import { globalVariablesOf, useWorkflowStore } from "@/components/workflow/store";
-import type { RunNodeState, VarDecl } from "@/types/workflow";
+import type { GraphDSL, RunNodeState, VarDecl } from "@/types/workflow";
 
 function useRunState(nodeId: string): RunNodeState | undefined {
   return useWorkflowStore((s) => s.nodeStates[nodeId]);
@@ -352,6 +353,42 @@ function StreamingText({ nodeId }: { nodeId: string }) {
   );
 }
 
+/**
+ * 「变量聚合」卡片上的供线体检提示（常驻）。
+ *
+ * 检查的是**连线拓扑**：聚合节点的输入是否全部来自条件分支、且没有一条必然执行的
+ * 输入线 —— 这是 isNodeConfigured 看不到的（它只看节点自身数据）。算法与文案在
+ * dsl.ts 的 aggregatorFeederWarnings。只挂在聚合节点卡片里，store 订阅范围不波及其它节点。
+ */
+function AggregatorFeederHint({ nodeId }: { nodeId: string }) {
+  const nodesAll = useWorkflowStore((s) => s.nodes);
+  const edgesAll = useWorkflowStore((s) => s.edges);
+  const warning = useMemo(() => {
+    const graph = {
+      version: "1.0",
+      nodes: nodesAll.map((n) => ({
+        id: n.id,
+        type: n.data.nodeType,
+        title: n.data.title ?? "",
+        position: n.position,
+        data: n.data.data ?? {},
+      })),
+      edges: edgesAll,
+      features: {},
+    } as GraphDSL;
+    return aggregatorFeederWarnings(graph).find((w) => w.nodeId === nodeId);
+  }, [nodesAll, edgesAll, nodeId]);
+  if (!warning) return null;
+  return (
+    <p
+      className="nodrag mt-1 rounded-lg bg-amber-50 px-2 py-1.5 text-[11px] leading-4 text-amber-800 dark:bg-amber-500/15 dark:text-amber-200"
+      title={warning.message}
+    >
+      用户输入不满足任何条件时，这里会拿不到内容，最终回复为空。建议：给条件分支连一条「否则」线到这里。
+    </p>
+  );
+}
+
 const NodeWrapper = memo(function WfNodeCard({ id, data, selected }: NodeProps) {
   const nodeType = (data as unknown as EditorNodeData).nodeType;
   const payload = (data as unknown as EditorNodeData).data || {};
@@ -534,17 +571,22 @@ const NodeWrapper = memo(function WfNodeCard({ id, data, selected }: NodeProps) 
       }
       case "variable_aggregator": {
         const refs = (payload.variables as string[]) || [];
-        return refs.length ? (
+        return (
           <div className="space-y-0.5">
-            {refs.slice(0, 3).map((r, i) => (
-              <Field key={`${r}-${i}`} label={`${i + 1}.`} value={r.replace(/[{}#]/g, "")} mono />
-            ))}
-            {refs.length > 3 && (
-              <span className="text-slate-400 dark:text-stone-500">另有 {refs.length - 3} 项，点击节点查看</span>
+            {refs.length ? (
+              <>
+                {refs.slice(0, 3).map((r, i) => (
+                  <Field key={`${r}-${i}`} label={`${i + 1}.`} value={r.replace(/[{}#]/g, "")} mono />
+                ))}
+                {refs.length > 3 && (
+                  <span className="text-slate-400 dark:text-stone-500">另有 {refs.length - 3} 项，点击节点查看</span>
+                )}
+              </>
+            ) : (
+              <span className="text-slate-400 dark:text-stone-500">未配置聚合变量</span>
             )}
+            <AggregatorFeederHint nodeId={id} />
           </div>
-        ) : (
-          <span className="text-slate-400 dark:text-stone-500">未配置聚合变量</span>
         );
       }
       case "template": {

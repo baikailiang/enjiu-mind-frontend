@@ -19,6 +19,7 @@ import {
   ListChecks,
   Loader2,
   Play,
+  RefreshCw,
   Save,
   Square,
   Upload,
@@ -26,7 +27,7 @@ import {
 } from "lucide-react";
 
 import { useWorkflowStore } from "@/components/workflow/store";
-import { parseDslText, validateGraph } from "@/components/workflow/dsl";
+import { aggregatorFeederWarnings, parseDslText, validateGraph } from "@/components/workflow/dsl";
 import { describeWorkflowError } from "@/components/workflow/error-message";
 import ConfigDrawer from "@/components/workflow/ConfigDrawer";
 import DebugPanel from "@/components/workflow/DebugPanel";
@@ -112,7 +113,7 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
    */
   const [menuPos, setMenuPos] = useState<{ right: number; top: number } | null>(null);
   const dslBtnRef = useRef<HTMLButtonElement>(null);
-  const [toast, setToast] = useState<{ kind: "ok" | "err"; text: string; title?: string } | null>(null);
+  const [toast, setToast] = useState<{ kind: "ok" | "err" | "warn"; text: string; title?: string } | null>(null);
   const [pasteOpen, setPasteOpen] = useState(false);
   const [importText, setImportText] = useState("");
   const abortRef = useRef<AbortController | null>(null);
@@ -138,26 +139,43 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
     init(initialWorkflow);
   }, [init, initialWorkflow]);
 
-  const flash = useCallback((kind: "ok" | "err", text: string, title?: string) => {
-    if (kind === "err") {
-      // 用户主动关掉过的同一条错误，自动保存重试再失败时不再弹出来打扰；
-      // 只有错误内容变了才重新提示。顶部工具栏始终留着「查看原因」入口，信息不会丢。
-      if (dismissedErrorRef.current === text) return;
+  const flash = useCallback(
+    (kind: "ok" | "err" | "warn", text: string, title?: string, opts?: { force?: boolean }) => {
+      if (kind !== "ok") {
+        // 用户主动关掉过的同一条错误/提醒，不再自动弹出；只有内容变了才重新提示。
+        // 顶部工具栏始终留着入口，信息不会丢。
+        //
+        // `force` 是给「查看原因」这类主动入口用的：用户点了就必须显示。
+        // 否则关过一次提示之后 dismissedErrorRef 会一直记着这段文本，
+        // 按钮点下去被这里直接 return —— 表现就是「点了完全没反应」。
+        if (!opts?.force && dismissedErrorRef.current === text) return;
+        setToast({ kind, text, title });
+        return;
+      }
+      dismissedErrorRef.current = null;
       setToast({ kind, text, title });
-      return;
-    }
-    dismissedErrorRef.current = null;
-    setToast({ kind, text, title });
-    // 成功提示自动消失；失败提示不自动消失 —— 校验类错误要留出阅读和照做的时间
-    setTimeout(() => setToast(null), 2600);
-  }, []);
+      // 成功提示自动消失；失败/提醒不自动消失 —— 校验类内容要留出阅读和照做的时间
+      setTimeout(() => setToast(null), 2600);
+    },
+    [],
+  );
 
   const closeToast = useCallback(() => {
     setToast((cur) => {
-      if (cur?.kind === "err") dismissedErrorRef.current = cur.text;
+      if (cur?.kind !== "ok") dismissedErrorRef.current = cur?.text ?? null;
       return null;
     });
   }, []);
+
+  /**
+   * 「变量聚合」供线体检：输入全部来自条件分支、且没有必然执行的输入线时提醒。
+   * 只在用户主动操作（保存 / 试运行 / 发布）时弹，自动保存不弹 —— 800ms 防抖里
+   * 弹提示就是刷屏。非阻断：图仍照常保存与运行。
+   */
+  const warnAggregatorFeeders = useCallback(() => {
+    const warnings = aggregatorFeederWarnings(useWorkflowStore.getState().toGraph());
+    if (warnings.length) flash("warn", warnings[0].message, warnings[0].title);
+  }, [flash]);
 
   // ---------- 自动保存 ----------
   const workflowId = useWorkflowStore((s) => s.workflowId);
@@ -454,6 +472,7 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
       abortRef.current?.abort();
       return;
     }
+    warnAggregatorFeeders();
     const required = (startVars || []).filter((v) => v.required);
     if (required.length) {
       setRunInputs(Object.fromEntries(required.map((v) => [v.name, v.default !== undefined && v.default !== null ? String(v.default) : ""])));
@@ -520,6 +539,7 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
   // ---------- 发布 / 版本 ----------
   const onPublish = async () => {
     await save();
+    warnAggregatorFeeders();
     const st = useWorkflowStore.getState();
     if (!st.workflowId) return;
     try {
@@ -622,7 +642,7 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
           // hover 用 title 给出「一句话结论」，点开才展开完整的原因与改法。
           <button
             type="button"
-            onClick={() => flash("err", saveError, "保存失败")}
+            onClick={() => flash("err", saveError, "保存失败", { force: true })}
             title={describeWorkflowError(saveError, "保存失败").title}
             className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-red-50 px-2.5 py-1 text-xs font-medium text-red-600 transition hover:bg-red-100 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950/70"
           >
@@ -742,7 +762,10 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
 
         <button
           type="button"
-          onClick={() => void save()}
+          onClick={() => {
+            void save();
+            warnAggregatorFeeders();
+          }}
           className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-brand-100 px-4 py-2 text-sm font-semibold text-brand-800 shadow-sm transition hover:bg-brand-200 hover:shadow active:scale-[0.97] dark:bg-brand-500/15 dark:text-brand-300 dark:hover:bg-brand-500/25"
           title="Ctrl+S"
         >
@@ -801,6 +824,35 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
         </div>
       )}
 
+      {/* 编排提醒（非阻断）：画布能保存能运行，但有值得注意的拓扑问题。琥珀色、
+          不自动消失，与失败的红色卡片区分开 —— 它是「建议照做」，不是「做错了」。 */}
+      {toast?.kind === "warn" && (
+        <div
+          role="alert"
+          className="fixed left-1/2 top-16 z-[60] w-[min(560px,calc(100vw-2rem))] -translate-x-1/2 rounded-2xl border border-amber-200 bg-white p-4 shadow-2xl dark:border-amber-500/30 dark:bg-stone-800"
+        >
+          <div className="flex items-start gap-3">
+            <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-300">
+              <AlertTriangle className="h-4 w-4" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold text-slate-800 dark:text-stone-100">{toast.title || "编排提醒"}</p>
+              <p className="mt-1 whitespace-pre-wrap break-words text-[13px] leading-5 text-slate-600 dark:text-stone-300">
+                {toast.text}
+              </p>
+            </div>
+            <button
+              type="button"
+              aria-label="关闭提示"
+              onClick={closeToast}
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-600 dark:text-stone-500 dark:hover:bg-white/10 dark:hover:text-stone-300"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {friendlyError && (
         <div
           role="alert"
@@ -818,10 +870,16 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
                 </p>
               )}
               {friendlyError.hint && (
-                <p className="mt-2 flex items-start gap-1.5 rounded-lg bg-amber-50 px-2.5 py-1.5 text-[12px] leading-5 text-amber-800 dark:bg-amber-500/15 dark:text-amber-200">
+                // hint 里用 \n 分条（网络类错误要给 3-4 步排查，挤成一行没法读）。
+                // 外层用 div 而非 p：p 里塞 p 会被浏览器自动闭合，样式全丢。
+                <div className="mt-2 flex items-start gap-1.5 rounded-lg bg-amber-50 px-2.5 py-1.5 text-[12px] leading-5 text-amber-800 dark:bg-amber-500/15 dark:text-amber-200">
                   <Lightbulb className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                  <span>{friendlyError.hint}</span>
-                </p>
+                  <div className="min-w-0 space-y-0.5 break-words">
+                    {friendlyError.hint.split("\n").map((line, i) => (
+                      <p key={i}>{line}</p>
+                    ))}
+                  </div>
+                </div>
               )}
               {friendlyError.nodeId && (
                 <button
@@ -833,6 +891,20 @@ export default function WorkflowEditor({ initialWorkflow }: { initialWorkflow: i
                   className="mt-2 inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-600 transition hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 dark:border-white/10 dark:text-stone-300 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15"
                 >
                   <Crosshair className="h-3 w-3" /> 定位到该节点
+                </button>
+              )}
+              {/* 「连不上 / 超时 / 5xx」这类失败原样再试一次就有意义，
+                  比让用户自己去猜「现在该刷新还是该改配置」直接得多 */}
+              {friendlyError.retryable && toast?.title === "保存失败" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeToast();
+                    void save();
+                  }}
+                  className="mt-2 inline-flex items-center gap-1 rounded-lg bg-brand-500 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-brand-600"
+                >
+                  <RefreshCw className="h-3 w-3" /> 重新保存
                 </button>
               )}
             </div>
