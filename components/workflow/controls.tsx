@@ -524,9 +524,13 @@ function VarTokenField({
   const inputRef = useRef<HTMLInputElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
   const [tip, setTip] = useState(false);
   /** 浮层向上还是向下弹：输入框贴近抽屉顶部时向上弹会被裁掉，自动换向 */
   const [placement, setPlacement] = useState<"top" | "bottom">("top");
+  /** 浮层的固定定位坐标（视口坐标）。浮层走 createPortal 挂到 body ——
+      absolute 浮层在配置抽屉这种 overflow 容器里会被右缘裁掉 */
+  const [tipPos, setTipPos] = useState<{ left: number; top: number; width: number } | null>(null);
   const [copied, setCopied] = useState(false);
 
   const syncScroll = () => {
@@ -541,12 +545,28 @@ function VarTokenField({
 
   const hoverCheck = () => {
     const el = inputRef.current ?? taRef.current;
-    if (!el) return;
-    setTip(el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1);
-    const rect = el.getBoundingClientRect();
+    const wrap = wrapRef.current;
+    if (!el || !wrap) return;
+    const overflow =
+      el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1;
+    setTip(overflow);
+    if (!overflow) {
+      setTipPos(null);
+      return;
+    }
+    const rect = wrap.getBoundingClientRect();
     const above = rect.top;
     const below = window.innerHeight - rect.bottom;
     setPlacement(above >= below ? "top" : "bottom");
+    // 浮层宽度封顶 440，且左右都夹在视口内（Right 遮挡就是这么来的：
+    // absolute 浮层从输入框左缘起排，右半截伸出抽屉被裁掉）
+    const width = Math.min(440, window.innerWidth - 16);
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+    // 浮层高度估算：标题栏 ≈30 + 内容 max-h ≈224 + 边框内边距
+    const EST_H = 260;
+    const top =
+      above >= below ? Math.max(8, rect.top - EST_H - 6) : Math.min(rect.bottom + 6, window.innerHeight - EST_H - 8);
+    setTipPos({ left, top, width });
   };
 
   const copyValue = async () => {
@@ -565,7 +585,7 @@ function VarTokenField({
   } ${multiline ? "resize-y leading-5" : ""}`;
 
   return (
-    <div className="relative" onMouseEnter={hoverCheck} onMouseLeave={() => setTip(false)}>
+    <div ref={wrapRef} className="relative" onMouseEnter={hoverCheck} onMouseLeave={() => setTip(false)}>
       <div
         ref={overlayRef}
         aria-hidden
@@ -602,54 +622,63 @@ function VarTokenField({
       )}
       {/* 内容超出可视区时，悬浮展示全文（绝对定位，不挤动布局）。
           浮层里变量同样渲染成可见的品牌色胶囊 + 标题栏标明变量个数，并提供一键复制 */}
-      {tip && value && (
-        <div
-          className={`absolute left-0 z-30 w-max min-w-56 max-w-[440px] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-white/15 dark:bg-stone-800 ${
-            placement === "top" ? "bottom-full mb-1.5" : "top-full mt-1.5"
-          }`}
-        >
-          <div className="flex items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/70 px-3 py-1.5 dark:border-white/10 dark:bg-white/5">
-            <span className="text-[10px] font-semibold tracking-wide text-slate-500 dark:text-stone-400">
-              完整内容{parseVarTokens(value).length > 0 ? ` · ${parseVarTokens(value).length} 个变量` : ""}
-            </span>
-            <button
-              type="button"
-              onClick={() => void copyValue()}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-1.5 py-0.5 text-[10px] font-medium text-slate-500 transition hover:border-brand-300 hover:bg-brand-50 hover:text-brand-600 dark:border-white/10 dark:text-stone-400 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15 dark:hover:text-brand-300"
-            >
-              {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
-              {copied ? "已复制" : "复制"}
-            </button>
-          </div>
-          <div className="max-h-44 overflow-auto whitespace-pre-wrap px-3 py-2 text-xs leading-5 text-slate-700 [overflow-wrap:anywhere] dark:text-stone-200">
-            {(() => {
-              const tokens = parseVarTokens(value);
-              if (!tokens.length) return value;
-              const parts: React.ReactNode[] = [];
-              let cur = 0;
-              tokens.forEach((t, i) => {
-                if (t.start > cur) parts.push(<span key={`p${i}`}>{value.slice(cur, t.start)}</span>);
-                parts.push(
-                  <span
-                    key={`v${i}`}
-                    /* 必须是纯 inline：inline-block 无论里面套 inline 还是 block，基线都不等于
-                       文字基线（套 block 时取 block 底边，实测整体下沉 7px；套 overflow:hidden
-                       时取盒子底边），胶囊里的字就会和「前」「后」错开。纯 inline 与周围文字
-                       同处一个 line box，基线天然一致。代价是不能再 max-w/truncate ——
-                       变量 token 本身很短，tip 容器也有 overflow-wrap:anywhere 兜底换行 */
-                    className="mx-px rounded bg-brand-50 px-1 py-px font-mono text-[11px] text-brand-700 ring-1 ring-brand-200 dark:bg-brand-500/15 dark:text-brand-300 dark:ring-brand-500/30"
-                  >
-                    {`{{#${t.ref}#}}`}
-                  </span>,
-                );
-                cur = t.end;
-              });
-              if (cur < value.length) parts.push(<span key="tail">{value.slice(cur)}</span>);
-              return parts;
-            })()}
-          </div>
-        </div>
-      )}
+      {/* 浮层挂 body + fixed 定位：配置抽屉是 overflow 容器，absolute 浮层的
+          右半截会被抽屉右缘裁掉（End 节点多变量输入框上实测）；坐标由
+          hoverCheck 按输入框位置现算并夹在视口内。字号 13/14px，原来 11/12px 太小 */}
+      {tip && value && tipPos &&
+        createPortal(
+          <div
+            style={{
+              position: "fixed",
+              left: tipPos.left,
+              top: tipPos.top,
+              width: tipPos.width,
+            }}
+            className="z-[70] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-white/15 dark:bg-stone-800"
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/70 px-3 py-2 dark:border-white/10 dark:bg-white/5">
+              <span className="text-xs font-semibold tracking-wide text-slate-500 dark:text-stone-400">
+                完整内容{parseVarTokens(value).length > 0 ? ` · ${parseVarTokens(value).length} 个变量` : ""}
+              </span>
+              <button
+                type="button"
+                onClick={() => void copyValue()}
+                className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-xs font-medium text-slate-500 transition hover:border-brand-300 hover:bg-brand-50 hover:text-brand-600 dark:border-white/10 dark:text-stone-400 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15 dark:hover:text-brand-300"
+              >
+                {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+                {copied ? "已复制" : "复制"}
+              </button>
+            </div>
+            <div className="max-h-56 overflow-auto whitespace-pre-wrap px-3 py-2.5 text-sm leading-6 text-slate-700 [overflow-wrap:anywhere] dark:text-stone-200">
+              {(() => {
+                const tokens = parseVarTokens(value);
+                if (!tokens.length) return value;
+                const parts: React.ReactNode[] = [];
+                let cur = 0;
+                tokens.forEach((t, i) => {
+                  if (t.start > cur) parts.push(<span key={`p${i}`}>{value.slice(cur, t.start)}</span>);
+                  parts.push(
+                    <span
+                      key={`v${i}`}
+                      /* 必须是纯 inline：inline-block 无论里面套 inline 还是 block，基线都不等于
+                         文字基线（套 block 时取 block 底边，实测整体下沉 7px；套 overflow:hidden
+                         时取盒子底边），胶囊里的字就会和「前」「后」错开。纯 inline 与周围文字
+                         同处一个 line box，基线天然一致。代价是不能再 max-w/truncate ——
+                         变量 token 本身很短，tip 容器也有 overflow-wrap:anywhere 兜底换行 */
+                      className="mx-px rounded bg-brand-50 px-1 py-px font-mono text-[13px] text-brand-700 ring-1 ring-brand-200 dark:bg-brand-500/15 dark:text-brand-300 dark:ring-brand-500/30"
+                    >
+                      {`{{#${t.ref}#}}`}
+                    </span>,
+                  );
+                  cur = t.end;
+                });
+                if (cur < value.length) parts.push(<span key="tail">{value.slice(cur)}</span>);
+                return parts;
+              })()}
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
