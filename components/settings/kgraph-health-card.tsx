@@ -19,13 +19,19 @@ import {
 } from "@/components/settings/section-ui";
 
 /**
- * 知识图谱 · 概念向量自检（平台运营，仅超管可见）。
+ * 静态知识图谱 · 概念向量自检（平台运营，仅超管可见）。
  *
- * 为什么需要这块卡片：静态本体概念向量是**全平台共享、写进图谱后长期不重算**的
- * 存量数据，对齐时用的查询向量却是**现算**的。换了本地向量模型（或改了
- * `LOCAL_EMBEDDING_API_BASE`）之后，两边不再同源 —— 但维度都是 1024，
- * **所有接口都返回 200、日志里没有任何异常**，只有图谱对齐的命中率悄悄崩掉，
- * 表现为「差距分析说你什么都缺」。这种静默失效没有别的地方能看出来。
+ * 这块卡片只管**静态本体层的本地对齐**，不是「所有图谱向量」也不是知识库检索：
+ * 图里那批 `IndustrySkillConcept` 的概念向量是 seed 时写进去的、长期不再重算，
+ * 而对齐时用的查询向量是拿知识点文本**现算**的。两边都固定用本地部署的 bge-m3
+ * （`LOCAL_EMBEDDING_API_BASE` + `LOCAL_EMBEDDING_MODELS[0]`），与各知识库自己
+ * 在模型中心登记的向量模型无关 —— 后者只影响那个库的文档索引与检索。
+ *
+ * 为什么需要这块卡片：概念向量**全平台共享一份**，换了本地向量模型（或改了
+ * 服务地址）之后，存量向量与现算向量不再同源 —— 但维度都是 1024，
+ * **所有接口都返回 200、日志里没有任何异常**，只有本地对齐的命中率悄悄崩掉，
+ * 表现为「差距分析说你什么都缺」，而且影响的是所有组织。这种静默失效没有
+ * 别的地方能看出来。
  *
  * 所以这里只做一件事：把 `/kgraph/health` 的 `vector_check` 摊开给平台管理员看，
  * `stale` 时直接给出该跑的命令。**只读** —— 重算（seed force）仍在「模型中心 /
@@ -38,21 +44,21 @@ const STATUS_META: Record<
 > = {
   ok: { label: "同源，正常", tone: "green", advice: "" },
   stale: {
-    label: "向量模型已变，需重算",
+    label: "本地向量模型已变，需重算",
     tone: "amber",
     advice:
-      "存量概念向量不是当前向量服务算的，图谱对齐正在产生噪声（维度仍是 1024，所以任何接口都不会报错）。重算一次即可恢复：",
+      "静态本体里的存量概念向量不是当前本地向量服务算的，静态知识图谱的本地对齐正在产生噪声（维度仍是 1024，所以任何接口都不会报错）。重算一次即可恢复：",
   },
   empty: {
     label: "缺概念向量",
     tone: "amber",
     advice:
-      "图里没有带向量的标准概念，对齐会退化成「名称完全相同才算命中」。先导入静态本体：",
+      "图里没有带向量的标准概念，本地对齐会退化成「名称完全相同才算命中」。先导入静态本体：",
   },
   unavailable: {
     label: "无法判定",
     tone: "gray",
-    advice: "图库或向量服务不可用，此时对齐已在降级运行。",
+    advice: "图库或本地向量服务不可用，此时静态知识图谱的本地对齐已在降级运行。",
   },
 };
 
@@ -98,12 +104,12 @@ export function KgraphHealthCard() {
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-100/80 px-4 py-3 dark:border-white/10">
         <Waypoints className="h-4 w-4 text-slate-400 dark:text-stone-500" aria-hidden />
         <span className="text-[15px] font-semibold text-slate-800 dark:text-stone-100">
-          知识图谱 · 概念向量
+          静态知识图谱 · 概念向量
         </span>
         {meta ? <Chip tone={meta.tone}>{meta.label}</Chip> : null}
         <span className="ml-auto flex items-center gap-2">
           <span className="hidden text-[13px] text-slate-400 dark:text-stone-500 sm:inline">
-            标准概念向量与当前向量服务是否同一空间
+            静态本体存量概念向量与当前本地向量服务是否同源
           </span>
           <Button
             type="button"
@@ -140,7 +146,7 @@ export function KgraphHealthCard() {
             />
             <StatTile label="平均余弦" value={formatScore(check.avg_cosine)} />
             <StatTile label="抽样条数" value={check.checked ?? "—"} />
-            <StatTile label="对齐向量模型" value={check.model || "—"} />
+            <StatTile label="本地对齐模型" value={check.model || "—"} />
           </StatStrip>
 
           {check.detail ? (
@@ -180,6 +186,10 @@ export function KgraphHealthCard() {
             {health?.ok === false ? "（不可用）" : ""}
             {typeof health?.nodes === "number" ? ` · 节点 ${health.nodes}` : ""}
             {typeof health?.rels === "number" ? ` · 关系 ${health.rels}` : ""}
+          </p>
+
+          <p className="text-[12px] leading-relaxed text-slate-400 dark:text-stone-500">
+            {"范围：只判定静态本体概念向量（全平台共享一份）与知识点文本之间的本地对齐，不涉及各知识库自行登记的向量模型与文档检索。这里的异常会影响所有组织的对齐结果与差距分析，修复需由平台侧重算概念向量。"}
           </p>
         </div>
       ) : null}

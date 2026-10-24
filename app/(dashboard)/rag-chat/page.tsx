@@ -14,8 +14,10 @@ export default function Page() {
         </div>
         {/* min-w-0 让下面的副标题能真的截断，而不是把这一行撑宽 */}
         <div className="min-w-0">
-          <h1 className="text-base font-semibold text-brand-800 dark:text-brand-200">智能问答</h1>
-          <p className="truncate text-xs text-slate-400 dark:text-stone-500">
+          <h1 className="text-2xl font-bold tracking-tight text-brand-800 dark:text-brand-200">
+            知识库问答
+          </h1>
+          <p className="mt-1.5 truncate text-sm text-slate-500 dark:text-stone-400">
             基于知识库的多模态检索问答，支持音视频片段定位与原文溯源
           </p>
         </div>

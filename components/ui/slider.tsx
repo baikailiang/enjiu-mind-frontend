@@ -23,7 +23,7 @@ type SliderProps = Omit<
 }
 
 const THUMB_CLASS =
-  "block h-4 w-4 rounded-full border border-brand-500 bg-white shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 disabled:pointer-events-none disabled:opacity-50 dark:border-brand-400 dark:bg-stone-800"
+  "block h-4 w-4 rounded-full border border-brand-500 bg-white shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 disabled:pointer-events-none disabled:opacity-50 dark:border-brand-400 dark:bg-[#1a2431]"
 
 /** 取索引对应的那一条；只给一个字符串时所有滑块共用 */
 const pick = (value: string | string[] | undefined, index: number) =>

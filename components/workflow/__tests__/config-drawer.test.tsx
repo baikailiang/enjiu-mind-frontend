@@ -113,6 +113,22 @@ describe("参数面板：非模态右侧常驻面板", () => {
     expect(container.innerHTML).toBe("");
   });
 
+  it("焦点跑到面板外不会关掉面板（切应用再切回浏览器时抽屉必须还在）", () => {
+    render();
+
+    // 切到别的应用再切回来，浏览器会先 blur 掉面板内的元素、再把焦点落回来；
+    // Radix 的 DismissableLayer 把「focusin 时焦点不在层内」当成点了外面，
+    // 于是面板自己关掉，用户每次都得重新点节点。这里模拟那一次层外 focusin。
+    const outside = document.createElement("button");
+    document.body.appendChild(outside);
+    act(() => {
+      outside.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    });
+
+    expect(store.getState().drawerOpen).toBe(true);
+    expect(container.querySelector("aside")).not.toBeNull();
+  });
+
   it("选中节点为空时给空态，而不是整块消失", () => {
     store.setState({ selectedNodeId: null });
     render();
@@ -197,7 +213,8 @@ describe("参数面板：变量赋值节点（全局变量订阅必须引用稳�
 const popoverEl = () => {
   const pops = [...document.body.querySelectorAll("div")].filter((d) => {
     const c = typeof d.className === "string" ? d.className : "";
-    return c.includes("z-[60]") && (c.includes("w-80") || c.includes("w-64"));
+    // w-80：变量树（320px）；w-60：空态（240px，只有两行说明，收窄后贴着按钮）
+    return c.includes("z-[60]") && (c.includes("w-80") || c.includes("w-64") || c.includes("w-60"));
   });
   return pops.length ? pops[pops.length - 1] : null;
 };
@@ -269,6 +286,9 @@ describe("变量选择器：全局变量可以直接选（不用手打引用）"
 
     expect(popoverText()).not.toContain("全局变量");
     expect(popoverText()).toContain("暂无可用变量");
+    // 空态只有两行说明：弹层收窄到 240px（w-60）并右对齐 {}，否则文案会孤零零贴在
+    // 320px 弹层的最左缘、离按钮将近 300px（实测就是这个观感）
+    expect(popoverEl()?.className).toContain("w-60");
   });
 });
 

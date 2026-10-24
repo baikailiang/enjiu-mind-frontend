@@ -4,6 +4,7 @@ import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   AlertCircle,
+  ArrowUpDown,
   Boxes,
   Cpu,
   Eye,
@@ -41,7 +42,7 @@ import type {
   ModelTypeCatalog,
 } from "@/types/model";
 
-/** 三类用途的图标与配色，和知识库那边的风格保持一致 */
+/** 各类用途的图标与配色，和知识库那边的风格保持一致 */
 const TYPE_META: Record<
   ModelType,
   { icon: React.ReactNode; accent: string; chip: string }
@@ -60,6 +61,11 @@ const TYPE_META: Record<
     icon: <Eye className="h-4 w-4" />,
     accent: "from-emerald-500 to-teal-500",
     chip: "bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400",
+  },
+  rerank: {
+    icon: <ArrowUpDown className="h-4 w-4" />,
+    accent: "from-amber-500 to-orange-500",
+    chip: "bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300",
   },
 };
 
@@ -258,8 +264,8 @@ function VendorPanel({
 
 // ── 页面 ────────────────────────────────────────────────────────────────────
 
-/** 三类用途的标识，与后端 model_catalog 的 value 一致（顺序即页签顺序） */
-const MODEL_TYPES: ModelType[] = ["embedding", "llm", "vlm"];
+/** 各类用途的标识，与后端 model_catalog 的 value 一致（顺序即页签顺序） */
+const MODEL_TYPES: ModelType[] = ["embedding", "llm", "vlm", "rerank"];
 
 /** `?type=` 认得出就返回，缺失或拼错返回 null（调用方自己决定回落成什么） */
 function toModelType(value: string | null): ModelType | null {
@@ -570,7 +576,7 @@ function ModelsPageContent() {
           )}
         </div>
 
-        {/* 三类用途的 Tab。窄屏改成横向滚动而不是硬挤：单个 Tab 光图标 + 一个字 + 角标
+        {/* 各类用途的 Tab。窄屏改成横向滚动而不是硬挤：单个 Tab 光图标 + 一个字 + 角标
             就有 106px 的最小宽度，侧栏又不会在小屏收起，主区可能只剩 100px——
             这种「一项本身就比容器宽」的情况 flex-wrap 换行救不回来。sm 以上恢复换行 */}
         <div className="flex gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-x-visible sm:pb-0">
@@ -640,7 +646,7 @@ function ModelsPageContent() {
         </div>
       ) : visibleModels.length > 0 ? (
         /* 两层结构：厂商 → 一格（段首是厂商 logo + 名称 + 模型数），
-           模型 → 格子里的卡片网格。三类用途同一个排法。
+           模型 → 格子里的卡片网格。各类用途同一个排法。
 
            行列表那版模型之间只有一条细分割线，模型名又是纯文字，扫过去
            「哪家配了哪几个」数不清；卡片网格让每个模型独立成块，
@@ -657,12 +663,6 @@ function ModelsPageContent() {
           <Cpu className="mb-3 h-10 w-10 text-brand-300 dark:text-brand-200" />
           <p className="text-sm font-medium text-slate-600 dark:text-stone-300">
             还没有配置{activeCatalog?.label ?? "模型"}
-          </p>
-          {/* 归属是这一页最容易踩错的一点（配完发现「别的组织也能用」）。
-              空状态是唯一一处能一句话说清的地方，所以写在这儿 */}
-          <p className="mt-1 max-w-md text-center text-xs text-slate-400 dark:text-stone-500">
-            新登记的模型默认只属于本组织，其他组织看不到、也用不到。
-            {isSuper && "需要全平台共用时，可以在新增时勾选「共享给全平台所有组织」。"}
           </p>
           {canCreate && (
             <Button

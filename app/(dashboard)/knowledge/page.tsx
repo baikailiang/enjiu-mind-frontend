@@ -83,7 +83,7 @@ function formatDate(iso: string): string {
 }
 
 /** 图标决定卡片配色：颜色跟着知识库这个实体走，不跟它在列表里的位置走。
-    色相取自整屏渐变背景里出现的那几种（桃橙 / 粉 / 紫 / 蓝），并统一压到 50/100 一档，
+    色相取自整屏渐变背景里出现的那几种（雾蓝 / 青绿 / 紫 / 天蓝），并统一压到 50/100 一档，
     这样一排卡片摆在一起既能区分，又不会有哪一个跳出去。 */
 const ICON_THEME: Record<string, string> = {
   Book: "bg-brand-100 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300",
@@ -401,7 +401,7 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
                   <KbIconDisplay icon={icon ?? undefined} name={name} />
                 </button>
                 {pickerOpen && (
-                  <div className="absolute left-0 top-full z-50 mt-2 w-48 rounded-xl border border-white/70 dark:border-white/10 bg-[#fdfaf7]/97 dark:bg-[#1e1815]/97 p-2 shadow-warm backdrop-blur-xl">
+                  <div className="absolute left-0 top-full z-50 mt-2 w-48 rounded-xl border border-white/70 dark:border-white/10 bg-[#fffdfa]/97 dark:bg-[#131c28]/97 p-2 shadow-warm backdrop-blur-xl">
                     <div className="grid grid-cols-4 gap-1">
                       {ICONS.map(({ name: iconName, Icon }) => (
                         <button

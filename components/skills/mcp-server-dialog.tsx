@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { HelpCircle, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { ApiError, createMcpServer, updateMcpServer } from "@/lib/api";
@@ -26,6 +26,37 @@ import {
 } from "@/components/ui/select";
 import { SecretInput } from "@/components/ui/secret-input";
 import { Switch } from "@/components/ui/switch";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+
+function DialogHelp() {
+  return (
+    <TooltipProvider delayDuration={100}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button
+            type="button"
+            aria-label="查看 MCP 服务器说明"
+            className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-slate-400 transition-colors hover:bg-brand-50 hover:text-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-500/30 dark:text-stone-500 dark:hover:bg-brand-500/15 dark:hover:text-brand-300"
+          >
+            <HelpCircle className="h-4 w-4" aria-hidden />
+          </button>
+        </TooltipTrigger>
+        <TooltipContent
+          side="bottom"
+          align="start"
+          className="max-w-sm px-3 py-2 text-sm leading-relaxed"
+        >
+          配置外部 MCP 服务器。保存后可「测试连接」并「同步」出它提供的工具。
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  );
+}
 
 /**
  * 新增 / 编辑 MCP 服务器的弹窗。
@@ -127,10 +158,11 @@ export function McpServerDialog({
     <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
       <DialogContent className="max-w-lg">
         <DialogHeader>
-          <DialogTitle>{isEdit ? "编辑 MCP 服务器" : "新增 MCP 服务器"}</DialogTitle>
-          <DialogDescription>
-            配置外部 MCP 服务器。保存后可「测试连接」并「同步」出它提供的工具。
-          </DialogDescription>
+          <div className="flex items-center gap-1.5">
+            <DialogTitle>{isEdit ? "编辑 MCP 服务器" : "新增 MCP 服务器"}</DialogTitle>
+            <DialogHelp />
+          </div>
+          <DialogDescription>填写服务器连接与鉴权信息。</DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4 pt-1">

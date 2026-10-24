@@ -55,20 +55,20 @@ const DARK_BRANCHES: BranchPalette[] = [
 ];
 
 /** 根节点：实心胶囊 + 白字（两种模式同一档主色，阴影随模式调） */
-const ROOT_BG = "#4f46e5";
+const ROOT_BG = "#2853a2";
 const ROOT_SHADOW = {
-  light: "0 4px 14px rgba(79,70,229,0.35)",
+  light: "0 4px 14px rgba(40,83,162,0.35)",
   dark: "0 4px 16px rgba(0,0,0,0.45)",
 } as const;
 
 /** 导图画布底色：折叠圆点的空心填充要和它一致，否则圆点像块污渍 */
-const CANVAS_BG = { light: "#ffffff", dark: "#1c1917" } as const;
+const CANVAS_BG = { light: "#ffffff", dark: "#121a25" } as const;
 
 /** 按分支号生成注入 markmap 的 CSS（作用域挂在 svg 的 state.id 类上） */
 function buildMarkmapCss(scopeId: string, dark: boolean): string {
   const rootShadow = dark ? ROOT_SHADOW.dark : ROOT_SHADOW.light;
   const canvas = dark ? CANVAS_BG.dark : CANVAS_BG.light;
-  const leafText = dark ? "#d6d3d1" : "#57534e";
+  const leafText = dark ? "#cbd5e1" : "#475569";
   const s = `.${scopeId}`;
 
   return `
@@ -111,7 +111,7 @@ ${s} .markmap-node[data-depth="0"] > .markmap-foreign > div > div {
 }
 ${s} .markmap-node[data-depth="0"]:hover > .markmap-foreign > div > div {
   transform: translateY(-1px);
-  box-shadow: ${dark ? "0 6px 20px rgba(0,0,0,0.55)" : "0 6px 20px rgba(79,70,229,0.42)"};
+  box-shadow: ${dark ? "0 6px 20px rgba(0,0,0,0.55)" : "0 6px 20px rgba(40,83,162,0.42)"};
 }
 /* 一级分支：浅底描边胶囊，颜色由节点上的 --mm-branch-* 变量下发 */
 ${s} .markmap-node[data-depth="1"] > .markmap-foreign > div > div {
@@ -356,7 +356,7 @@ export function MindmapView({ markdown, className }: { markdown: string; classNa
         className={cn(
           "group/map relative overflow-hidden rounded-xl border shadow-sm",
           dark
-            ? "border-white/10 bg-[#1c1917]"
+            ? "border-white/10 bg-[#121a25]"
             : "border-slate-200/80 bg-white",
         )}
       >

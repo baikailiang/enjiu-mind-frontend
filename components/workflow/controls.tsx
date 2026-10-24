@@ -3,13 +3,14 @@
 /**
  * 配置面板共享控件 + 变量引用选择器（{{#node_id.var#}} 深度选择）。
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Braces, Check, ChevronDown, ChevronRight, Copy, X } from "lucide-react";
+import { Braces, Check, ChevronDown, ChevronRight, Copy, HelpCircle, X } from "lucide-react";
 import {
   SECRET_MASKED_CLASS,
   SecretRevealButton,
 } from "@/components/ui/secret-input";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import type { UpstreamVarSource } from "@/types/workflow";
 
 export interface PanelProps {
@@ -42,7 +43,7 @@ export const HINT_FONT = "text-xs font-normal";
  */
 export const HINT_TONE = {
   /** 说明文字：字段说明 / 分组说明 / 操作引导。**最常见，要显眼** ——
-   *  用青色而不是灰色：灰字在一片中性色里几乎沉底，青色和品牌橙、琥珀、红都区分得开 */
+   *  用青色而不是灰色：灰字在一片中性色里几乎沉底，青色和品牌蓝、琥珀、红都区分得开 */
   hint: "text-teal-600 dark:text-teal-300",
   /** 注意事项：限制 / 前提条件 */
   warn: "text-amber-600 dark:text-amber-400",
@@ -77,17 +78,80 @@ export function Label({ children, hint }: { children: React.ReactNode; hint?: Re
 }
 
 /**
+ * 提示气泡的统一外观。
+ *
+ * 原先住在 panels.tsx，但 `Section` 的 `tip` 也要用同一套气泡 —— 而 controls 与
+ * panels 是单向依赖（panels 引 controls），气泡留在 panels 里 controls 就用不上。
+ * 下沉到这里后样式只有一份，panels 直接 import，不再各写一套 className。
+ */
+export function TipBubble({ children }: { children: ReactNode }) {
+  return (
+    <TooltipContent
+      side="top"
+      align="start"
+      sideOffset={8}
+      collisionPadding={12}
+      className="max-w-[280px] whitespace-normal break-words rounded-xl border border-[#243447] bg-[#152238] px-3.5 py-3 text-xs leading-5 text-stone-200 shadow-warm-lg dark:border-white/15 dark:bg-[#243447]"
+    >
+      {children}
+    </TooltipContent>
+  );
+}
+
+/** 标题 + 问号：说明收进问号里，标题行只留一个图标，不再把长文案平铺在字段旁边 */
+export function TipLabel({ children, tip }: { children: ReactNode; tip: ReactNode }) {
+  return (
+    <TooltipProvider delayDuration={150}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span
+            tabIndex={0}
+            className="mb-1.5 flex w-fit cursor-help items-center gap-1 rounded text-sm font-medium text-slate-600 outline-none focus-visible:ring-2 focus-visible:ring-brand-300/60 dark:text-stone-300"
+          >
+            {children}
+            <HelpCircle className="h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-stone-500" />
+          </span>
+        </TooltipTrigger>
+        <TipBubble>{tip}</TipBubble>
+      </Tooltip>
+    </TooltipProvider>
+  );
+}
+
+/** 只有问号图标的提示：用在「过滤（可选）」这种自带分组小标题的位置 */
+export function TipIcon({ tip, label = "说明" }: { tip: ReactNode; label?: string }) {
+  return (
+    <TooltipProvider delayDuration={150}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button
+            type="button"
+            aria-label={label}
+            className="shrink-0 rounded text-slate-400 outline-none transition hover:text-slate-600 focus-visible:ring-2 focus-visible:ring-brand-300/60 dark:text-stone-500 dark:hover:text-stone-300"
+          >
+            <HelpCircle className="h-3.5 w-3.5" />
+          </button>
+        </TooltipTrigger>
+        <TipBubble>{tip}</TipBubble>
+      </Tooltip>
+    </TooltipProvider>
+  );
+}
+
+/**
  * 配置面板里的分组小标题。
  *
  * 字段多的节点（HTTP / 工具调用各 9 个字段）原先是一路平铺下来，没有段落感，
  * 找一项要滚着看半天。这里用「小标题 + 一条延伸的细线」分段 ——
  * 比加粗大标题克制，不会和字段标签抢层级。
  */
-export function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+export function Section({ title, hint, tip, required, children }: { title: string; hint?: string; tip?: ReactNode; required?: boolean; children: React.ReactNode }) {
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-2">
         <span className="shrink-0 text-xs font-semibold text-slate-500 dark:text-stone-400">{title}</span>
+        {required && <span className="shrink-0 text-red-500" aria-hidden>*</span>}
+        {tip && <TipIcon tip={tip} label={`${title}说明`} />}
         {hint && <span className={`shrink-0 ${HINT_FONT} ${HINT_TONE.hint}`}>{hint}</span>}
         <span className="h-px flex-1 bg-slate-100 dark:bg-white/10" />
       </div>
@@ -96,7 +160,7 @@ export function Section({ title, hint, children }: { title: string; hint?: strin
   );
 }
 
-const inputClass =
+export const inputClass =
   "w-full rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-white/10 px-3 py-2.5 text-sm text-slate-800 dark:text-stone-200 outline-none transition placeholder:text-slate-400 dark:placeholder:text-stone-500 hover:border-slate-300 dark:hover:border-white/20 focus:border-brand-400 focus:ring-2 focus:ring-brand-100 dark:focus:ring-brand-400/40";
 
 export function TextInput({
@@ -260,7 +324,7 @@ export function Switch({
         {/* 滑块必须是实心浅色：轨道在选中态是实心 bg-brand-500，
             滑块若用 dark:bg-white/10 会直接融进轨道里，开关看起来是坏的。 */}
         <span
-          className="absolute top-0.5 h-4 w-4 rounded-full bg-white dark:bg-stone-100 transition-all"
+          className="absolute top-0.5 h-4 w-4 rounded-full bg-white dark:bg-slate-100 transition-all"
           style={{ left: checked ? 18 : 2 }}
         />
       </span>
@@ -287,13 +351,22 @@ export function IconButton({ onClick, title, children, disabled }: { onClick: ()
 /** 变量弹层的尺寸（与下面的 w-80 / max-h-80 对应）：用来算「下方放不下就向上弹」，以及右对齐时别越出视口 */
 const PICKER_W = 320;
 const PICKER_MAX_H = 336;
+/**
+ * 空态（没有任何上游变量）的弹层尺寸，与下面的 `w-60` 对应。
+ *
+ * 空态里只有两行说明，沿用 320px 会把文字顶到弹层最左缘 —— 而弹层又是右对齐
+ * `{}` 按钮的，于是文案离按钮将近 300px，看起来像浮在抽屉中间。收窄到 240px，
+ * 文案刚好占满一行半，视觉上就贴在按钮左下角。
+ */
+const EMPTY_PICKER_W = 240;
+const EMPTY_PICKER_MAX_H = 120;
 
 /**
  * 「已插入变量」的配色。
  *
  * 同一个变量（同一个 ref）始终同色 —— 插两次也是同色，一眼能认出「这是同一个」；
- * 不同变量按首次出现的顺序取色，超过 6 个循环。色相拉开（陶土 / 蓝 / 绿 / 紫 / 粉 / 琥珀），
- * 在浅色和深色底上都能分辨，也不和旁边的品牌橙撞成一片。
+ * 不同变量按首次出现的顺序取色，超过 6 个循环。色相拉开（学院蓝 / 天蓝 / 绿 / 紫 / 粉 / 琥珀），
+ * 在浅色和深色底上都能分辨，也不和旁边的品牌蓝撞成一片。
  */
 const TOKEN_TONES = [
   "bg-brand-50 text-brand-700 ring-brand-200 dark:bg-brand-500/15 dark:text-brand-300 dark:ring-brand-500/30",
@@ -393,7 +466,7 @@ function VarPickerPopover({
 
   if (!sources.length) {
     return (
-      <div ref={ref} style={style} className="fixed z-[60] max-h-80 w-80 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 text-sm text-slate-500 shadow-warm-lg dark:border-white/10 dark:bg-[#241d19] dark:text-stone-400">
+      <div ref={ref} style={style} className="fixed z-[60] max-h-80 w-60 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 text-sm text-slate-500 shadow-warm-lg dark:border-white/10 dark:bg-[#151e2a] dark:text-stone-400">
         {/* 上游连线断了但值里还留着引用时，这里也要能删 —— 否则只能去输入框里手动圈选 */}
         <InsertedTokens tokens={tokens} sources={sources} onRemove={onRemove} />
         <div className="p-2">
@@ -405,7 +478,7 @@ function VarPickerPopover({
   }
 
   return (
-    <div ref={ref} style={style} className="fixed z-[60] max-h-80 w-80 overflow-y-auto rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#241d19] p-1.5 shadow-warm-lg">
+    <div ref={ref} style={style} className="fixed z-[60] max-h-80 w-80 overflow-y-auto rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#151e2a] p-1.5 shadow-warm-lg">
       <InsertedTokens tokens={tokens} sources={sources} onRemove={onRemove} />
       {sources.map((src) => (
         <div key={src.node_id}>
@@ -446,6 +519,17 @@ function VarPickerPopover({
                 >
                   <span className="font-mono">{v.name}</span>
                   <span className={`ml-1 ${HINT_FONT} ${HINT_TONE.meta}`}>{v.type}</span>
+                  {/* 可选字段在原文没提到时根本不会出现在输出里，引用它会直接
+                      VARIABLE_NOT_FOUND。之前变量树一视同仁，用户无从判断
+                      哪些引用「可能拿不到值」。 */}
+                  {v.may_be_missing === "true" && (
+                    <span
+                      className="ml-1 rounded bg-amber-50 px-1 text-[11px] text-amber-700 dark:bg-amber-500/15 dark:text-amber-300"
+                      title="可选字段：原文没提到时不会输出，下游引用它会报「变量不存在」，建议用变量聚合节点兜底"
+                    >
+                      可能缺失
+                    </span>
+                  )}
                 </button>
               ))}
             </div>
@@ -634,7 +718,7 @@ function VarTokenField({
               top: tipPos.top,
               width: tipPos.width,
             }}
-            className="z-[70] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-white/15 dark:bg-stone-800"
+            className="z-[70] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-white/15 dark:bg-[#151e2a]"
           >
             <div className="flex items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/70 px-3 py-2 dark:border-white/10 dark:bg-white/5">
               <span className="text-xs font-semibold tracking-wide text-slate-500 dark:text-stone-400">
@@ -720,13 +804,18 @@ export function VarRefInput({
     onChange(value.slice(0, t.start) + value.slice(t.end));
   };
 
-  /** 贴着按钮右缘显示；下方放不下就向上弹（弹层高度按源码里的 max-h-80 估） */
+  /** 贴着按钮右缘显示；下方放不下就向上弹（弹层高度按源码里的 max-h-80 估）。
+   *  空态弹层窄得多（只有两行说明），宽度和高度估值都得跟着换，否则会按 320px
+   *  右对齐算出坐标、实际却渲染 240px，结果弹层整体偏左 80px。 */
   const openPicker = () => {
     const r = btnRef.current?.getBoundingClientRect();
     if (!r) return;
+    const empty = sources.length === 0;
+    const width = empty ? EMPTY_PICKER_W : PICKER_W;
+    const maxH = empty ? EMPTY_PICKER_MAX_H : PICKER_MAX_H;
     const below = window.innerHeight - r.bottom;
-    const top = below < PICKER_MAX_H + 12 ? Math.max(8, r.top - PICKER_MAX_H - 8) : r.bottom + 6;
-    const left = Math.max(8, Math.min(r.right - PICKER_W, window.innerWidth - PICKER_W - 8));
+    const top = below < maxH + 12 ? Math.max(8, r.top - maxH - 8) : r.bottom + 6;
+    const left = Math.max(8, Math.min(r.right - width, window.innerWidth - width - 8));
     setPos({ top, left });
     setOpen(true);
   };
@@ -758,7 +847,7 @@ export function VarRefInput({
       >
         <Braces className="h-4 w-4" />
         {tokens.length > 0 && (
-          <span className="pointer-events-none absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-brand-500 px-1 text-[10px] font-medium leading-none text-white ring-2 ring-white dark:ring-[#241d19]">
+          <span className="pointer-events-none absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-brand-500 px-1 text-[10px] font-medium leading-none text-white ring-2 ring-white dark:ring-[#151e2a]">
             {tokens.length}
           </span>
         )}

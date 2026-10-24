@@ -79,7 +79,7 @@ function NodeShell({ id, selected, children, showSource = true, showTarget = tru
     // 卡片内的交互元素（连线端点 Handle 自带 nodrag、流式输出滚动框、引导按钮）用
     // nodrag 排除，点击、滚动、拉线都不受影响。
     <div
-      className={`wf-node-drag-handle w-64 cursor-grab active:cursor-grabbing rounded-2xl border bg-white dark:bg-[#29221e] shadow-warm transition-all ${ring} ${
+      className={`wf-node-drag-handle w-64 cursor-grab active:cursor-grabbing rounded-2xl border bg-white dark:bg-[#1a2431] shadow-warm transition-all ${ring} ${
         selected ? "border-brand-500 shadow-warm-lg" : unconfigured ? "border-amber-300 dark:border-amber-500/30" : "border-slate-200 dark:border-white/10"
       } ${dimmed ? "opacity-50" : ""} ${className || ""}`}
     >
@@ -174,7 +174,7 @@ function StartNodeShell({ id, selected, children, extraHandles }: ShellProps) {
 
       {/* 卡片本体 */}
       <div
-        className={`mt-1.5 rounded-xl border bg-white shadow-warm transition-all dark:bg-[#29221e] ${ring} ${
+        className={`mt-1.5 rounded-xl border bg-white shadow-warm transition-all dark:bg-[#1a2431] ${ring} ${
           selected ? "border-brand-500 shadow-warm-lg" : "border-slate-200 dark:border-white/10"
         }`}
       >
@@ -543,8 +543,34 @@ const NodeWrapper = memo(function WfNodeCard({ id, data, selected }: NodeProps) 
         return <Field label="文档" value={String(payload.url || "").slice(0, 40) || "-"} mono />;
       case "list_operator":
         return <Field label="输入" value={String(payload.input || "").slice(0, 40) || "-"} mono />;
-      case "tool_call":
-        return <Field label="调用" value={`${payload.method} ${String(payload.url || "").slice(0, 30)}`} mono />;
+      case "tool_call": {
+        const source = String(payload.source || "");
+        if (source === "mcp") {
+          return (
+            <div>
+              <Field label="MCP" value={String(payload.server_name || (payload.server_id ? `#${payload.server_id}` : "-"))} />
+              <Field label="工具" value={String(payload.tool_name || (payload.tool_id ? `#${payload.tool_id}` : "未选择"))} mono />
+            </div>
+          );
+        }
+        if (source === "skill") {
+          if (String(payload.execution_mode || "") === "script") {
+            return (
+              <div>
+                <Field label="技能" value={String(payload.skill_name || (payload.skill_id ? `#${payload.skill_id}` : "未选择"))} />
+                <Field label="脚本" value={String(payload.script_path || "未选择脚本").slice(0, 40)} mono />
+              </div>
+            );
+          }
+          return (
+            <div>
+              <Field label="技能" value={String(payload.skill_name || (payload.skill_id ? `#${payload.skill_id}` : "未选择"))} />
+              {payload.model ? <Field label="模型" value={String(payload.model)} mono /> : null}
+            </div>
+          );
+        }
+        return <Field label="调用" value={`${payload.method || "GET"} ${String(payload.url || "").slice(0, 30)}`} mono />;
+      }
       case "answer":
         return (
           <div>

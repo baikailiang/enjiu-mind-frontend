@@ -3,11 +3,13 @@
 /**
  * 各节点类型的配置面板（在右侧 Drawer 中展示）。
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
-import { ChevronRight, ExternalLink, Plus, X } from "lucide-react";
+import { ChevronRight, ExternalLink, HelpCircle, Loader2, Plus, X } from "lucide-react";
 import type { UpstreamVarSource } from "@/types/workflow";
 import type { AiModel } from "@/types/model";
+import type { McpServer, McpTool } from "@/types/mcp";
+import type { SkillPack, SkillPackFile } from "@/types/skill-pack";
 import type { PanelProps } from "@/components/workflow/controls";
 import {
   HINT_FONT,
@@ -23,11 +25,15 @@ import {
   Switch,
   TextArea,
   TextInput,
+  TipIcon,
+  TipLabel,
   VarRefInput,
   useListHelper,
 } from "@/components/workflow/controls";
 import { CONDITION_OPERATORS, START_TRIGGER_OPTIONS, startDefaultVariables, startTriggerOf } from "@/components/workflow/constants";
 import { LlmModelPicker } from "@/components/workflow/llm-model-picker";
+import { ListFieldCombobox, useListFieldOptions } from "@/components/workflow/list-field-input";
+import { argumentDefaults, propertyType, propertyTypeLabel, schemaProperties, schemaRequired, toolOptions } from "@/components/workflow/mcp-schema";
 import { SubgraphEditor } from "@/components/workflow/subgraph-editor";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { globalVariablesOf, useWorkflowStore } from "@/components/workflow/store";
@@ -66,6 +72,22 @@ const VAR_TYPE_OPTIONS = [
   { value: "object", label: "对象 (JSON)" },
 ];
 
+// 开始节点专属：文档 / 图片是运行时的上传资产，代码节点输出等场景不适用
+const START_VAR_TYPE_OPTIONS = [
+  ...VAR_TYPE_OPTIONS,
+  { value: "document", label: "文档" },
+  { value: "image", label: "图片" },
+];
+
+const FILE_VAR_HINTS: Record<string, string> = {
+  document: "支持 PDF / DOCX / PPTX / XLSX / TXT / MD / CSV / JSON，单个文件 ≤20MB",
+  image: "支持 PNG / JPG / WEBP，单个文件 ≤20MB",
+};
+
+function isFileVarType(type?: string): boolean {
+  return type === "document" || type === "image";
+}
+
 const HTTP_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"].map((m) => ({ value: m, label: m }));
 const HTTP_BODY_TYPES = [
   { value: "none", label: "无" },
@@ -99,16 +121,28 @@ function SwitchRow({
   onChange,
   label,
   hint,
+  tip,
 }: {
   checked: boolean;
   onChange: (v: boolean) => void;
   label: string;
   /** 开关下面的一句说明（可选）。走全局提示色，别手写灰阶 */
   hint?: string;
+  /**
+   * 说明收进标签后的问号（可选）。长说明优先用这个：平铺在开关下面会把「一行开关」
+   * 撑成三行卡片，同屏几个开关高矮不齐。
+   *
+   * 注意问号必须画在 `Switch` 的 button **外面** —— <button> 里套
+   * <button>（TipIcon 的触发器）是非法 DOM 嵌套，浏览器会重排。
+   */
+  tip?: ReactNode;
 }) {
   return (
     <div className="rounded-xl border border-slate-200 px-3 py-2.5 dark:border-white/10">
-      <Switch checked={checked} onChange={onChange} label={label} />
+      <div className="flex items-center gap-1.5">
+        <Switch checked={checked} onChange={onChange} label={label} />
+        {tip && <TipIcon tip={tip} label={`${label}说明`} />}
+      </div>
       {hint && <p className={`mt-1 ${HINT_FONT} ${HINT_TONE.hint}`}>{hint}</p>}
     </div>
   );
@@ -140,7 +174,9 @@ function StartTriggerPicker({ vars, onPick }: {
 }) {
   return (
     <div>
-      <Label hint="选定后可在这里配置它的输入参数">选择开始节点</Label>
+      <TipLabel tip="开始节点决定工作流如何被触发。">
+        选择开始节点
+      </TipLabel>
       <div className="space-y-2">
         {START_TRIGGER_OPTIONS.map((opt) => {
           const Icon = opt.icon;
@@ -178,9 +214,6 @@ function StartTriggerPicker({ vars, onPick }: {
           );
         })}
       </div>
-      <p className={`mt-3 leading-5 ${HINT_FONT} ${HINT_TONE.hint}`}>
-        开始节点决定工作流如何被触发；选定后随时可以在画布上继续连线与配置下游节点。
-      </p>
     </div>
   );
 }
@@ -198,7 +231,7 @@ export function StartPanel({ data, onChange }: PanelProps) {
 
   return (
     <div>
-      <Label hint="运行工作流时由调用方传入">输入参数</Label>
+      <TipLabel tip="运行工作流时由调用方传入">输入参数</TipLabel>
       <div className="space-y-2">
         {vars.map((v, i) => (
           <div key={i} className="space-y-1.5 rounded-xl border border-slate-200 p-2 dark:border-white/10">
@@ -211,7 +244,18 @@ export function StartPanel({ data, onChange }: PanelProps) {
                 />
               </div>
               <div className="w-36 shrink-0">
-                <Select value={v.type || "string"} onChange={(t) => h.update(i, { ...v, type: t as VarDecl["type"] })} options={VAR_TYPE_OPTIONS} />
+                <Select
+                  value={v.type || "string"}
+                  onChange={(t) =>
+                    h.update(i, {
+                      ...v,
+                      type: t as VarDecl["type"],
+                      // 文件类型没有「默认值」语义，切过去时清掉旧默认值，避免 DSL 里留下无效配置
+                      ...(isFileVarType(t) ? { default: null } : {}),
+                    })
+                  }
+                  options={START_VAR_TYPE_OPTIONS}
+                />
               </div>
               <IconButton onClick={() => h.remove(i)} title="删除">
                 ×
@@ -229,14 +273,23 @@ export function StartPanel({ data, onChange }: PanelProps) {
                   ariaLabel="必填"
                 />
               </div>
-              <div>
-                <Label>默认值</Label>
-                <TextInput
-                  value={String(v.default ?? "")}
-                  placeholder="留空表示没有默认值"
-                  onChange={(d) => h.update(i, { ...v, default: d })}
-                />
-              </div>
+              {isFileVarType(v.type) ? (
+                <div>
+                  <Label>文件</Label>
+                  <p className={`rounded-lg bg-slate-50 px-2.5 py-1.5 leading-5 dark:bg-white/5 ${HINT_FONT} ${HINT_TONE.hint}`}>
+                    {FILE_VAR_HINTS[v.type || "document"]}
+                  </p>
+                </div>
+              ) : (
+                <div>
+                  <Label>默认值</Label>
+                  <TextInput
+                    value={String(v.default ?? "")}
+                    placeholder="留空表示没有默认值"
+                    onChange={(d) => h.update(i, { ...v, default: d })}
+                  />
+                </div>
+              )}
             </div>
           </div>
         ))}
@@ -252,7 +305,7 @@ export function EndPanel({ data, onChange, sources }: PanelProps) {
   const h = useListHelper<{ name: string; value: string }>(outs, (next) => onChange({ outputs: next }));
   return (
     <div>
-      <Label hint="工作流跑完后对外给出的结果">输出变量映射</Label>
+      <Label>输出变量</Label>
       {outs.length === 0 ? (
         <p className={`rounded-xl border border-dashed border-slate-200 px-3 py-3 leading-5 dark:border-white/10 ${HINT_FONT} ${HINT_TONE.hint}`}>
           还没有输出。点下面「添加输出」加一行：左边写输出名（例如{" "}
@@ -286,6 +339,11 @@ export function EndPanel({ data, onChange, sources }: PanelProps) {
           ))}
         </div>
       )}
+      {outs.some((o) => !String(o.value || "").trim()) && (
+        <p className={`mt-1.5 ${HINT_FONT} ${HINT_TONE.warn}`}>
+          还有输出没选值：运行时会得到空字符串。点右侧 {"{}"} 从上游变量里选，别手打。
+        </p>
+      )}
       <AddButton label="添加输出" onClick={() => h.add({ name: "", value: "" })} />
     </div>
   );
@@ -294,19 +352,77 @@ export function EndPanel({ data, onChange, sources }: PanelProps) {
 // ---------------- LLM ----------------
 export function LlmPanel({ data, onChange, sources }: PanelProps) {
   const d = data as Partial<LlmData>;
+  /** 图片地址列表：历史节点没有这个字段，按空数组处理 */
+  const images = Array.isArray(d.images) ? d.images : [];
+  /** 单次最多 4 张（与后端 image_input.MAX_IMAGES 一致，超出的会被后端截断并提示） */
+  const maxImages = 4;
+  const updateImage = (idx: number, value: string) =>
+    onChange({ images: images.map((v, i) => (i === idx ? value : v)) });
   return (
     <div className="space-y-5">
       <Section title="模型">
         <LlmModelPicker data={data} onChange={onChange} />
+        {/* 有图但选的是「深度思考」：软提示，不拦 —— model_type 只是用途声明，
+            不是能力证明（qwen3.8-max 在 llm 分组里也能识图） */}
+        {images.length > 0 && String(d.model_type || "") !== "vlm" && (
+          <p className={`rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 leading-5 text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-400 ${HINT_FONT}`}>
+            已配置图片，但当前选的是「深度思考」模型。若它不支持图片，运行时会报「模型不接受图片」或返回空正文 ——
+            建议到上面的「视觉理解」分组里选一个模型。
+          </p>
+        )}
       </Section>
       <Section title="提示词">
         <div>
-          <Label hint="设定模型的角色与行为约束">System Prompt</Label>
+          <TipLabel tip="设定模型的角色与行为约束">System Prompt</TipLabel>
           <VarRefInput multiline value={String(d.system_prompt || "")} onChange={(system_prompt) => onChange({ system_prompt })} sources={sources} rows={6} />
         </div>
         <div>
-          <Label hint="点 {x} 插入上游变量，或按 / 唤起">User Prompt</Label>
+          <TipLabel tip="点输入框右侧 {} 从上游变量里选，或在多行输入框内按 / 唤起">User Prompt</TipLabel>
           <VarRefInput multiline value={String(d.prompt || "")} onChange={(prompt) => onChange({ prompt })} sources={sources} rows={8} />
+        </div>
+      </Section>
+      <Section title="图片输入" tip="可选，最多 4 张">
+        <div className="space-y-2">
+          {images.map((url, idx) => (
+            <div key={idx} className="flex items-center gap-1.5">
+              <div className="min-w-0 flex-1">
+                <VarRefInput
+                  value={url}
+                  onChange={(v) => updateImage(idx, v)}
+                  sources={sources}
+                  placeholder="图片地址：https 直链，或插入上游变量"
+                />
+              </div>
+              <IconButton
+                onClick={() => onChange({ images: images.filter((_, i) => i !== idx) })}
+                title="删除这张图"
+              >
+                <X className="h-3.5 w-3.5" />
+              </IconButton>
+            </div>
+          ))}
+          {images.length < maxImages && (
+            <AddButton label="添加图片" onClick={() => onChange({ images: [...images, ""] })} />
+          )}
+          <p className={`${HINT_FONT} ${HINT_TONE.hint}`}>
+            每行一个地址，支持插入上游变量（上游给出数组时会自动展开）。只接受 png / jpeg / webp，
+            单张 ≤10MB、总量 ≤20MB。
+          </p>
+          {/* 分隔线：上面的说明是「怎么填地址」，下面是另一个选项，紧贴着会看成一句 */}
+          {images.length > 0 && (
+            <div className="border-t border-slate-100 pt-3 dark:border-white/10">
+              <TipLabel tip="低更省 token，高看得更细">图片细节</TipLabel>
+              <Select
+                value={d.image_detail || "auto"}
+                onChange={(image_detail) => onChange({ image_detail })}
+                options={[
+                  { value: "auto", label: "自动（默认）" },
+                  { value: "low", label: "低（省 token）" },
+                  { value: "high", label: "高（更精细）" },
+                ]}
+              />
+            </div>
+          )}
         </div>
       </Section>
       <Section title="生成参数">
@@ -314,7 +430,7 @@ export function LlmPanel({ data, onChange, sources }: PanelProps) {
         {/* 温度：独立卡片，当前值以徽标实时跟随滑杆 */}
         <div className="rounded-xl border border-slate-200 p-3 dark:border-white/10">
           <div className="flex items-center justify-between">
-            <Label hint="越低越精确稳定，越高越发散有创造性">温度</Label>
+            <TipLabel tip="越低越精确稳定，越高越发散有创造性">温度</TipLabel>
             <span className="rounded-lg bg-brand-50 px-2 py-0.5 text-sm font-semibold tabular-nums text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">
               {Number(d.temperature ?? 0.7).toFixed(1)}
             </span>
@@ -322,7 +438,7 @@ export function LlmPanel({ data, onChange, sources }: PanelProps) {
           <input
             type="range"
             min={0}
-            max={2}
+            max={1.9}
             step={0.1}
             value={Number(d.temperature ?? 0.7)}
             onChange={(e) => onChange({ temperature: Number(e.target.value) })}
@@ -344,7 +460,12 @@ export function LlmPanel({ data, onChange, sources }: PanelProps) {
             <TextInput type="number" value={String(d.timeout ?? 120)} onChange={(v) => onChange({ timeout: Number(v) || 120 })} />
           </div>
         </div>
-        <SwitchRow checked={d.stream !== false} onChange={(stream) => onChange({ stream })} label="流式输出" />
+        <SwitchRow
+          checked={d.stream !== false}
+          onChange={(stream) => onChange({ stream })}
+          label="流式输出"
+          tip="边生成边逐字返回。关闭后一次性返回完整文本；API 阻塞运行始终一次性返回，与此开关无关。"
+        />
         {/* 「输出给最终用户」：把生成内容推到 answer 通道。
             只有 LLM 节点做得到**真**流式 —— answer / end 节点都在上游跑完之后才执行，
             手里只有完整文本，只能切块「假装」逐字。 */}
@@ -352,8 +473,37 @@ export function LlmPanel({ data, onChange, sources }: PanelProps) {
           checked={d.reply_to_user === true}
           onChange={(reply_to_user) => onChange({ reply_to_user })}
           label="输出给最终用户"
-          hint="打开后模型生成的内容会实时推给最终用户；要和上面的「流式输出」一起打开才有逐字效果。"
+          tip="把生成内容实时推给最终用户。与「流式输出」同时开启才逐字，否则一次性推送整段。"
         />
+      </div>
+      </Section>
+      <Section title="会话上下文">
+      <div className="space-y-3">
+        <SwitchRow
+          checked={d.use_conversation_history === true}
+          onChange={(use_conversation_history) =>
+            onChange({ use_conversation_history })
+          }
+          label="使用会话上下文"
+          tip="仅对已发布应用的同一会话生效。开启后该节点会携带最近几轮用户/助手消息；同一工作流的多个 LLM 节点可分别设置。"
+        />
+        {d.use_conversation_history === true && (
+          <div>
+            <Label>携带轮数</Label>
+            <TextInput
+              type="number"
+              value={String(d.history_turns ?? 6)}
+              onChange={(v) =>
+                onChange({
+                  history_turns: Math.max(1, Math.min(20, Number(v) || 6)),
+                })
+              }
+            />
+            <p className="mt-1 text-xs text-slate-400 dark:text-stone-500">
+              最近 1–20 轮，默认 6 轮。
+            </p>
+          </div>
+        )}
       </div>
       </Section>
       <ContinueOnError data={data} onChange={onChange} />
@@ -391,7 +541,10 @@ export function CodePanel({ data, onChange, sources }: PanelProps) {
         />
       </div>
       </Section>
-      <Section title="输入变量" hint="映射为 main 的 variables 参数">
+      <Section
+        title="输入变量"
+        hint="映射为 main 的 variables 参数"
+      >
         <div className="space-y-1.5">
           {vars.map((item, i) => (
             <NamedValueRow
@@ -786,7 +939,27 @@ export function KnowledgePanel({ data, onChange, sources }: PanelProps) {
       </Section>
       <Section title="检索">
       <div>
-        <Label hint="点 {x} 引用上游变量，如 {{#start_1.query#}}">检索语句 / 查询变量</Label>
+        {/* 说明走悬浮提示：这张抽屉里检索区只有 1 行输入框的位置，
+            一段三四行的说明平铺进来会把 Top K 那一排顶得很低，且每次配置都要
+            重新读一遍。问号提示与提取节点的「超时/失败重试」等处保持一致。 */}
+        <TipLabel
+          tip={
+            <>
+              <p className="mb-2 text-[11px] font-medium text-stone-400">拿去库里比对的文本</p>
+              <p className="mb-2">
+                <span className="font-mono text-stone-100">{"{{#start_1.query#}}"}</span>
+                {" 是引用上游开始节点的 "}
+                <span className="font-mono text-stone-100">query</span>
+                {" 变量，运行时替换成用户原话；也可直接写死一句话（调试用），或文本混排，如 "}
+                <span className="font-mono text-stone-100">{"退换货政策 {{#start_1.product#}}"}</span>
+                {"。"}
+              </p>
+              <p className="text-stone-400">
+                {"点输入框右侧 {} 从上游变量里选，别手打节点 ——引用不存在的变量会直接报错，不会静默变成空值。"}
+              </p>
+            </>
+          }
+        >检索语句 / 查询变量</TipLabel>
         <VarRefInput multiline rows={2} value={String(data.query || "")} onChange={(query) => onChange({ query })} sources={sources} mono />
       </div>
       <div className="grid grid-cols-3 gap-2">
@@ -819,7 +992,14 @@ export function KnowledgePanel({ data, onChange, sources }: PanelProps) {
 // ---------------- 迭代 ----------------
 export function IterationPanel({ data, onChange, sources }: PanelProps) {
   return (
-    <div className="space-y-5">
+    // 字号整体上调一档（14px → 15px）：这个面板字段密、又嵌着子图编辑器，
+    // 沿用默认 14px 时标签和输入值看着偏小。
+    //
+    // 用后代选择器（`[&_label]` 这类）只调**配置项**这一层 —— label / 输入框 / 下拉 / 多行框；
+    // 刻意不碰分组标题（12px semibold，本身是层级标记）和子图编辑器里的紧凑徽标
+    // （10/11px，一放大会把原本一行放得下的步骤行撑成两行）。
+    // 这些类只在本面板生效，`controls.tsx` 里的共享控件一行没改，其他节点面板不受影响。
+    <div className="space-y-5 [&_input]:text-[15px] [&_label]:text-[15px] [&_select]:text-[15px] [&_textarea]:text-[15px]">
       <Section title="迭代对象">
       <div>
         <Label hint="引用上游数组变量">迭代输入</Label>
@@ -837,7 +1017,39 @@ export function IterationPanel({ data, onChange, sources }: PanelProps) {
           <TextInput type="number" value={String(data.timeout ?? 120)} onChange={(v) => onChange({ timeout: Number(v) || 120 })} />
         </div>
         <div>
-          <Label>失败策略</Label>
+          {/* 「失败策略」的说明走**悬浮提示**，不占版面：这一格只有约 121px 宽，
+              一句说明塞进去会被挤成好几行窄条，把旁边两格顶得上下不对齐。
+              用 Tooltip 而不是 title 属性：Tooltip 走 Portal（不会被抽屉的 overflow-y-auto 裁掉）、
+              可控制样式与延迟，键盘 focus 也能触发。 */}
+          <TooltipProvider delayDuration={150}>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span
+                  tabIndex={0}
+                  className="mb-1.5 flex cursor-help items-center gap-1 rounded text-[15px] font-medium text-slate-600 outline-none focus-visible:ring-2 focus-visible:ring-brand-300/60 dark:text-stone-300"
+                >
+                  失败策略
+                  <HelpCircle className="h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-stone-500" />
+                </span>
+              </TooltipTrigger>
+              <TooltipContent
+                side="top"
+                align="start"
+                sideOffset={8}
+                collisionPadding={12}
+                className="max-w-[280px] rounded-xl border border-[#243447] bg-[#152238] px-3.5 py-3 shadow-warm-lg dark:border-white/15 dark:bg-[#243447]"
+              >
+                {/* 两行对照比一整句更好扫：一眼看出两个选项的差别就是「其余跑不跑」 */}
+                <p className="mb-2 text-[11px] font-medium text-stone-400">单项子图失败时</p>
+                <div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-xs leading-5">
+                  <span className="font-semibold text-white">终止</span>
+                  <span className="text-stone-300">整个迭代直接失败</span>
+                  <span className="font-semibold text-white">跳过继续</span>
+                  <span className="text-stone-300">这一项记失败，其余继续</span>
+                </div>
+              </TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
           <Select
             value={String(data.error_policy || "terminate")}
             onChange={(error_policy) => onChange({ error_policy })}
@@ -851,9 +1063,13 @@ export function IterationPanel({ data, onChange, sources }: PanelProps) {
         value={data.subgraph}
         onChange={(subgraph) => onChange({ subgraph: subgraph as Record<string, unknown> })}
       />
-      <p className={`mt-2 rounded-xl bg-cyan-50 px-3 py-2 leading-5 text-cyan-700 dark:bg-cyan-500/15 dark:text-cyan-400 ${HINT_FONT}`}>
-        每个数组元素依次经过这些步骤；end 的输出按项聚合为 results 数组。需要分支等复杂结构时切「JSON 模式」。
-      </p>
+      {/* 三条要点各占一行。原先是一句用「；」「。」串起来的长句，
+          三个信息点挤在一起，读到一半得回头找断点，所以改成列表。 */}
+      <ul className={`mt-2 list-disc space-y-0.5 rounded-xl bg-cyan-50 py-2 pl-6 pr-3 leading-5 text-cyan-700 dark:bg-cyan-500/15 dark:text-cyan-400 ${HINT_FONT}`}>
+        <li>每个数组元素依次经过这些步骤</li>
+        <li>各项结果按顺序汇总成迭代节点的 results 输出</li>
+        <li>需要分支等复杂结构时切「JSON 模式」</li>
+      </ul>
       </Section>
       <ContinueOnError data={data} onChange={onChange} />
     </div>
@@ -957,16 +1173,16 @@ function ClassifierCaseEditor({ caseItem, onCaseChange, onCaseRemove }: {
   return (
     <div className="rounded-xl border border-fuchsia-100 bg-fuchsia-50/40 p-2 dark:border-fuchsia-500/30 dark:bg-fuchsia-500/15">
       <div className="flex items-center gap-1.5">
-        <div className="flex-1">
+        <FullTextTip className="flex-1" text={caseItem.name}>
           <TextInput value={caseItem.name || ""} placeholder="分类名称" onChange={(name) => onCaseChange({ ...caseItem, name })} />
-        </div>
+        </FullTextTip>
         <IconButton onClick={onCaseRemove} title="删除分类">
           ×
         </IconButton>
       </div>
-      <div className="mt-1.5">
+      <FullTextTip className="mt-1.5" text={caseItem.description}>
         <TextInput value={caseItem.description || ""} placeholder="分类描述（帮助模型判断，可选）" onChange={(description) => onCaseChange({ ...caseItem, description })} />
-      </div>
+      </FullTextTip>
       <p className={`mt-1 ${HINT_FONT} ${HINT_TONE.meta}`}>分支标识：case-{caseItem.id}</p>
     </div>
   );
@@ -982,7 +1198,15 @@ export function ClassifierPanel({ data, onChange, sources }: PanelProps) {
         <VarRefInput multiline rows={2} value={String(data.query || "")} onChange={(query) => onChange({ query })} sources={sources} mono />
       </div>
       <div>
-        <Label hint="每个分类生成一条独立分支连线；未命中走 else">分类类别</Label>
+        <Label>分类类别</Label>
+        {/* 真机验证的结论：模型被要求「从给定类别中选最匹配的一个」，没有「其他」时
+            连「你好，在吗」都会被硬塞进某个业务类别（实测分到了「查订单」）。
+            现在提示词已允许模型回答「无法判断」走「否则」，但加一个「其他」类别仍然更好：
+            寒暄/无关问题能单独接一条回复，而不是和真正的异常共用兜底。
+            用说明色而不是琥珀色：这是配置建议，不是错误警告。 */}
+        <p className={`mt-1 rounded-xl bg-teal-50 px-3 py-2 leading-5 dark:bg-teal-500/10 ${HINT_FONT} ${HINT_TONE.hint}`}>
+          建议加一个「其他」类别 —— 无关问题会落进它。
+        </p>
         <div className="space-y-2">
           {classes.map((c, i) => (
             <ClassifierCaseEditor
@@ -1003,12 +1227,16 @@ export function ClassifierPanel({ data, onChange, sources }: PanelProps) {
         <div className="mt-3 grid grid-cols-2 gap-2">
           <div>
             <Label>温度 {String(data.temperature ?? 0)}</Label>
-            <input
-              type="range" min={0} max={2} step={0.1}
-              value={Number(data.temperature ?? 0)}
-              onChange={(e) => onChange({ temperature: Number(e.target.value) })}
-              className="w-full accent-brand-600 dark:accent-brand-500"
-            />
+            {/* 原生 range 默认高约 16px，右侧 TextInput 是 42px（py-2.5 + text-sm + 边框），
+                直接并排会顶边对齐、中线错开。给滑动条一个等高的居中容器对齐两者中心线。 */}
+            <div className="flex h-[42px] items-center">
+              <input
+                type="range" min={0} max={1.9} step={0.1}
+                value={Number(data.temperature ?? 0)}
+                onChange={(e) => onChange({ temperature: Number(e.target.value) })}
+                className="w-full accent-brand-600 dark:accent-brand-500"
+              />
+            </div>
           </div>
           <div>
             <Label>超时(s)</Label>
@@ -1022,67 +1250,229 @@ export function ClassifierPanel({ data, onChange, sources }: PanelProps) {
 }
 
 // ---------------- 参数提取 ----------------
+
+/** 字段填法说明：行内长句拆成「标签 + 说明」对照，和「失败策略」提示同一排版 */
+function FieldTip({ title, field, empty }: { title: string; field: ReactNode; empty: string }) {
+  const row = "grid grid-cols-[auto_1fr] gap-x-3 text-xs leading-5";
+  return (
+    <>
+      <p className="mb-2 text-[11px] font-medium text-stone-400">{title}</p>
+      <div className={`${row} gap-y-1.5`}>
+        <span className="font-semibold text-white">字段</span>
+        <span className="text-stone-300">{field}</span>
+        <span className="font-semibold text-white">留空</span>
+        <span className="text-stone-300">{empty}</span>
+        <span className="font-semibold text-white">下拉建议</span>
+        <span className="text-stone-300">来自上游数组本次或最近一次运行的真实字段</span>
+        <span className="font-semibold text-white">手动输入</span>
+        <span className="text-stone-300">也支持 a.b 嵌套路径</span>
+      </div>
+    </>
+  );
+}
+
+/**
+ * 单行输入框的「看全文」提示：内容一长，输入框里就只露出前半截。
+ * 悬浮（或键盘聚焦到框内）时用提示卡展示完整文本；空内容不弹，避免出现空白卡片。
+ *
+ * 提示卡限高并自身可滚：描述类字段（提取字段描述、分类描述）用户可能写几百字，
+ * 不限高会顶穿视口；指针移进提示卡不会关闭，滚轮也就能读到底。
+ */
+function FullTextTip({
+  text,
+  className = "",
+  children,
+}: {
+  text?: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  const content = text?.trim();
+  if (!content) return <div className={className}>{children}</div>;
+  return (
+    <TooltipProvider delayDuration={300}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <div className={className}>{children}</div>
+        </TooltipTrigger>
+        <TooltipContent
+          side="top"
+          align="start"
+          sideOffset={6}
+          collisionPadding={12}
+          className="max-h-[45vh] max-w-[320px] overflow-y-auto overscroll-contain whitespace-pre-wrap break-words rounded-xl border border-[#243447] bg-[#152238] px-3 py-2 text-xs leading-5 text-stone-200 shadow-warm-lg dark:border-white/15 dark:bg-[#243447]"
+        >
+          {content}
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  );
+}
+
+type ExtractorField = { name: string; type?: string; item_type?: string; description?: string; required?: boolean };
+
+/** 数组字段的元素类型选项：any = 不约束（历史行为，交给下游自己判断） */
+const EXTRACTOR_ITEM_TYPES = [
+  { value: "any", label: "不限" },
+  { value: "string", label: "字符串" },
+  { value: "number", label: "数字" },
+  { value: "boolean", label: "布尔" },
+  { value: "object", label: "对象" },
+];
+
 export function ExtractorPanel({ data, onChange, sources }: PanelProps) {
-  const fields = (data.fields as { name: string; type?: string; description?: string; required?: boolean }[]) || [];
-  const fh = useListHelper<{ name: string; type?: string; description?: string; required?: boolean }>(fields, (next) => onChange({ fields: next }));
+  const fields = (data.fields as ExtractorField[]) || [];
+  const fh = useListHelper<ExtractorField>(fields, (next) => onChange({ fields: next }));
+
+  // 重名/空名在前端就标出来：后端保存草稿是宽松的（允许没配完），
+  // 但发布时会拦；等到点发布才看到红条，用户得回头一个个找是同名。
+  const nameCount = new Map<string, number>();
+  fields.forEach((f) => {
+    const n = String(f.name || "").trim();
+    if (n) nameCount.set(n, (nameCount.get(n) || 0) + 1);
+  });
+  const duplicateNames = [...nameCount.entries()].filter(([, count]) => count > 1).map(([name]) => name);
+  const blankNameIndexes = fields.map((f, i) => (String(f.name || "").trim() ? -1 : i)).filter((i) => i >= 0);
+
   return (
     <div className="space-y-3">
       <div>
-        <Label hint="要从中提取参数的文本">输入</Label>
+        <TipLabel tip="要从中提取参数的文本">输入</TipLabel>
         <VarRefInput multiline rows={3} value={String(data.input || "")} onChange={(input) => onChange({ input })} sources={sources} mono />
       </div>
       <div>
-        <Label hint="字段将平铺为该节点的输出变量">提取字段 Schema</Label>
+        <TipLabel tip="字段将平铺为该节点的输出变量">提取字段</TipLabel>
+        {(duplicateNames.length > 0 || blankNameIndexes.length > 0) && (
+          <p className="mb-1.5 rounded-lg bg-amber-50 px-2 py-1.5 text-xs leading-5 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">
+            {duplicateNames.length > 0
+              ? `字段名重复：${duplicateNames.join("、")} —— 同名会写同一个输出变量、互相覆盖，发布时会被拒绝。`
+              : `第 ${blankNameIndexes.map((i) => i + 1).join("、")} 个字段还没填名字，发布会失败。`}
+          </p>
+        )}
         <div className="space-y-1.5">
-          {fields.map((f, i) => (
-            <div key={i} className="space-y-1 rounded-xl border border-purple-100 p-2 dark:border-purple-500/30">
-              <div className="flex items-center gap-1.5">
-                <div className="flex-1">
-                  <TextInput value={f.name} placeholder="字段名" mono onChange={(name) => fh.update(i, { ...f, name })} />
+          {fields.map((f, i) => {
+            return (
+              <div key={i} className="space-y-1 rounded-xl border border-purple-100 p-2 dark:border-purple-500/30">
+                <div className="flex items-center gap-1.5">
+                  <div className="flex-1">
+                    <TextInput
+                      value={f.name}
+                      placeholder="字段名"
+                      mono
+                      onChange={(v) => fh.update(i, { ...f, name: v })}
+                    />
+                  </div>
+                  <div className="w-36 shrink-0">
+                    <Select
+                      value={f.type || "string"}
+                      onChange={(t) =>
+                        fh.update(i, {
+                          ...f,
+                          type: t,
+                          // 切成非数组时把元素类型清掉，避免留下无意义的脏配置
+                          item_type: t === "array" ? f.item_type || "any" : "",
+                        })
+                      }
+                      options={[
+                        { value: "string", label: "字符串" },
+                        { value: "number", label: "数字" },
+                        { value: "boolean", label: "布尔" },
+                        { value: "array", label: "数组" },
+                      ]}
+                    />
+                  </div>
+                  <IconButton onClick={() => fh.remove(i)} title="删除">
+                    ×
+                  </IconButton>
                 </div>
-                <div className="w-36 shrink-0">
-                  <Select
-                    value={f.type || "string"}
-                    onChange={(t) => fh.update(i, { ...f, type: t })}
-                    options={[
-                      { value: "string", label: "字符串" },
-                      { value: "number", label: "数字" },
-                      { value: "boolean", label: "布尔" },
-                      { value: "array", label: "数组" },
-                    ]}
-                  />
+                {/* 与「开始」节点的输入参数同口径：必填 / 字段描述 各自带标签、两栏对齐。
+                    描述原先也只有 placeholder，输入后就认不出这一格是什么了。 */}
+                <div className="grid grid-cols-[auto_1fr] gap-x-4 border-t border-slate-100 pt-2.5 dark:border-white/10">
+                  <div>
+                    <Label>必填</Label>
+                    <Switch
+                      checked={f.required === true}
+                      onChange={(required) => fh.update(i, { ...f, required })}
+                      ariaLabel="必填"
+                    />
+                  </div>
+                  <div>
+                    <Label>字段描述</Label>
+                    {/* 描述是给模型看的长文本，单行框一长就只露前半截；
+                        悬浮/聚焦时弹全文，方便确认自己到底写了什么 */}
+                    <FullTextTip text={f.description}>
+                      <TextInput
+                        value={f.description || ""}
+                        placeholder="帮助模型理解要提取什么"
+                        onChange={(description) => fh.update(i, { ...f, description })}
+                      />
+                    </FullTextTip>
+                  </div>
                 </div>
-                <IconButton onClick={() => fh.remove(i)} title="删除">
-                  ×
-                </IconButton>
+                {f.type === "array" && (
+                  <div className="border-t border-slate-100 pt-2 dark:border-white/10">
+                    <Label hint="声明后节点会逐元素校验，下游拿到的类型才可靠">数组元素类型</Label>
+                    <Select
+                      value={f.item_type || "any"}
+                      onChange={(item_type) => fh.update(i, { ...f, item_type })}
+                      options={EXTRACTOR_ITEM_TYPES}
+                    />
+                  </div>
+                )}
               </div>
-              {/* 与「开始」节点的输入参数同口径：必填 / 字段描述 各自带标签、两栏对齐。
-                  描述原先也只有 placeholder，输入后就认不出这一格是什么了。 */}
-              <div className="grid grid-cols-[auto_1fr] gap-x-4 border-t border-slate-100 pt-2.5 dark:border-white/10">
-                <div>
-                  <Label>必填</Label>
-                  <Switch
-                    checked={f.required === true}
-                    onChange={(required) => fh.update(i, { ...f, required })}
-                    ariaLabel="必填"
-                  />
-                </div>
-                <div>
-                  <Label>字段描述</Label>
-                  <TextInput
-                    value={f.description || ""}
-                    placeholder="帮助模型理解要提取什么"
-                    onChange={(description) => fh.update(i, { ...f, description })}
-                  />
-                </div>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
         <AddButton label="添加字段" onClick={() => fh.add({ name: "", type: "string", required: false })} />
+        <HintText className="mt-1 block">
+          必填字段必须能从原文提取到：原文没提到会直接报「必填参数缺失」，不会被空值或默认值顶替。
+        </HintText>
       </div>
       <Section title="模型">
         <LlmModelPicker data={data} onChange={onChange} />
+      </Section>
+      <Section title="运行参数">
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <TipLabel tip="长文本/长值提取建议 300s 以上">超时(s)</TipLabel>
+            <TextInput
+              type="number"
+              value={String(data.timeout ?? 300)}
+              onChange={(v) => onChange({ timeout: Number(v) || 300 })}
+            />
+          </div>
+          <div>
+            <TipLabel tip="字段多或要求复述原文时调大">最大输出 token</TipLabel>
+            <TextInput
+              type="number"
+              value={String(data.max_tokens ?? 2048)}
+              onChange={(v) => onChange({ max_tokens: Number(v) || 2048 })}
+            />
+          </div>
+          <div>
+            <TipLabel tip="只对网络/模型抖动生效">失败重试次数</TipLabel>
+            <TextInput
+              type="number"
+              value={String(data.max_retries ?? 0)}
+              onChange={(v) => onChange({ max_retries: Math.max(0, Math.min(5, Number(v) || 0)) })}
+            />
+          </div>
+          <div>
+            {/* 抽取是「照着原文填格子」，推理型模型默认开着思考，会为一次简单
+                提取烧掉几千 token、多等几分钟 —— 这正是长值提取超时的元凶 */}
+            <TipLabel tip="快速=思考预算 4096；关掉更快但复述类字段易判缺失">模型思考</TipLabel>
+            <Select
+              value={String(data.thinking || "fast")}
+              onChange={(thinking) => onChange({ thinking })}
+              options={[
+                { value: "fast", label: "快速（推荐）" },
+                { value: "off", label: "关闭" },
+                { value: "normal", label: "标准" },
+                { value: "deep", label: "深度" },
+              ]}
+            />
+          </div>
+        </div>
       </Section>
       <ContinueOnError data={data} onChange={onChange} />
     </div>
@@ -1094,15 +1484,21 @@ export function DocumentPanel({ data, onChange, sources }: PanelProps) {
   return (
     <div className="space-y-3">
       <div>
-        <Label hint="支持 .txt/.md/.csv/.json/.pdf/.docx">文档 URL</Label>
-        <VarRefInput value={String(data.url || "")} onChange={(url) => onChange({ url })} sources={sources} placeholder="https://.../file.pdf" mono />
+        <TipLabel tip="支持 .txt / .md / .markdown / .csv / .json / .log / .pdf / .docx / .pptx / .xlsx">文档 URL</TipLabel>
+        <FullTextTip text={String(data.url || "")}>
+          <VarRefInput value={String(data.url || "")} onChange={(url) => onChange({ url })} sources={sources} placeholder="https://.../file.pdf" mono />
+        </FullTextTip>
       </div>
       <div className="grid grid-cols-2 gap-2">
         <div>
           <Label>下载超时(s)</Label>
-          <TextInput type="number" value={String(data.timeout ?? 30)} onChange={(v) => onChange({ timeout: Number(v) || 30 })} />
+          <TextInput type="number" value={String(data.download_timeout ?? data.timeout ?? 30)} onChange={(v) => onChange({ download_timeout: Number(v) || 30 })} />
         </div>
         <div>
+          <TipLabel tip="整节点执行上限（含下载+解析）">解析超时(s)</TipLabel>
+          <TextInput type="number" value={String(data.parse_timeout ?? 300)} onChange={(v) => onChange({ parse_timeout: Number(v) || 300 })} />
+        </div>
+        <div className="col-span-2">
           <Label>文本上限(字)</Label>
           <TextInput type="number" value={String(data.max_chars ?? 100000)} onChange={(v) => onChange({ max_chars: Number(v) || 100000 })} />
         </div>
@@ -1113,9 +1509,30 @@ export function DocumentPanel({ data, onChange, sources }: PanelProps) {
 }
 
 // ---------------- 列表操作 ----------------
+const LIST_FILTER_OPERATORS = [{ value: "", label: "不过滤" }, ...CONDITION_OPERATORS];
+
+const LIST_MISSING_OPTIONS = [
+  { value: "keep", label: "保留空值（null）" },
+  { value: "skip", label: "跳过该条" },
+  { value: "error", label: "报错中断" },
+];
+
+function parseListCount(raw: string, fallback: number | undefined): number | undefined {
+  const text = raw.trim();
+  if (text === "") return fallback;
+  const n = Number(text);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.trunc(n));
+}
+
 export function ListPanel({ data, onChange, sources }: PanelProps) {
   const flt = (data.filter as { field?: string; operator?: string; value?: string } | undefined) || {};
   const srt = (data.sort as { field?: string; order?: string } | undefined) || {};
+  const mapField = String(data.map_field || "");
+  const mapMissing = String(data.map_missing || "keep");
+  const hasFilterInput = Boolean(flt.field || (flt.value !== undefined && flt.value !== ""));
+  const filterSkipped = !flt.operator && hasFilterInput;
+  const fieldOptions = useListFieldOptions(String(data.input || ""));
   return (
     <div className="space-y-5">
       <Section title="数据源">
@@ -1125,24 +1542,81 @@ export function ListPanel({ data, onChange, sources }: PanelProps) {
       </div>
       </Section>
       <div className="rounded-xl border border-teal-100 p-2 dark:border-teal-500/30">
-        <p className="mb-1.5 text-xs font-medium text-teal-700 dark:text-teal-400">过滤（可选）</p>
+        <div className="mb-1.5 flex items-center gap-1">
+          <p className="text-xs font-medium text-teal-700 dark:text-teal-400">过滤（可选）</p>
+          <TipIcon
+            label="过滤字段说明"
+            tip={
+              <FieldTip
+                title="过滤字段怎么填"
+                field={
+                  <>
+                    元素的属性名，如 <span className="font-mono text-stone-100">score</span>、
+                    <span className="font-mono text-stone-100">user.name</span>
+                  </>
+                }
+                empty="用元素本身参与比较"
+              />
+            }
+          />
+        </div>
         <div className="flex items-center gap-1.5">
           <div className="flex-1">
-            <TextInput value={flt.field || ""} placeholder="字段（留空用元素本身）" mono onChange={(field) => onChange({ filter: { ...flt, field } })} />
+            <ListFieldCombobox
+              value={flt.field || ""}
+              onChange={(field) => onChange({ filter: { ...flt, field } })}
+              options={fieldOptions.fields}
+              source={fieldOptions.source}
+              primitiveOnly={fieldOptions.primitiveOnly}
+              loading={fieldOptions.historyLoading}
+              onRequestOptions={fieldOptions.loadHistory}
+              emptyOptionLabel="元素本身（留空）"
+              placeholder="选择或输入字段，留空用元素本身"
+              ariaLabel="过滤字段"
+            />
           </div>
-          <div className="w-28">
-            <Select value={flt.operator || "gte"} onChange={(operator) => onChange({ filter: { ...flt, operator } })} options={CONDITION_OPERATORS} />
+          <div className="w-32">
+            <Select value={flt.operator || ""} onChange={(operator) => onChange({ filter: { ...flt, operator } })} options={LIST_FILTER_OPERATORS} />
           </div>
         </div>
         <div className="mt-1.5">
           <VarRefInput value={String(flt.value ?? "")} onChange={(value) => onChange({ filter: { ...flt, value } })} sources={sources} placeholder="比较值" />
         </div>
+        {filterSkipped && (
+          <div className="mt-1.5">
+            <HintText tone="warn">已填写字段或比较值，但运算符是「不过滤」，本次不会过滤。</HintText>
+          </div>
+        )}
       </div>
       <Section title="排序与分页">
       <div className="grid grid-cols-2 gap-2">
         <div>
-          <Label>排序字段（可选）</Label>
-          <TextInput value={srt.field || ""} mono onChange={(field) => onChange({ sort: { ...srt, field } })} />
+          <TipLabel
+            tip={
+              <FieldTip
+                title="排序字段怎么填"
+                field={
+                  <>
+                    元素的属性名，如 <span className="font-mono text-stone-100">score</span>、
+                    <span className="font-mono text-stone-100">user.age</span>
+                  </>
+                }
+                empty="不排序"
+              />
+            }
+          >排序字段（可选）</TipLabel>
+          <ListFieldCombobox
+            value={srt.field || ""}
+            onChange={(field) => onChange({ sort: { ...srt, field } })}
+            options={fieldOptions.fields}
+            source={fieldOptions.source}
+            primitiveOnly={fieldOptions.primitiveOnly}
+            loading={fieldOptions.historyLoading}
+            onRequestOptions={fieldOptions.loadHistory}
+            emptyOptionLabel="不排序（留空）"
+            placeholder="选择或输入排序字段"
+            ariaLabel="排序字段"
+          />
         </div>
         <div>
           <Label>方向</Label>
@@ -1154,26 +1628,802 @@ export function ListPanel({ data, onChange, sources }: PanelProps) {
         </div>
         <div>
           <Label>偏移 Offset</Label>
-          <TextInput type="number" value={String(data.offset ?? 0)} onChange={(v) => onChange({ offset: Number(v) || 0 })} />
+          <TextInput type="number" value={String(data.offset ?? 0)} onChange={(v) => onChange({ offset: parseListCount(v, 0) ?? 0 })} />
         </div>
         <div>
-          <Label>数量 Limit</Label>
-          <TextInput type="number" value={String(data.limit ?? "")} onChange={(v) => onChange({ limit: Number(v) || undefined })} placeholder="不限" />
+          <TipLabel tip="留空表示不限，0 表示取 0 条">数量 Limit</TipLabel>
+          <TextInput type="number" value={data.limit === undefined || data.limit === null ? "" : String(data.limit)} onChange={(v) => onChange({ limit: parseListCount(v, undefined) })} placeholder="留空不限" />
         </div>
       </div>
       </Section>
       <Section title="字段提取">
       <div>
         <Label hint="填字段名则输出该字段组成的新列表">字段提取 Map（可选）</Label>
-        <TextInput value={String(data.map_field || "")} mono onChange={(map_field) => onChange({ map_field })} placeholder="text" />
+        <TextInput value={mapField} mono onChange={(map_field) => onChange({ map_field })} placeholder="text" />
       </div>
+      {mapField.trim() !== "" && (
+        <div>
+          <Label hint="字段缺失或值为 null 时">缺失处理</Label>
+          <Select value={mapMissing} onChange={(map_missing) => onChange({ map_missing })} options={LIST_MISSING_OPTIONS} />
+          <div className="mt-1.5">
+            <HintText tone={mapMissing === "keep" ? "hint" : "warn"}>
+              {mapMissing === "keep"
+                ? "缺失字段在结果中保留为 null。"
+                : mapMissing === "skip"
+                  ? "缺失字段的条目会被丢弃，count 随之减少。"
+                  : "遇到缺失字段时节点会失败（错误码 LIST_OPERATOR_MAP_MISSING）。"}
+            </HintText>
+          </div>
+        </div>
+      )}
       </Section>
     </div>
   );
 }
 
-// ---------------- 工具调用 ----------------
+// ---------------- 工具调用（能力调用：MCP / 技能包）----------------
+type CapabilityTab = "mcp" | "skill" | "legacy";
+
+const CAPABILITY_TABS: { value: CapabilityTab; label: string }[] = [
+  { value: "mcp", label: "MCP 工具" },
+  { value: "skill", label: "技能包" },
+  { value: "legacy", label: "旧版 REST" },
+];
+
 export function ToolPanel({ data, onChange, sources }: PanelProps) {
+  const source = String(data.source || "");
+  const active: CapabilityTab = source === "mcp" || source === "skill" ? source : "legacy";
+  // 旧版节点（无 source）以及由旧版升级上来的节点（仍留着 url）都保留 REST 编辑入口
+  const showLegacy = active === "legacy" || Boolean(String(data.url || "").trim());
+  const tabs = CAPABILITY_TABS.filter((tab) => tab.value !== "legacy" || showLegacy);
+
+  return (
+    <div className="space-y-4">
+      <div className={`grid gap-1 rounded-xl bg-slate-100 p-1 dark:bg-white/5 ${tabs.length >= 3 ? "grid-cols-3" : "grid-cols-2"}`}>
+        {tabs.map((tab) => (
+          <button
+            key={tab.value}
+            type="button"
+            onClick={() => {
+              if (tab.value === active) return;
+              onChange({
+                source: tab.value === "legacy" ? "" : tab.value,
+                // MCP 的 30s 是「连接 + 调用」的短超时；技能包（尤其脚本/Agent）
+                // 要建沙箱、跑多轮，30s 几乎必然超时。切过来时把**没改过**的
+                // 默认值 30 顺手抬到 120，用户自己填过的其它值不动。
+                ...(tab.value === "skill" && Number(data.timeout || 0) === 30
+                  ? { timeout: 120 }
+                  : {}),
+              });
+            }}
+            className={`rounded-lg px-2 py-1.5 text-xs font-medium transition ${
+              active === tab.value
+                ? "bg-white text-brand-700 shadow-sm dark:bg-white/10 dark:text-brand-300"
+                : "text-slate-500 hover:text-slate-700 dark:text-stone-400 dark:hover:text-stone-200"
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+      {active === "mcp" && <McpToolForm data={data} onChange={onChange} sources={sources} />}
+      {active === "skill" && <SkillToolForm data={data} onChange={onChange} sources={sources} />}
+      {active === "legacy" && <LegacyRestToolForm data={data} onChange={onChange} sources={sources} />}
+    </div>
+  );
+}
+
+function argumentText(value: unknown): string {
+  if (value === undefined || value === null) return "";
+  if (typeof value === "string") return value;
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+
+/**
+ * 长说明块（MCP 工具用途 / 技能包用途）。
+ *
+ * 原来是 12px 灰色小字直接跟在选择框下面，英文说明一长就糊成一片。
+ * 这里换成浅底卡片：13px + 松行高 + 最大高度内滚动，既能读又不把面板顶长。
+ */
+function DescriptionBlock({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-slate-200/80 bg-slate-50/80 px-3 py-2 text-[13px] leading-6 text-slate-600 dark:border-white/10 dark:bg-white/[0.04] dark:text-stone-300">
+      {children}
+    </div>
+  );
+}
+
+function RequiredMark() {
+  return <span className="ml-0.5 text-red-500" aria-hidden>*</span>;
+}
+
+function McpToolForm({ data, onChange, sources }: PanelProps) {
+  const [servers, setServers] = useState<McpServer[]>([]);
+  const [loadingServers, setLoadingServers] = useState(true);
+  const [serverError, setServerError] = useState("");
+  const [tools, setTools] = useState<McpTool[]>([]);
+  const [loadingTools, setLoadingTools] = useState(false);
+  const [toolsError, setToolsError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const api = await import("@/lib/api");
+        const res = await api.listMcpServers();
+        if (!cancelled) setServers(res.items || []);
+      } catch (err) {
+        if (!cancelled) setServerError(err instanceof Error ? err.message : "MCP 服务器加载失败");
+      } finally {
+        if (!cancelled) setLoadingServers(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const serverId = Number(data.server_id) || 0;
+  const toolId = Number(data.tool_id) || 0;
+
+  useEffect(() => {
+    if (!serverId) {
+      setTools([]);
+      setToolsError("");
+      return;
+    }
+    let cancelled = false;
+    setTools([]);
+    setToolsError("");
+    setLoadingTools(true);
+    void (async () => {
+      try {
+        const api = await import("@/lib/api");
+        const res = await api.listMcpTools(serverId, false);
+        if (!cancelled) setTools(res.items || []);
+      } catch (err) {
+        if (!cancelled) setToolsError(err instanceof Error ? err.message : "工具列表加载失败");
+      } finally {
+        if (!cancelled) setLoadingTools(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [serverId]);
+
+  const selectedServer = servers.find((s) => s.id === serverId);
+  const selectedTool = tools.find((t) => t.id === toolId);
+  const schema = selectedTool?.input_schema;
+  const properties = useMemo(() => schemaProperties(schema), [schema]);
+  const required = useMemo(() => schemaRequired(schema), [schema]);
+  const args = (data.arguments as Record<string, unknown> | undefined) || {};
+
+  const setArgument = (name: string, value: unknown) => {
+    onChange({ arguments: { ...args, [name]: value } });
+  };
+
+  const serverOptions = servers
+    .filter((s) => s.is_enabled || s.id === serverId)
+    .map((s) => ({
+      value: String(s.id),
+      label: s.is_enabled ? s.name : `${s.name}（已停用）`,
+    }));
+
+  return (
+    <div className="space-y-5">
+      <div className="space-y-3">
+        <div>
+          <Label>服务器<RequiredMark /></Label>
+          {loadingServers ? (
+            <div className="flex items-center gap-2 py-2 text-sm text-slate-500 dark:text-stone-400">
+              <Loader2 className="h-4 w-4 animate-spin" /> 正在加载服务器…
+            </div>
+          ) : (
+            <Select
+              value={serverId ? String(serverId) : ""}
+              onChange={(value) => {
+                const server = servers.find((s) => s.id === Number(value));
+                onChange({
+                  server_id: server?.id,
+                  server_name: server?.name || "",
+                  tool_id: undefined,
+                  tool_name: "",
+                  arguments: {},
+                });
+              }}
+              options={serverOptions}
+              placeholder={serverOptions.length ? "选择 MCP 服务器" : "暂无可用服务器"}
+            />
+          )}
+          {serverError && <HintText tone="danger" className="mt-1 block">{serverError}</HintText>}
+          {!loadingServers && !serverError && serverOptions.length === 0 && (
+            <HintText className="mt-1 block">
+              还没有可用的 MCP 服务器，请先到 <a href="/skills" className="underline underline-offset-2">技能包 / MCP</a> 页添加并同步工具。
+            </HintText>
+          )}
+          {selectedServer && (
+            <HintText className="mt-1 block">
+              {selectedServer.is_enabled ? `${selectedServer.tool_count} 个已同步工具` : "该服务器已停用，运行前请先启用"}
+              {selectedServer.status === "error" ? " · 最近一次连接失败" : ""}
+            </HintText>
+          )}
+        </div>
+
+        {serverId > 0 && (
+          <div>
+            <Label>工具<RequiredMark /></Label>
+            {loadingTools ? (
+              <div className="flex items-center gap-2 py-2 text-sm text-slate-500 dark:text-stone-400">
+                <Loader2 className="h-4 w-4 animate-spin" /> 正在加载工具…
+              </div>
+            ) : (
+              <Select
+                value={toolId ? String(toolId) : ""}
+                onChange={(value) => {
+                  const tool = tools.find((t) => t.id === Number(value));
+                  onChange({
+                    tool_id: tool?.id,
+                    tool_name: tool?.original_name || tool?.name || "",
+                    arguments: argumentDefaults(tool?.input_schema),
+                  });
+                }}
+                options={toolOptions(tools)}
+                placeholder={tools.length ? "选择工具" : "该服务器暂无可用工具"}
+              />
+            )}
+            {toolsError && <HintText tone="danger" className="mt-1 block">{toolsError}</HintText>}
+            {!loadingTools && !toolsError && tools.length === 0 && (
+              <HintText tone="warn" className="mt-1 block">
+                该服务器没有同步出可用工具，请到「技能包 / MCP」页点「立即同步」。
+              </HintText>
+            )}
+            {!loadingTools && toolId > 0 && !selectedTool && !toolsError && tools.length > 0 && (
+              <HintText tone="warn" className="mt-1 block">原工具已失效，请重新选择。</HintText>
+            )}
+            {selectedTool?.description && (
+              <DescriptionBlock>{selectedTool.description}</DescriptionBlock>
+            )}
+          </div>
+        )}
+      </div>
+
+      {selectedTool && (
+        <Section title="工具参数" tip={properties.length ? "带 * 为必填" : undefined}>
+          {properties.length === 0 ? (
+            <HintText>该工具不需要参数，直接执行即可。</HintText>
+          ) : (
+            <div className="space-y-3">
+              {properties.map(({ name, prop }) => {
+                const type = propertyType(prop);
+                const isRequired = required.has(name);
+                const value = args[name];
+                const text = argumentText(value);
+                // 类型用中文徽标显示在参数名后面；说明只保留服务器原文（可能为空）
+                const hint = prop.description || "";
+                return (
+                  <div key={name}>
+                    <Label>
+                      {name}
+                      {isRequired && <RequiredMark />}
+                      <span className="ml-1.5 align-middle text-xs font-normal text-slate-400 dark:text-stone-500">
+                        {propertyTypeLabel(prop)}
+                      </span>
+                    </Label>
+                    {type === "boolean" ? (
+                      <Select
+                        value={value === true ? "true" : value === false ? "false" : ""}
+                        onChange={(next) => setArgument(name, next === "" ? "" : next === "true")}
+                        options={[
+                          { value: "", label: "未设置" },
+                          { value: "true", label: "是" },
+                          { value: "false", label: "否" },
+                        ]}
+                      />
+                    ) : Array.isArray(prop.enum) && prop.enum.length > 0 ? (
+                      <Select
+                        value={text}
+                        onChange={(next) => setArgument(name, next)}
+                        options={[
+                          { value: "", label: "未设置" },
+                          ...prop.enum.map((item) => ({ value: String(item), label: String(item) })),
+                        ]}
+                      />
+                    ) : type === "object" || type === "array" ? (
+                      <VarRefInput
+                        multiline
+                        rows={3}
+                        value={text}
+                        onChange={(next) => setArgument(name, next)}
+                        sources={sources}
+                        placeholder={type === "array" ? '["a", "b"]' : '{"key": "value"}'}
+                        mono
+                      />
+                    ) : (
+                      <VarRefInput
+                        value={text}
+                        onChange={(next) => setArgument(name, next)}
+                        sources={sources}
+                        placeholder={type === "integer" || type === "number" ? "数字，或引用上游变量" : "填写值，或引用上游变量"}
+                        mono={type === "integer" || type === "number"}
+                      />
+                    )}
+                    {hint && <p className={`mt-1 ${HINT_FONT} ${HINT_TONE.hint}`}>{hint}</p>}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </Section>
+      )}
+
+      <Section title="执行">
+        <div className="w-32">
+          <TipLabel tip="包含连接与调用">超时(秒)</TipLabel>
+          <TextInput
+            type="number"
+            value={String(data.timeout ?? 30)}
+            onChange={(value) => onChange({ timeout: Number(value) || 30 })}
+          />
+        </div>
+      </Section>
+    </div>
+  );
+}
+
+function SkillToolForm({ data, onChange, sources }: PanelProps) {
+  const [packs, setPacks] = useState<SkillPack[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [files, setFiles] = useState<SkillPackFile[]>([]);
+  const [loadingFiles, setLoadingFiles] = useState(false);
+  const [filesError, setFilesError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const api = await import("@/lib/api");
+        const res = await api.listSkillPacks({ status: "enabled" });
+        if (!cancelled) setPacks(res.items || []);
+      } catch (err) {
+        if (!cancelled) setLoadError(err instanceof Error ? err.message : "技能包加载失败");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const skillId = Number(data.skill_id) || 0;
+  const selected = packs.find((p) => p.id === skillId);
+  const rawMode = String(data.execution_mode || "llm");
+  const executionMode: "llm" | "script" | "agent" =
+    rawMode === "script" || rawMode === "agent" ? rawMode : "llm";
+  const fileInputs = (data.file_inputs as NamedValueItem[] | undefined) || [];
+  const fh = useListHelper<NamedValueItem>(fileInputs, (next) => onChange({ file_inputs: next }));
+  const setExecutionMode = (mode: "llm" | "script" | "agent") =>
+    onChange({
+      execution_mode: mode,
+      // 文件输入在脚本/Agent 下有效；切到模型执行时清空，避免留下保存必失败的配置
+      ...(mode === "llm" && fileInputs.length ? { file_inputs: [] } : {}),
+    });
+
+  useEffect(() => {
+    if (executionMode !== "script" || !skillId) {
+      setFiles([]);
+      setFilesError("");
+      setLoadingFiles(false);
+      return;
+    }
+    let cancelled = false;
+    setLoadingFiles(true);
+    setFilesError("");
+    void (async () => {
+      try {
+        const api = await import("@/lib/api");
+        const res = await api.listSkillPackFiles(skillId);
+        if (!cancelled) setFiles(res.items || []);
+      } catch (err) {
+        if (!cancelled) setFilesError(err instanceof Error ? err.message : "技能包文件加载失败");
+      } finally {
+        if (!cancelled) setLoadingFiles(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [executionMode, skillId]);
+
+  const scriptOptions = files.filter((file) => file.kind === "script");
+  /**
+   * 脚本被包级开关挡住（包里有脚本、但开关没开）。
+   *
+   * 必须带上 `script_count > 0`：没有脚本的包开关天然是关的，只按
+   * `!scripts_enabled` 判断的话，会同时弹出「开关未开启，去启用」和
+   * 「该技能包没有可执行的脚本」—— 一边说没脚本一边让人去开开关，自相矛盾。
+   */
+  const scriptsBlocked = Boolean(selected && selected.script_count > 0 && !selected.scripts_enabled);
+  /**
+   * 「输入」下方那句指路里要点名的字段（含「怎么填」，直接接后半句）。
+   *
+   * 三种执行方式能配的项不一样：脚本执行有「脚本参数 / 文件输入 / 输入」三处，
+   * Agent 执行只有「文件输入 / 输入」两处（没有脚本，也就没有脚本参数），
+   * 模型执行只有「输入」一处。统一写「三处」会让人去找 Agent 模式里并不存在的
+   * 「脚本参数」；写成「输入这一处各填什么」也不通 —— 一处没有「各」。
+   */
+  const configFieldsHint =
+    executionMode === "script"
+      ? "脚本参数、文件输入、输入这三处怎么填"
+      : executionMode === "agent"
+        ? "文件输入、输入这两处怎么填"
+        : "输入这一栏怎么填";
+
+  return (
+    <div className="space-y-5">
+      <div className="space-y-3">
+        <div>
+          <Label>技能<RequiredMark /></Label>
+          {loading ? (
+            <div className="flex items-center gap-2 py-2 text-sm text-slate-500 dark:text-stone-400">
+              <Loader2 className="h-4 w-4 animate-spin" /> 正在加载技能包…
+            </div>
+          ) : (
+            <Select
+              value={skillId ? String(skillId) : ""}
+              onChange={(value) => {
+                const pack = packs.find((p) => p.id === Number(value));
+                onChange({
+                  skill_id: pack?.id,
+                  skill_name: pack?.display_name || pack?.name || "",
+                  script_path: "",
+                  script_name: "",
+                  script_args: "",
+                });
+              }}
+              options={packs.map((p) => ({
+                value: String(p.id),
+                label: `${p.display_name || p.name}（${p.name}）`,
+              }))}
+              placeholder={packs.length ? "选择已启用的技能包" : "暂无已启用的技能包"}
+            />
+          )}
+          {loadError && <HintText tone="danger" className="mt-1 block">{loadError}</HintText>}
+          {!loading && !loadError && packs.length === 0 && (
+            <HintText className="mt-1 block">
+              还没有已启用的技能包，请先到 <a href="/skills" className="underline underline-offset-2">技能包 / MCP</a> 页导入并启用。
+            </HintText>
+          )}
+          {!loading && skillId > 0 && !selected && !loadError && packs.length > 0 && (
+            <HintText tone="warn" className="mt-1 block">原技能包已停用或删除，请重新选择。</HintText>
+          )}
+          {selected && (
+            <DescriptionBlock>
+              {selected.description || "该技能包没有填写用途说明。"}
+            </DescriptionBlock>
+          )}
+        </div>
+
+        <div>
+          <Label>执行方式</Label>
+          <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-white/5">
+            <button
+              type="button"
+              onClick={() => setExecutionMode("llm")}
+              className={`rounded-lg px-2 py-1.5 text-xs font-medium transition ${
+                executionMode === "llm"
+                  ? "bg-white text-brand-700 shadow-sm dark:bg-white/10 dark:text-brand-300"
+                  : "text-slate-500 hover:text-slate-700 dark:text-stone-400 dark:hover:text-stone-200"
+              }`}
+            >
+              模型执行
+            </button>
+            <button
+              type="button"
+              onClick={() => setExecutionMode("script")}
+              className={`rounded-lg px-2 py-1.5 text-xs font-medium transition ${
+                executionMode === "script"
+                  ? "bg-white text-brand-700 shadow-sm dark:bg-white/10 dark:text-brand-300"
+                  : "text-slate-500 hover:text-slate-700 dark:text-stone-400 dark:hover:text-stone-200"
+              }`}
+            >
+              脚本执行
+            </button>
+            <button
+              type="button"
+              onClick={() => setExecutionMode("agent")}
+              className={`rounded-lg px-2 py-1.5 text-xs font-medium transition ${
+                executionMode === "agent"
+                  ? "bg-white text-brand-700 shadow-sm dark:bg-white/10 dark:text-brand-300"
+                  : "text-slate-500 hover:text-slate-700 dark:text-stone-400 dark:hover:text-stone-200"
+              }`}
+            >
+              Agent 执行
+            </button>
+          </div>
+          {executionMode === "llm" && (
+            <HintText className="mt-1 block">
+              把 SKILL.md 作为系统指令交给模型执行；不跑脚本、不读其他文件。
+            </HintText>
+          )}
+          {executionMode === "agent" && (
+            <HintText className="mt-1 block">
+              模型读 SKILL.md 后自己决定读哪个文件、跑哪个脚本，多轮执行到给出答案。
+            </HintText>
+          )}
+          {executionMode === "script" && (
+            <>
+              <HintText className="mt-1 block">执行你在下方选中的脚本。</HintText>
+            </>
+          )}
+        </div>
+
+        {executionMode === "script" && (
+          <div>
+            <Label>脚本<RequiredMark /></Label>
+            {loadingFiles ? (
+              <div className="flex items-center gap-2 py-2 text-sm text-slate-500 dark:text-stone-400">
+                <Loader2 className="h-4 w-4 animate-spin" /> 正在加载脚本…
+              </div>
+            ) : (
+              <Select
+                value={String(data.script_path || "")}
+                onChange={(script_path) => onChange({ script_path, script_name: script_path })}
+                options={scriptOptions.map((file) => ({ value: file.path, label: file.path }))}
+                placeholder={scriptOptions.length ? "选择要执行的脚本" : "该技能包没有脚本"}
+              />
+            )}
+            {filesError && <HintText tone="danger" className="mt-1 block">{filesError}</HintText>}
+            {scriptsBlocked && (
+              <HintText tone="warn" className="mt-1 block">
+                该技能包的脚本开关未开启，运行前请到「技能包」页启用。
+              </HintText>
+            )}
+            {!scriptsBlocked && !loadingFiles && !filesError && skillId > 0 && scriptOptions.length === 0 && (
+              <HintText tone="warn" className="mt-1 block">该技能包没有可执行的脚本。</HintText>
+            )}
+            <div className="mt-2">
+              <TipLabel
+                tip={
+                  <>
+                    <p>
+                      运行时按顺序拼在脚本路径后面，相当于执行{' '}
+                      <code className="font-mono">脚本.py --title 周报</code>。
+                    </p>
+                    <p className="mt-1.5">
+                      多个参数用空格分开；值里带空格就加英文双引号，例如{' '}
+                      <code className="font-mono">--title &quot;年度 总结&quot;</code>。
+                      脚本不需要参数时留空。
+                    </p>
+                    <p className="mt-1.5">上限：最多 32 个，单个不超过 500 字符。</p>
+                  </>
+                }
+              >
+                脚本参数
+              </TipLabel>
+              <TextInput
+                value={String(data.script_args || "")}
+                onChange={(script_args) => onChange({ script_args })}
+                placeholder="例如 --title 周报 --limit 10（没有参数就留空）"
+                mono
+              />
+              <HintText className="mt-1 block">
+                这个脚本认哪些参数，由脚本自己定义 —— 到{' '}
+                <a href="/skills" className="underline underline-offset-2">技能包</a>{' '}
+                页打开该包，看 SKILL.md 正文和文件清单；不确定就留空。
+              </HintText>
+            </div>
+          </div>
+        )}
+
+        {executionMode !== "llm" && (
+          <div>
+            <TipLabel
+              tip={
+                executionMode === "agent" ? (
+                  <>
+                    <p>把上游节点的文档/图片变量交给模型使用。</p>
+                    <p className="mt-1.5">
+                      左边「变量名」就是模型引用这个文件时用的名字，随便起、能看懂就行
+                      （例如 <code className="font-mono">doc</code>）。
+                    </p>
+                    <p className="mt-1.5">
+                      文件要加在这一栏，模型才拿得到；只在「输入」框里写变量引用，模型读不到文件。
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p>上游节点的文档/图片变量，运行时会交给脚本处理。</p>
+                    <p className="mt-1.5">
+                      左边「变量名」是你给这个文件起的名字（1~64 个字符、不能重名），
+                      脚本按这个名字取到对应文件。
+                    </p>
+                    <p className="mt-1.5">
+                      脚本按固定文件名读取时，名字就要和脚本里写的一致。
+                    </p>
+                  </>
+                )
+              }
+            >
+              文件输入
+            </TipLabel>
+            <div className="space-y-1.5">
+              {fileInputs.map((item, i) => (
+                <div key={i} className="flex items-center gap-1.5">
+                  <div className="w-28 shrink-0">
+                    <TextInput
+                      value={item.name}
+                      onChange={(name) => fh.update(i, { ...item, name })}
+                      placeholder="变量名，如 doc"
+                      mono
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <VarRefInput
+                      value={item.value}
+                      onChange={(value) => fh.update(i, { ...item, value })}
+                      sources={sources}
+                      placeholder="{{#start_1.doc#}}"
+                    />
+                  </div>
+                  <IconButton onClick={() => fh.remove(i)} title="删除">
+                    ×
+                  </IconButton>
+                </div>
+              ))}
+            </div>
+            <AddButton label="添加文件输入" onClick={() => fh.add({ name: "", value: "" })} />
+            <HintText className="mt-1 block">
+              左边填变量名，右边点 {'{}'} 选择上游的文档/图片变量；
+              这个包期望什么文件、脚本怎么读，看{' '}
+              <a href="/skills" className="underline underline-offset-2">技能包</a>{' '}
+              页里该包的 SKILL.md 与文件清单。
+            </HintText>
+          </div>
+        )}
+
+        <div>
+          {executionMode === "script" ? (
+            <TipLabel
+              tip={
+                <>
+                  <p>
+                    这段文字会交给脚本的标准输入（stdin），相当于把正文直接喂给脚本。
+                  </p>
+                  <p className="mt-1.5">
+                    一般引用上游变量，例如 {'{{#start_1.query#}}'}；
+                    脚本只靠参数和文件输入就能干活时，这里可以留空。
+                  </p>
+                </>
+              }
+            >
+              输入
+            </TipLabel>
+          ) : (
+            <TipLabel
+              tip={
+                <>
+                  <p>
+                    交给技能处理的任务内容，通常引用开始节点里用户填的值，例如{' '}
+                    <code className="font-mono">{'{{#start_1.query#}}'}</code>。
+                  </p>
+                  <p className="mt-1.5">
+                    {executionMode === "agent"
+                      ? '这里是任务描述；要处理的文档/图片走上面的「文件输入」，不要写在这里。'
+                      : '模型拿它当用户消息，配合 SKILL.md 里的指令产出结果。'}
+                  </p>
+                </>
+              }
+            >
+              输入<RequiredMark />
+            </TipLabel>
+          )}
+          <VarRefInput
+            multiline
+            rows={4}
+            value={String(data.input || "")}
+            onChange={(input) => onChange({ input })}
+            sources={sources}
+            placeholder={
+              executionMode === "script"
+                ? "脚本要处理的正文（可选），如 {{#start_1.query#}}"
+                : executionMode === "agent"
+                  ? "交给技能处理的任务，如 {{#start_1.query#}}"
+                  : "交给技能处理的内容，如 {{#start_1.query#}}"
+            }
+          />
+          <HintText className="mt-1 block">
+            输入框右侧的 {'{}'} 按钮可以插入上游变量；{configFieldsHint}，取决于该技能包的{' '}
+            SKILL.md —— 到{' '}
+            <a href="/skills" className="underline underline-offset-2">技能包</a> 页打开这个包即可查看。
+          </HintText>
+        </div>
+      </div>
+
+      {executionMode === "agent" ? (
+        <Section title="执行模型" required>
+          <HintText>
+            {selected && selected.script_count > 0
+              ? selected.scripts_enabled
+                ? `模型会自己决定读哪个文件、跑哪个脚本（包内 ${selected.script_count} 个脚本）；沙箱无网络。`
+                : `该技能包有 ${selected.script_count} 个脚本，但脚本开关未开启：需先到「技能包」页打开，Agent 才能执行脚本。`
+              : "该技能包没有脚本：模型会读 SKILL.md、参考资料和上传的输入文件，不会执行代码。"}
+          </HintText>
+          <LlmModelPicker data={data} onChange={onChange} />
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <TipLabel tip="含工具调用轮，用完强制出答案">最大轮次</TipLabel>
+              <TextInput
+                type="number"
+                value={String(data.max_steps ?? 6)}
+                onChange={(value) => onChange({ max_steps: Number(value) || 6 })}
+              />
+            </div>
+            <div>
+              <TipLabel tip="整节点总预算，含多次脚本执行">超时(秒)</TipLabel>
+              <TextInput
+                type="number"
+                value={String(data.timeout ?? 180)}
+                onChange={(value) => onChange({ timeout: Number(value) || 180 })}
+              />
+            </div>
+          </div>
+        </Section>
+      ) : executionMode === "llm" ? (
+        <Section title="执行模型" required tip="技能会把 SKILL.md 作为系统指令交给模型执行。">
+          {selected && selected.script_count > 0 && (
+            <HintText tone="warn">该技能包含 {selected.script_count} 个脚本；当前为模型执行，不会运行脚本。</HintText>
+          )}
+          <LlmModelPicker data={data} onChange={onChange} />
+          <div className="grid grid-cols-3 gap-2">
+            <div>
+              <Label>温度</Label>
+              <TextInput
+                type="number"
+                value={String(Number(Number(data.temperature ?? 0.2).toFixed(2)))}
+                onChange={(value) => onChange({ temperature: value === "" ? 0.2 : Number(value) })}
+              />
+            </div>
+            <div>
+              <Label>最大输出</Label>
+              <TextInput
+                type="number"
+                value={String(data.max_tokens ?? 2048)}
+                onChange={(value) => onChange({ max_tokens: Number(value) || 2048 })}
+              />
+            </div>
+            <div>
+              <Label>超时(秒)</Label>
+              <TextInput
+                type="number"
+                value={String(data.timeout ?? 120)}
+                onChange={(value) => onChange({ timeout: Number(value) || 120 })}
+              />
+            </div>
+          </div>
+        </Section>
+      ) : (
+        <Section title="执行">
+          <div className="w-32">
+            <TipLabel tip="包含沙箱创建与脚本执行">超时(秒)</TipLabel>
+            <TextInput
+              type="number"
+              value={String(data.timeout ?? 120)}
+              onChange={(value) => onChange({ timeout: Number(value) || 120 })}
+            />
+          </div>
+        </Section>
+      )}
+    </div>
+  );
+}
+
+
+/** 旧版 REST 工具配置（无 source 的存量节点）：保留原有编辑能力 */
+function LegacyRestToolForm({ data, onChange, sources }: PanelProps) {
   const auth = (data.auth as { type?: string; token?: string; header_name?: string; query_name?: string } | undefined) || { type: "none" };
   const headers = (data.headers as { key: string; value: string }[]) || [];
   const params = (data.params as { key: string; value: string }[]) || [];
@@ -1182,21 +2432,24 @@ export function ToolPanel({ data, onChange, sources }: PanelProps) {
   const bodyType = String(data.body_type || "none");
   return (
     <div className="space-y-5">
+      <HintText tone="warn" className="block rounded-lg bg-amber-50 px-2.5 py-2 dark:bg-amber-500/10">
+        旧版 REST 工具配置，仅用于兼容存量工作流。新节点请使用 MCP 工具或技能包。
+      </HintText>
       <Section title="基本信息">
-      <div className="grid grid-cols-2 gap-2">
-        <div>
-          <Label>工具名称</Label>
-          <TextInput value={String(data.name || "")} onChange={(name) => onChange({ name })} placeholder="天气查询" />
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <Label>工具名称</Label>
+            <TextInput value={String(data.name || "")} onChange={(name) => onChange({ name })} placeholder="天气查询" />
+          </div>
+          <div>
+            <Label>Method</Label>
+            <Select value={String(data.method || "GET")} onChange={(method) => onChange({ method })} options={HTTP_METHODS} />
+          </div>
         </div>
         <div>
-          <Label>Method</Label>
-          <Select value={String(data.method || "GET")} onChange={(method) => onChange({ method })} options={HTTP_METHODS} />
+          <Label>工具 URL</Label>
+          <VarRefInput value={String(data.url || "")} onChange={(url) => onChange({ url })} sources={sources} mono />
         </div>
-      </div>
-      <div>
-        <Label>工具 URL</Label>
-        <VarRefInput value={String(data.url || "")} onChange={(url) => onChange({ url })} sources={sources} mono />
-      </div>
       </Section>
       <div className="rounded-xl border border-red-100 p-2 dark:border-red-500/30">
         <p className="mb-1.5 text-xs font-medium text-red-600 dark:text-red-300">鉴权</p>
@@ -1223,42 +2476,42 @@ export function ToolPanel({ data, onChange, sources }: PanelProps) {
         )}
       </div>
       <Section title="请求头与参数">
-      <div>
-        <Label>Headers</Label>
-        <div className="space-y-1.5">
-          {headers.map((item, i) => (
-            <KeyValueRow key={i} item={item} onChange={(next) => hh.update(i, next)} onRemove={() => hh.remove(i)} sources={sources} warnNonAscii />
-          ))}
+        <div>
+          <Label>Headers</Label>
+          <div className="space-y-1.5">
+            {headers.map((item, i) => (
+              <KeyValueRow key={i} item={item} onChange={(next) => hh.update(i, next)} onRemove={() => hh.remove(i)} sources={sources} warnNonAscii />
+            ))}
+          </div>
+          <AddButton label="添加 Header" onClick={() => hh.add({ key: "", value: "" })} />
         </div>
-        <AddButton label="添加 Header" onClick={() => hh.add({ key: "", value: "" })} />
-      </div>
-      <div>
-        <Label>Query Params</Label>
-        <div className="space-y-1.5">
-          {params.map((item, i) => (
-            <KeyValueRow key={i} item={item} onChange={(next) => ph.update(i, next)} onRemove={() => ph.remove(i)} sources={sources} keyPlaceholder="参数名" />
-          ))}
+        <div>
+          <Label>Query Params</Label>
+          <div className="space-y-1.5">
+            {params.map((item, i) => (
+              <KeyValueRow key={i} item={item} onChange={(next) => ph.update(i, next)} onRemove={() => ph.remove(i)} sources={sources} keyPlaceholder="参数名" />
+            ))}
+          </div>
+          <AddButton label="添加参数" onClick={() => ph.add({ key: "", value: "" })} />
         </div>
-        <AddButton label="添加参数" onClick={() => ph.add({ key: "", value: "" })} />
-      </div>
       </Section>
       <Section title="请求体">
-      <div className="grid grid-cols-2 gap-2">
-        <div>
-          <Label>Body 类型</Label>
-          <Select value={bodyType} onChange={(body_type) => onChange({ body_type })} options={HTTP_BODY_TYPES} />
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <Label>Body 类型</Label>
+            <Select value={bodyType} onChange={(body_type) => onChange({ body_type })} options={HTTP_BODY_TYPES} />
+          </div>
+          <div>
+            <Label>超时(s)</Label>
+            <TextInput type="number" value={String(data.timeout ?? 30)} onChange={(v) => onChange({ timeout: Number(v) || 30 })} />
+          </div>
         </div>
-        <div>
-          <Label>超时(s)</Label>
-          <TextInput type="number" value={String(data.timeout ?? 30)} onChange={(v) => onChange({ timeout: Number(v) || 30 })} />
-        </div>
-      </div>
-      {bodyType !== "none" && (
-        <div>
-          <Label>Body</Label>
-          <VarRefInput multiline rows={4} value={String(data.body ?? "{}")} onChange={(body) => onChange({ body })} sources={sources} mono />
-        </div>
-      )}
+        {bodyType !== "none" && (
+          <div>
+            <Label>Body</Label>
+            <VarRefInput multiline rows={4} value={String(data.body ?? "{}")} onChange={(body) => onChange({ body })} sources={sources} mono />
+          </div>
+        )}
       </Section>
       <Section title="响应">
         <div>

@@ -55,7 +55,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           type="button"
           aria-label="关闭菜单"
           onClick={() => setDrawerOpen(false)}
-          className="fixed inset-0 z-40 bg-[#3a2418]/35 backdrop-blur-sm lg:hidden dark:bg-black/60"
+          className="fixed inset-0 z-40 bg-[#152238]/35 backdrop-blur-sm lg:hidden dark:bg-black/60"
         />
       ) : null}
 
@@ -65,7 +65,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           表现为整页横向滚动（弹窗、代码块、长表格最容易触发） */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* 窄屏顶栏 */}
-        <header className="flex h-14 shrink-0 items-center gap-2 border-b border-white/60 bg-white/55 px-2 backdrop-blur-xl lg:hidden dark:border-white/10 dark:bg-[#1a1512]/70">
+        <header className="flex h-14 shrink-0 items-center gap-2 border-b border-white/60 bg-white/55 px-2 backdrop-blur-xl lg:hidden dark:border-white/10 dark:bg-[#151e2a]/70">
           <button
             type="button"
             onClick={() => setDrawerOpen(true)}

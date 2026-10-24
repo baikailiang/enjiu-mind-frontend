@@ -57,6 +57,17 @@ const FIELD_LABEL: Record<string, string> = {
   body_type: "请求体类型",
   response_key: "取值路径",
   auth: "鉴权",
+  source: "调用来源",
+  server_id: "MCP 服务器",
+  server_name: "MCP 服务器",
+  tool_id: "MCP 工具",
+  tool_name: "MCP 工具",
+  arguments: "工具参数",
+  skill_id: "技能包",
+  skill_name: "技能包",
+  execution_mode: "执行方式",
+  script_path: "技能脚本",
+  script_args: "脚本参数",
   variables: "变量",
   outputs: "输出变量",
   cases: "条件分支",
@@ -84,6 +95,8 @@ const FIELD_LABEL: Record<string, string> = {
   answer: "回复内容",
   stream: "流式推送",
   timeout: "超时",
+  download_timeout: "下载超时",
+  parse_timeout: "解析超时",
   continue_on_error: "失败继续",
 };
 
@@ -174,8 +187,19 @@ function nodeConfigSummary(type: string, data: Record<string, unknown>): string 
       ]);
     case "http_request":
       return `${text(data.method) || "GET"} ${text(data.url) || "未填地址"}`;
-    case "tool_call":
+    case "tool_call": {
+      const source = text(data.source);
+      if (source === "mcp") {
+        return join([`MCP ${text(data.server_name) || "未选服务器"}`, text(data.tool_name) || "未选工具"]);
+      }
+      if (source === "skill") {
+        if (text(data.execution_mode) === "script") {
+          return join([`技能 ${text(data.skill_name) || "未选技能"}`, `脚本 ${text(data.script_path) || "未选脚本"}`]);
+        }
+        return join([`技能 ${text(data.skill_name) || "未选技能"}`, text(data.model) || "未选模型"]);
+      }
       return join([text(data.name) || "工具", `${text(data.method) || "GET"} ${text(data.url) || "未填地址"}`]);
+    }
     case "knowledge_retrieval":
       return join([
         data.kb_id ? `知识库 #${text(data.kb_id)}` : "未选知识库",
@@ -297,7 +321,7 @@ export default function VersionHistoryDialog({ onRollback }: { onRollback: (vers
         <Dialog.Content
           // 标题下面不再放说明文字，显式声明「没有描述」以免 Radix 在控制台告警
           aria-describedby={undefined}
-          className="fixed left-1/2 top-1/2 z-50 flex max-h-[80vh] w-[min(680px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl bg-white shadow-2xl outline-none dark:bg-stone-800"
+          className="fixed left-1/2 top-1/2 z-50 flex max-h-[80vh] w-[min(680px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl bg-white shadow-2xl outline-none dark:bg-[#131c28]"
         >
           {/* 标题独占头部：说明文案已去掉，底部留 2px 让标题和第一条版本行之间不贴太紧 */}
           <div className="shrink-0 px-6 pb-0.5 pt-5">

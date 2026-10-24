@@ -98,7 +98,7 @@ export function SidebarThemeToggle({ collapsed }: { collapsed: boolean }) {
 /** 主题预览缩略图：用小色块模拟界面观感，选中与否一眼可辨 */
 function ThemePreview({ value }: { value: ThemeMode }) {
   const light = (
-    <div className="flex h-full w-full gap-1 rounded-[4px] bg-[#f8f2ec] p-1">
+    <div className="flex h-full w-full gap-1 rounded-[4px] bg-[#f4f1e8] p-1">
       <div className="w-1/4 rounded-[2px] bg-white/90" />
       <div className="flex flex-1 flex-col gap-1">
         <div className="h-2 w-3/4 rounded-[2px] bg-white/90" />
@@ -107,7 +107,7 @@ function ThemePreview({ value }: { value: ThemeMode }) {
     </div>
   );
   const dark = (
-    <div className="flex h-full w-full gap-1 rounded-[4px] bg-[#1a1512] p-1">
+    <div className="flex h-full w-full gap-1 rounded-[4px] bg-[#111a26] p-1">
       <div className="w-1/4 rounded-[2px] bg-white/15" />
       <div className="flex flex-1 flex-col gap-1">
         <div className="h-2 w-3/4 rounded-[2px] bg-white/15" />

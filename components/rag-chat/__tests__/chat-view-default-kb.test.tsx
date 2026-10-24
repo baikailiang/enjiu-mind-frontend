@@ -24,20 +24,42 @@ const { useRagChat } = vi.hoisted(() => ({
   // 取 calls[n][0] 会直接报类型错误
   useRagChat: vi.fn<
     (kbId: number | null) => {
+      conversations: never[];
+      conversation: null;
+      conversationId: null;
       messages: never[];
       streaming: boolean;
-      send: () => void;
+      ready: boolean;
+      listError: boolean;
+      hasMore: boolean;
+      loadingOlder: boolean;
+      send: () => Promise<void>;
       stop: () => void;
       regenerate: () => void;
-      clear: () => void;
+      newConversation: () => void;
+      selectConversation: () => Promise<void>;
+      renameConversation: () => Promise<void>;
+      deleteConversation: () => Promise<void>;
+      loadOlder: () => Promise<void>;
     }
   >(() => ({
+    conversations: [],
+    conversation: null,
+    conversationId: null,
     messages: [],
     streaming: false,
+    ready: true,
+    listError: false,
+    hasMore: false,
+    loadingOlder: false,
     send: vi.fn(),
     stop: vi.fn(),
     regenerate: vi.fn(),
-    clear: vi.fn(),
+    newConversation: vi.fn(),
+    selectConversation: vi.fn(),
+    renameConversation: vi.fn(),
+    deleteConversation: vi.fn(),
+    loadOlder: vi.fn(),
   })),
 }));
 

@@ -17,15 +17,16 @@
  * （分支连线、其它节点类型、非链状）自动切到「JSON 模式」并说明原因，
  * 原数据不丢——高级用户仍可直接编辑 JSON。
  */
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
-import { ArrowDown, ArrowUp, Braces, LayoutTemplate, Plus, Sparkles, Terminal, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Braces, HelpCircle, LayoutTemplate, Plus, Sparkles, Terminal, X } from "lucide-react";
 
 import {
   HINT_FONT,
   HINT_TONE,
   IconButton,
   Label,
+  NamedValueRow,
   Section,
   Select,
   TextArea,
@@ -33,6 +34,8 @@ import {
   VarRefInput,
 } from "@/components/workflow/controls";
 import { LlmModelPicker } from "@/components/workflow/llm-model-picker";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import type { UpstreamVarSource } from "@/types/workflow";
 
 /**
  * 代码步骤的编辑器与「代码执行」节点面板完全一致（同一个 CodeMirror 组件）。
@@ -55,9 +58,11 @@ interface Step {
   // template：Jinja 模板 + 绑定变量
   template?: string;
   bindings?: { name: string; value: string }[];
-  // code：语言 + 源码 + 输出名
+  // code：语言 + 源码 + 输入变量映射 + 输出名
   language?: string;
   code?: string;
+  /** 输入变量映射，和主画布的代码节点同一套：name → 变量引用，映射为 main 的 variables 参数 */
+  variables?: { name: string; value: string }[];
   outputs?: { name: string }[];
   // llm：模型中心选择 + 提示词（模型字段直接挂在 step 上，喂给 LlmModelPicker）
   prompt?: string;
@@ -156,6 +161,10 @@ function parseSubgraph(sub: Subgraph | null | undefined): Editable | null {
         language: String(node.data.language || "python3"),
         code: String(node.data.code || ""),
         outputs: ((node.data.outputs as { name?: string }[]) || []).map((o) => ({ name: String(o.name || "") })),
+        variables: ((node.data.variables as { name?: string; value?: string }[]) || []).map((v) => ({
+          name: String(v.name || ""),
+          value: String(v.value || ""),
+        })),
       });
     } else if (node.type === "llm") {
       steps.push({
@@ -213,6 +222,9 @@ function buildSubgraph(edit: Editable): Subgraph {
           code: step.code || "",
           // 同上：空名字的新行必须留在 DSL 里，否则「添加」按钮点了立刻被丢掉
           outputs: step.outputs || [],
+          // 输入变量映射：以前这里没写，子图里的代码步骤拿不到 item / index / 前序步骤输出
+          // （后端 code 执行器只从 data.variables 取 main 的入参）。补上后与主画布代码节点完全一致。
+          variables: step.variables || [],
         },
       });
     } else {
@@ -249,23 +261,72 @@ function buildSubgraph(edit: Editable): Subgraph {
   return { version: "1.0", nodes, edges, features: {} };
 }
 
-/** 某步骤可引用的上游变量（item/index + 前序步骤主输出） */
-function availableRefs(steps: Step[], upto: number): { label: string; ref: string }[] {
-  const refs = [
-    { label: "item（当前元素）", ref: "{{#sub_start.item#}}" },
-    { label: "index（序号）", ref: "{{#sub_start.index#}}" },
+/**
+ * 某步骤可引用的上游变量，转成**变量选择器**（`{}` 弹层）要的结构。
+ *
+ * 以前这里是拼一串 `{{#sub_start.item#}} {{#sub_start.index#}}` 原文贴给用户看 ——
+ * 用户既不知道这些是什么、也不知道该怎么用，还得自己照着敲进去。现在改成按节点分组的
+ * sources，点 `{}` 直接选（和节点面板里的变量选择器完全同一套交互）。
+ */
+function availableSources(steps: Step[], upto: number): UpstreamVarSource[] {
+  const sources: UpstreamVarSource[] = [
+    {
+      node_id: "sub_start",
+      title: "子图输入",
+      variables: [
+        { name: "item", type: "string", description: "当前元素" },
+        { name: "index", type: "number", description: "当前序号（从 0 开始）" },
+      ],
+    },
   ];
   for (let i = 0; i < upto; i += 1) {
-    refs.push({ label: `步骤${i + 1} · ${primaryOutput(steps[i])}`, ref: stepRef(i, steps[i]) });
+    sources.push({
+      node_id: `sub_step_${i + 1}`,
+      title: `步骤 ${i + 1}`,
+      variables: [{ name: primaryOutput(steps[i]), type: "string", description: "该步骤的主输出" }],
+    });
   }
-  return refs;
+  return sources;
+}
+
+/**
+ * 字段标题 + 悬浮说明卡片，与迭代面板「失败策略」同款：
+ * 说明走 Tooltip 不占版面（步骤卡本身很窄），标题行 +「术语 / 释义」两栏对照。
+ * 触发方式用 span 而不是 label：tooltip 需要可聚焦、可键盘触发。
+ */
+function TipLabel({ text, title, children }: { text: string; title: string; children: ReactNode }) {
+  return (
+    <TooltipProvider delayDuration={150}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span
+            tabIndex={0}
+            className="mb-1.5 flex cursor-help items-center gap-1 rounded text-[15px] font-medium text-slate-600 outline-none focus-visible:ring-2 focus-visible:ring-brand-300/60 dark:text-stone-300"
+          >
+            {text}
+            <HelpCircle className="h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-stone-500" />
+          </span>
+        </TooltipTrigger>
+        <TooltipContent
+          side="top"
+          align="start"
+          sideOffset={8}
+          collisionPadding={12}
+          className="max-w-[280px] rounded-xl border border-[#243447] bg-[#152238] px-3.5 py-3 shadow-warm-lg dark:border-white/15 dark:bg-[#243447]"
+        >
+          <p className="mb-2 text-[11px] font-medium text-stone-400">{title}</p>
+          <div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-xs leading-5">{children}</div>
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  );
 }
 
 function StepCard({
   step,
   index,
   total,
-  refs,
+  sources,
   onChange,
   onMove,
   onRemove,
@@ -273,13 +334,13 @@ function StepCard({
   step: Step;
   index: number;
   total: number;
-  refs: { label: string; ref: string }[];
+  /** 本步骤可引用的子图变量（item / index / 前序步骤输出），喂给 {} 变量选择器 */
+  sources: UpstreamVarSource[];
   onChange: (next: Step) => void;
   onMove: (dir: -1 | 1) => void;
   onRemove: () => void;
 }) {
   const Icon = STEP_ICON[step.kind];
-  const refHint = refs.map((r) => r.ref).join("  ");
   return (
     <div className="rounded-xl border border-cyan-100 bg-cyan-50/40 p-3 dark:border-cyan-500/25 dark:bg-cyan-500/10">
       <div className="flex items-center gap-2">
@@ -323,38 +384,18 @@ function StepCard({
             <div className="space-y-1.5">
               <Label hint="把上面的 {{ 名字 }} 绑定到子图变量">变量绑定</Label>
               {(step.bindings || []).map((b, bi) => (
-                <div key={bi} className="flex items-center gap-1.5">
-                  <div className="w-24 shrink-0">
-                    <TextInput
-                      mono
-                      value={b.name}
-                      placeholder="名字"
-                      onChange={(name) => {
-                        const bindings = [...(step.bindings || [])];
-                        bindings[bi] = { ...b, name };
-                        onChange({ ...step, bindings });
-                      }}
-                    />
-                  </div>
-                  <div className="flex-1">
-                    <TextInput
-                      mono
-                      value={b.value}
-                      placeholder="{{#sub_start.item#}}"
-                      onChange={(value) => {
-                        const bindings = [...(step.bindings || [])];
-                        bindings[bi] = { ...b, value };
-                        onChange({ ...step, bindings });
-                      }}
-                    />
-                  </div>
-                  <IconButton
-                    title="删除绑定"
-                    onClick={() => onChange({ ...step, bindings: (step.bindings || []).filter((_, j) => j !== bi) })}
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </IconButton>
-                </div>
+                <NamedValueRow
+                  key={bi}
+                  item={b}
+                  onChange={(next) => {
+                    const bindings = [...(step.bindings || [])];
+                    bindings[bi] = next;
+                    onChange({ ...step, bindings });
+                  }}
+                  onRemove={() => onChange({ ...step, bindings: (step.bindings || []).filter((_, j) => j !== bi) })}
+                  sources={sources}
+                  valuePlaceholder="{{#sub_start.item#}}"
+                />
               ))}
               <button
                 type="button"
@@ -381,7 +422,12 @@ function StepCard({
               />
             </div>
             <div>
-              <Label hint="定义 main(variables) 并返回 dict">代码</Label>
+              <TipLabel text="代码" title="代码步骤的约定">
+                <span className="font-semibold text-white">main(variables)</span>
+                <span className="text-stone-300">必须定义的入口函数，入参来自下面的「输入变量」</span>
+                <span className="font-semibold text-white">return 字典</span>
+                <span className="text-stone-300">返回值即本步骤输出，键名与「输出变量」一一对应</span>
+              </TipLabel>
               <CodeEditor
                 value={step.code || ""}
                 onChange={(code) => onChange({ ...step, code })}
@@ -389,7 +435,43 @@ function StepCard({
               />
             </div>
             <div>
-              <Label hint="main 返回的键，供后续步骤与输出引用">输出变量</Label>
+              <TipLabel text="输入变量" title="映射为 main 的 variables 参数">
+                <span className="font-semibold text-white">变量名</span>
+                <span className="text-stone-300">代码里通过 variables[&quot;变量名&quot;] 读取</span>
+                <span className="font-semibold text-white">变量值</span>
+                <span className="text-stone-300">填常量，或点 {"{}"} 选子图变量（如 {"{{#sub_start.item#}}"}）</span>
+              </TipLabel>
+              <div className="space-y-1.5">
+                {(step.variables || []).map((v, vi) => (
+                  <NamedValueRow
+                    key={vi}
+                    item={v}
+                    onChange={(next) => {
+                      const variables = [...(step.variables || [])];
+                      variables[vi] = next;
+                      onChange({ ...step, variables });
+                    }}
+                    onRemove={() => onChange({ ...step, variables: (step.variables || []).filter((_, j) => j !== vi) })}
+                    sources={sources}
+                    valuePlaceholder="{{#sub_start.item#}}"
+                  />
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => onChange({ ...step, variables: [...(step.variables || []), { name: "", value: "" }] })}
+                className="mt-1.5 inline-flex items-center gap-1 rounded-lg border border-dashed border-cyan-300/70 px-2 py-1 text-[11px] text-cyan-700 hover:bg-cyan-50 dark:border-cyan-500/30 dark:text-cyan-300 dark:hover:bg-cyan-500/10"
+              >
+                <Plus className="h-3 w-3" /> 添加
+              </button>
+            </div>
+            <div>
+              <TipLabel text="输出变量" title="main 返回字典里的键">
+                <span className="font-semibold text-white">名字</span>
+                <span className="text-stone-300">与 return 字典的键一致，第一项是该步骤的主输出</span>
+                <span className="font-semibold text-white">引用</span>
+                <span className="text-stone-300">后续步骤点 {"{}"} 选择，如 {"{{#sub_step_1.output#}}"}</span>
+              </TipLabel>
               <div className="flex flex-wrap items-center gap-1.5">
                 {(step.outputs || [{ name: "output" }]).map((o, oi) => (
                   <div key={oi} className="flex items-center gap-1">
@@ -434,29 +516,29 @@ function StepCard({
               onChange={(patch) => onChange({ ...step, ...patch })}
             />
             <div>
-              <Label hint="对每个元素执行的提示词">提示词</Label>
-              <TextArea
+              <Label hint="对每个元素执行的提示词；点 {} 插入子图变量">提示词</Label>
+              <VarRefInput
+                multiline
                 rows={3}
                 value={step.prompt || ""}
                 onChange={(prompt) => onChange({ ...step, prompt })}
+                sources={sources}
                 placeholder="把下面这条内容翻译成英文：{{#sub_start.item#}}"
               />
             </div>
             <div>
-              <Label>系统提示词</Label>
-              <TextArea
+              <Label hint="点 {} 插入子图变量">系统提示词</Label>
+              <VarRefInput
+                multiline
                 rows={2}
                 value={step.systemPrompt || ""}
                 onChange={(systemPrompt) => onChange({ ...step, systemPrompt })}
+                sources={sources}
                 placeholder="可选"
               />
             </div>
           </>
         )}
-
-        <p className="rounded-lg bg-cyan-100/50 px-2 py-1.5 font-mono text-[10px] leading-4 text-cyan-800/80 dark:bg-cyan-500/10 dark:text-cyan-300/80">
-          可引用：{refHint}
-        </p>
       </div>
     </div>
   );
@@ -550,7 +632,7 @@ export function SubgraphEditor({
           step={step}
           index={i}
           total={editable.steps.length}
-          refs={availableRefs(editable.steps, i)}
+          sources={availableSources(editable.steps, i)}
           onChange={(next) => {
             const steps = [...editable.steps];
             steps[i] = next;
@@ -582,9 +664,9 @@ export function SubgraphEditor({
                 else steps.push({ kind: "llm", prompt: "", systemPrompt: "" });
                 commit({ ...editable, steps });
               }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-dashed border-cyan-300/70 px-2.5 py-1.5 text-xs text-cyan-700 transition-colors hover:border-cyan-400 hover:bg-cyan-50 dark:border-cyan-500/30 dark:text-cyan-300 dark:hover:bg-cyan-500/10"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-200 bg-cyan-50 px-2 py-1.5 text-[13px] font-medium text-cyan-700 shadow-sm transition hover:border-cyan-300 hover:bg-cyan-100 active:scale-[0.98] dark:border-cyan-500/30 dark:bg-cyan-500/15 dark:text-cyan-200 dark:hover:border-cyan-400/50 dark:hover:bg-cyan-500/25"
             >
-              <Icon className="h-3.5 w-3.5" />
+              <Icon className="h-3.5 w-3.5 shrink-0" />
               添加{o.label}
             </button>
           );
@@ -592,17 +674,20 @@ export function SubgraphEditor({
       </div>
 
       {/* 固定的结束说明 + 输出名。
-          引用串单独占一行并允许换行：原先塞在输入框右边，剩余宽度不够时被
-          truncate 成省略号，用户看不到完整的 = {{#...}} 到底是什么。 */}
+          输出名输入框和 `= {{#...#}}` **必须在同一行**：原先引用串放第二行，
+          行首孤零零一个「=」，读起来像半句话。
+          宽度是算过的：结束徽标 32 + 输出名 33 + 输入框 80 + 引用串 ≈166 + 间距 24
+          ≈ 335px，装得进 356px 的可用宽度；再窄的屏靠 truncate + title 兜底。
+          那句「每项结果聚合为 results 数组」约 220px，永远塞不进同一行，所以单独放下面当说明。 */}
       <div className="rounded-xl border border-slate-200 bg-white/60 px-3 py-2 dark:border-white/10 dark:bg-white/5">
         <div className="flex items-center gap-2">
-          <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 dark:bg-white/10 dark:text-stone-400">
+          <span className="shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 dark:bg-white/10 dark:text-stone-400">
             结束
           </span>
           {last ? (
             <>
-              <span className="text-[11px] text-slate-500 dark:text-stone-400">输出名</span>
-              <div className="w-24">
+              <span className="shrink-0 text-[11px] text-slate-500 dark:text-stone-400">输出名</span>
+              <div className="w-20 shrink-0">
                 <TextInput
                   mono
                   value={editable.outputName}
@@ -610,21 +695,19 @@ export function SubgraphEditor({
                   onChange={(outputName) => commit({ ...editable, outputName })}
                 />
               </div>
+              <span
+                title={`= ${stepRef(editable.steps.length - 1, last)}`}
+                className={`min-w-0 flex-1 truncate font-mono ${HINT_FONT} ${HINT_TONE.meta}`}
+              >
+                = {stepRef(editable.steps.length - 1, last)}
+              </span>
             </>
           ) : (
             <span className={`${HINT_FONT} ${HINT_TONE.hint}`}>
-              添加至少一个步骤后，每项的输出会聚合为 results 数组
+              添加至少一个步骤后，各项结果会汇总成迭代节点的 results 输出
             </span>
           )}
         </div>
-        {last && (
-          <p
-            title={`= ${stepRef(editable.steps.length - 1, last)}（每项结果聚合为 results 数组）`}
-            className={`mt-1.5 break-all font-mono leading-4 ${HINT_FONT} ${HINT_TONE.meta}`}
-          >
-            = {stepRef(editable.steps.length - 1, last)}（每项结果聚合为 results 数组）
-          </p>
-        )}
       </div>
 
       <button

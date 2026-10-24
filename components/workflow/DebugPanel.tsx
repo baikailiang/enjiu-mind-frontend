@@ -19,15 +19,21 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
+  Code2,
+  Eye,
   FileWarning,
   Lightbulb,
   Loader2,
+  Maximize2,
   Minimize2,
   Reply,
   SkipForward,
@@ -39,6 +45,7 @@ import { useWorkflowStore } from "@/components/workflow/store";
 import {
   CONDITION_OPERATORS, nodeMeta } from "@/components/workflow/constants";
 import RunHistoryPanel from "@/components/workflow/RunHistoryPanel";
+import { errorCodeLabel } from "@/components/workflow/error-message";
 import type { RunNodeState } from "@/types/workflow";
 
 // ---------------- 面板几何：拖动 / 缩放 ----------------
@@ -161,7 +168,14 @@ function TimelineRow({ nodeId, onOpen }: { nodeId: string; onOpen: (id: string) 
       </span>
       <span className="flex-1 truncate text-base text-slate-700 dark:text-stone-200">{node.data.title}</span>
       {state && state.retry_count ? <span className="text-sm text-amber-600 dark:text-amber-300">重试{state.retry_count}</span> : null}
-      {state?.error_code ? <span className="rounded bg-red-50 dark:bg-red-500/15 px-1 text-sm text-red-600 dark:text-red-300">{state.error_code}</span> : null}
+      {state?.error_code ? (
+        <span
+          title={errorCodeLabel(state.error_code) || "内部错误码（供排查参考）"}
+          className="rounded bg-red-50 dark:bg-red-500/15 px-1 text-sm text-red-600 dark:text-red-300"
+        >
+          {state.error_code}
+        </span>
+      ) : null}
       {state?.elapsed_time !== undefined && state.status !== "pending" && (
         <span className="inline-flex items-center gap-0.5 text-sm text-slate-400 dark:text-stone-500">
           <Clock className="h-3.5 w-3.5" />
@@ -203,6 +217,27 @@ const META_LABELS: Record<string, string> = {
   body: "请求正文",
   response_key: "取响应字段",
   auth_type: "认证方式",
+  // 能力调用（MCP / 技能包）
+  source: "调用来源",
+  server_id: "服务器 ID",
+  server_name: "MCP 服务器",
+  tool_id: "工具 ID",
+  tool_name: "MCP 工具",
+  argument_keys: "参数名",
+  skill_id: "技能包 ID",
+  skill_name: "技能包",
+  execution_mode: "执行方式",
+  script_path: "技能脚本",
+  script_args: "脚本参数",
+  sandbox_id: "沙箱 ID",
+  execution_backend: "执行后端",
+  output_truncated: "输出已截断",
+  exit_code: "退出码",
+  input_chars: "输入字数",
+  script_count: "脚本数",
+  scripts_skipped: "跳过脚本",
+  scripts_enabled: "脚本开关",
+  duration_ms: "耗时（毫秒）",
   // 模型类（LLM / 分类 / 提取）
   model: "模型",
   provider: "服务商",
@@ -231,6 +266,8 @@ const META_LABELS: Record<string, string> = {
   language: "语言",
   logs: "日志",
   timeout: "超时（秒）",
+  download_timeout: "下载超时（秒）",
+  parse_timeout: "解析超时（秒）",
   // 变量赋值 / 聚合
   target: "目标变量",
   action: "操作",
@@ -340,12 +377,44 @@ function nodeSummary(nodeType: string, flat: Record<string, unknown>): ReactNode
   const b = (k: string) => (flat[k] === true ? "是" : flat[k] === false ? "否" : "—");
   switch (nodeType) {
     case "http_request":
-    case "tool_call":
       return (
         <span>
           <b>{s("method") || "GET"}</b> 请求 · {s("url") || s("actual_url") || "—"} · 响应 {fmtBytes(Number(flat.response_bytes ?? 0))}
         </span>
       );
+    case "tool_call": {
+      const source = s("source");
+      if (source === "mcp") {
+        return (
+          <span>
+            MCP <b>{s("server_name") || "—"}</b> · {s("tool_name") || "—"}
+            {flat.duration_ms !== undefined ? ` · 耗时 ${s("duration_ms")}ms` : ""}
+          </span>
+        );
+      }
+      if (source === "skill") {
+        if (s("execution_mode") === "script") {
+          return (
+            <span>
+              技能 <b>{s("skill_name") || "—"}</b> · 脚本 {s("script_path") || "—"}
+              {flat.exit_code !== undefined ? ` · 退出码 ${s("exit_code")}` : ""}
+              {flat.duration_ms !== undefined ? ` · 耗时 ${s("duration_ms")}ms` : ""}
+            </span>
+          );
+        }
+        return (
+          <span>
+            技能 <b>{s("skill_name") || "—"}</b> · 模型 {s("model") || "—"}
+            {flat.duration_ms !== undefined ? ` · 耗时 ${s("duration_ms")}ms` : ""}
+          </span>
+        );
+      }
+      return (
+        <span>
+          <b>{s("method") || "GET"}</b> 请求 · {s("url") || s("actual_url") || "—"} · 响应 {fmtBytes(Number(flat.response_bytes ?? 0))}
+        </span>
+      );
+    }
     case "knowledge_retrieval":
       return (
         <span>
@@ -619,9 +688,14 @@ function DiagnosisView({ state }: { state: RunNodeState | undefined }) {
   return (
     <div className="space-y-2.5">
       <div className="rounded-xl border border-red-200 dark:border-red-500/30 bg-red-50 dark:bg-red-500/15 p-3">
-        <p className="flex items-center gap-1.5 text-base font-semibold text-red-700 dark:text-red-300">
+        <p className="flex flex-wrap items-center gap-1.5 text-base font-semibold text-red-700 dark:text-red-300">
           <FileWarning className="h-4 w-4" />
-          {state.error_code || "UNKNOWN_ERROR"}
+          <span>{errorCodeLabel(state.error_code) || state.error_code || "未知错误"}</span>
+          {state.error_code && (
+            <span className="rounded bg-red-100 px-1 font-mono text-sm font-normal text-red-500 dark:bg-red-500/20 dark:text-red-300">
+              {state.error_code}
+            </span>
+          )}
         </p>
         <p className="mt-1.5 whitespace-pre-wrap text-sm leading-6 text-red-600 dark:text-red-300">{state.error}</p>
       </div>
@@ -671,6 +745,65 @@ function StepLogList({ logs }: { logs: { ts: number; level: string; message: str
   );
 }
 
+// ---------------- 运行结果里的 Markdown ----------------
+/**
+ * 运行结果 `outputs.text` 里通常是一整段 Markdown（模型或脚本产出的正文）。
+ * 直接读 JSON 字符串只能看见 `##`、`|`、`- ` 这些标记本身，判断不了渲染出来对不对，
+ * 所以这里抽一个只负责渲染的小组件：面板里（小字号）和放大页（正文大小）共用，
+ * 排版样式复用智能问答那套 `.rag-markdown`（见 app/globals.css）。
+ */
+function ResultMarkdown({ text, size = "sm" }: { text: string; size?: "sm" | "base" }) {
+  return (
+    <div
+      className={`rag-markdown ${size === "sm" ? "text-sm leading-6" : "text-base leading-7"} text-slate-800 dark:text-stone-200`}
+    >
+      <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>
+    </div>
+  );
+}
+
+/**
+ * 结束节点的输出字段名是用户自己起的（默认 `result`），正文不一定叫 `text`。
+ * 只认 `text` 的话，`{answer: "## …"}` 这类最常见的 RAG 工作流全都会掉回 JSON。
+ */
+const RESULT_TEXT_KEYS = ["answer", "result"] as const;
+
+/**
+ * 「像不像 Markdown」的粗判：标题 / 列表 / 引用 / 表格 / 代码块 / 加粗 / 行内代码 / 链接。
+ *
+ * 只用来决定**要不要**切到渲染视图 —— 不带任何标记的纯文本渲染出来和原文一模一样，
+ * 却会让「看源码」里那些结构化字段（sources、usage…）默认看不见。
+ */
+const MARKDOWN_HINT =
+  /(^|\n)\s{0,3}(#{1,6}\s|[-*+]\s|\d+[.)]\s|>\s|\|)|\*\*[^*\n]+\*\*|```|`[^`\n]+`|\[[^\]\n]+\]\([^)\n]+\)/;
+
+/**
+ * 取出可渲染的 Markdown 正文。
+ *
+ * 1. `text`：约定的正文字段，是字符串就渲染（保持原有行为）；
+ * 2. `answer` / `result`：结束节点里最常见的两个名字，但只有确实带 Markdown 标记才算；
+ * 3. 输出里只有一个非空字符串字段时，同样按标记判断一次。
+ * 都不满足就返回 null —— 面板继续显示完整 JSON。
+ */
+function resultMarkdownOf(outputs: Record<string, unknown> | null | undefined): string | null {
+  if (!outputs) return null;
+  const asText = (v: unknown) => (typeof v === "string" && v.trim() ? v : null);
+
+  const declared = asText(outputs.text);
+  if (declared) return declared;
+
+  for (const key of RESULT_TEXT_KEYS) {
+    const candidate = asText(outputs[key]);
+    if (candidate && MARKDOWN_HINT.test(candidate)) return candidate;
+  }
+
+  const strings = Object.values(outputs).filter(
+    (v): v is string => typeof v === "string" && v.trim() !== "",
+  );
+  if (strings.length === 1 && MARKDOWN_HINT.test(strings[0])) return strings[0];
+  return null;
+}
+
 // ---------------- 主面板 ----------------
 export interface DebugPanelProps {
   /** 用某次运行的输入重跑（运行历史 Tab 用；不传则不显示「重跑」按钮） */
@@ -693,6 +826,25 @@ export default function DebugPanel({ onRerun }: DebugPanelProps = {}) {
   const setSelectedLogNode = useWorkflowStore((s) => s.setSelectedLogNode);
   const [expanded, setExpanded] = useState(true);
   const logBoxRef = useRef<HTMLDivElement>(null);
+
+  // ---- 运行结果：Markdown 渲染 / 源码切换 + 放大预览 ----
+  /** 运行结果里的 text 按 Markdown 渲染；没有 text 就只给原始 JSON */
+  const resultMarkdown = resultMarkdownOf(runInfo.outputs);
+  /** true = 看原始 JSON（默认看渲染效果，因为「看着费劲」的正是那段 JSON） */
+  const [resultRaw, setResultRaw] = useState(false);
+  const [mdViewerOpen, setMdViewerOpen] = useState(false);
+  const [mdCopied, setMdCopied] = useState(false);
+
+  const copyResultMarkdown = async () => {
+    if (!resultMarkdown) return;
+    try {
+      await navigator.clipboard.writeText(resultMarkdown);
+      setMdCopied(true);
+      setTimeout(() => setMdCopied(false), 1500);
+    } catch {
+      /* 非安全上下文拿不到剪贴板就静默失败，正文本身在页面上能看 */
+    }
+  };
 
   // ---- 拖动 / 缩放 ----
   // rect 为 null = 默认贴底（用 class 定位）；一旦拖动或改尺寸就切到显式像素定位。
@@ -817,18 +969,21 @@ export default function DebugPanel({ onRerun }: DebugPanelProps = {}) {
    *
    * 跑完不清空（`stream_text` 只在下次 `startRun` 时重置），所以运行结束后这段就是
    * 「模型回复」，不用再去 JSON 里翻。
+   *
+   * 勾了「输出给最终用户」的节点，同一段文本还会经 `answer` 事件出现在下面的
+   * 「最终用户看到的回复」里。两处一模一样时这里让位，避免同一条回答显示两遍。
    */
-  const streamingModels = useMemo(
-    () =>
-      nodes
-        .filter((n) => n.data.nodeType === "llm" && (nodeStates[n.id]?.stream_text ?? "") !== "")
-        .map((n) => ({
-          id: n.id,
-          title: n.data.title || nodeMeta(n.data.nodeType).label,
-          text: String(nodeStates[n.id]?.stream_text ?? ""),
-        })),
-    [nodes, nodeStates],
-  );
+  const streamingModels = useMemo(() => {
+    const models = nodes
+      .filter((n) => n.data.nodeType === "llm" && (nodeStates[n.id]?.stream_text ?? "") !== "")
+      .map((n) => ({
+        id: n.id,
+        title: n.data.title || nodeMeta(n.data.nodeType).label,
+        text: String(nodeStates[n.id]?.stream_text ?? ""),
+      }));
+    const reply = answerText.trim();
+    return reply ? models.filter((m) => m.text.trim() !== reply) : models;
+  }, [nodes, nodeStates, answerText]);
 
   // 日志自动滚动
   useEffect(() => {
@@ -954,26 +1109,63 @@ export default function DebugPanel({ onRerun }: DebugPanelProps = {}) {
                     <Sparkles className="h-3.5 w-3.5" />
                     模型输出（流式）· {m.title}
                   </p>
-                  <p className="whitespace-pre-wrap text-base leading-6 text-slate-800 dark:text-stone-200">
-                    {m.text}
-                  </p>
+                  <ResultMarkdown text={m.text} size="base" />
                 </div>
               ))}
             </section>
           )}
           {view === "timeline" && runInfo.outputs && Object.keys(runInfo.outputs).length > 0 && (
             <section aria-label="运行结果" className="mb-3 shrink-0 rounded-xl bg-emerald-50 p-3 dark:bg-emerald-500/15">
-              <p className="mb-1.5 text-sm font-semibold text-emerald-700 dark:text-emerald-400">运行结果</p>
-              <pre className="whitespace-pre-wrap break-words font-mono text-sm leading-6 text-emerald-700 dark:text-emerald-400">{JSON.stringify(runInfo.outputs, null, 2)}</pre>
+              <div className="mb-1.5 flex flex-wrap items-center gap-2">
+                <p className="flex-1 text-sm font-semibold text-emerald-700 dark:text-emerald-400">运行结果</p>
+                {/* 取到正文才有「渲染 / 源码」这组开关；
+                    其它结构（比如只有 status、url）本来就没有排版可看，直接给 JSON */}
+                {resultMarkdown !== null && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setResultRaw((v) => !v)}
+                      title={resultRaw ? "按 Markdown 渲染这段正文" : "看原始 JSON（outputs 的完整结构）"}
+                      className="inline-flex items-center gap-1 rounded-md border border-emerald-300/70 px-2 py-1 text-sm font-medium text-emerald-700 transition hover:bg-emerald-100 dark:border-emerald-400/30 dark:text-emerald-300 dark:hover:bg-emerald-500/20"
+                    >
+                      {resultRaw ? <Eye className="h-3.5 w-3.5" /> : <Code2 className="h-3.5 w-3.5" />}
+                      {resultRaw ? "看渲染效果" : "看源码"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMdViewerOpen(true)}
+                      title="在独立页面里按正文大小查看这段 Markdown"
+                      className="inline-flex items-center gap-1 rounded-md border border-emerald-300/70 px-2 py-1 text-sm font-medium text-emerald-700 transition hover:bg-emerald-100 dark:border-emerald-400/30 dark:text-emerald-300 dark:hover:bg-emerald-500/20"
+                    >
+                      <Maximize2 className="h-3.5 w-3.5" />
+                      放大查看
+                    </button>
+                  </>
+                )}
+              </div>
+              {resultMarkdown !== null && !resultRaw ? (
+                <div className="max-h-72 overflow-y-auto rounded-lg border border-emerald-200/70 bg-white/80 px-3.5 py-2.5 dark:border-emerald-400/20 dark:bg-black/20">
+                  <ResultMarkdown text={resultMarkdown} />
+                </div>
+              ) : (
+                <pre className="whitespace-pre-wrap break-words font-mono text-sm leading-6 text-emerald-700 dark:text-emerald-400">{JSON.stringify(runInfo.outputs, null, 2)}</pre>
+              )}
             </section>
           )}
           {answerText && (
-            <div className="mb-3 rounded-xl border border-brand-200 dark:border-brand-500/30 bg-brand-50/70 dark:bg-brand-500/15 p-3">
-              <p className="mb-1.5 flex items-center gap-1.5 text-sm font-semibold text-brand-600 dark:text-brand-300">
-                <Reply className="h-3.5 w-3.5" /> 直接回复（流式）
+            <section
+              aria-label="最终用户回复"
+              className="mb-3 rounded-xl border border-brand-200 dark:border-brand-500/30 bg-brand-50/70 dark:bg-brand-500/15 p-3"
+            >
+              <p className="mb-1 flex items-center gap-1.5 text-sm font-semibold text-brand-600 dark:text-brand-300">
+                <Reply className="h-3.5 w-3.5" /> 最终用户看到的回复（流式）
               </p>
-              <p className="whitespace-pre-wrap text-base leading-6 text-slate-800 dark:text-stone-200">{answerText}</p>
-            </div>
+              {/* 名字里带「流式」很容易被当成「直接回复」节点，这里点明来源 */}
+              <p className="mb-1.5 text-sm text-slate-500 dark:text-stone-400">
+                模型节点勾选「输出给最终用户」后，生成过程中推送给用户的正文
+              </p>
+              <ResultMarkdown text={answerText} size="base" />
+            </section>
           )}
           {view === "timeline" ? (
             <div className="grid gap-2 lg:grid-cols-2">
@@ -1023,9 +1215,45 @@ export default function DebugPanel({ onRerun }: DebugPanelProps = {}) {
       <Dialog.Root open={selectedLogNodeId !== null} onOpenChange={(o) => !o && setSelectedLogNode(null)}>
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-900/20 dark:bg-black/60" />
-          <Dialog.Content className="fixed right-0 top-0 z-50 flex h-full w-full flex-col bg-white sm:w-[480px] dark:bg-[#1e1815] shadow-2xl outline-none">
+          <Dialog.Content className="fixed right-0 top-0 z-50 flex h-full w-full flex-col bg-white sm:w-[480px] dark:bg-[#131c28] shadow-2xl outline-none">
             <Dialog.Title className="sr-only">节点执行详情</Dialog.Title>
             {selectedLogNodeId && <DetailDrawer nodeId={selectedLogNodeId} onClose={() => setSelectedLogNode(null)} />}
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      {/* 运行结果的 Markdown 全文预览：面板里那块只有 72 高、字号也小，
+          长文档看不出层级和表格对不对，所以给一个整页的查看视图 */}
+      <Dialog.Root open={mdViewerOpen} onOpenChange={setMdViewerOpen}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-900/30 dark:bg-black/60" />
+          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 flex h-[86vh] w-[min(920px,94vw)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl bg-white shadow-2xl outline-none dark:bg-[#131c28]">
+            <div className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-100 px-5 py-3.5 dark:border-white/10">
+              <div className="min-w-0">
+                <Dialog.Title className="text-base font-semibold text-slate-800 dark:text-stone-100">
+                  运行结果 · Markdown 预览
+                </Dialog.Title>
+                <p className="mt-0.5 text-sm text-slate-400 dark:text-stone-500">
+                  最终输出的正文按 Markdown 排版后的效果，可确认标题、列表、表格显示是否正常
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => void copyResultMarkdown()}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm font-medium text-slate-600 transition hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 dark:border-white/10 dark:text-stone-300 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15 dark:hover:text-brand-300"
+                >
+                  {mdCopied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Code2 className="h-3.5 w-3.5" />}
+                  {mdCopied ? "已复制原文" : "复制原文"}
+                </button>
+                <Dialog.Close className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-600 dark:text-stone-500 dark:hover:bg-white/10 dark:hover:text-stone-300">
+                  <X className="h-4 w-4" />
+                </Dialog.Close>
+              </div>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+              {resultMarkdown ? <ResultMarkdown text={resultMarkdown} size="base" /> : null}
+            </div>
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>

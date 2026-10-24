@@ -10,7 +10,7 @@ export default function AuthLayout({
   children: React.ReactNode;
 }) {
   return (
-    <div className="relative min-h-screen w-full overflow-hidden bg-[#f7f3ef] text-slate-800 dark:bg-[#16110e] dark:text-stone-200">
+    <div className="relative min-h-screen w-full overflow-hidden bg-background text-slate-800 dark:text-stone-200">
       <MeshBackdrop />
       <main className="relative z-10 min-h-screen w-full">{children}</main>
     </div>

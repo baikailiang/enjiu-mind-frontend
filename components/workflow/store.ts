@@ -19,6 +19,9 @@ import {
   type NodeChange,
 } from "@xyflow/react";
 import type {
+  CopilotGraphEdge,
+  CopilotGraphNode,
+  CopilotStatus,
   GlobalVariableDecl,
   GraphDSL,
   RunNodeState,
@@ -48,6 +51,13 @@ export type EditorEdge = Edge;
 interface Snapshot {
   nodes: EditorNode[];
   edges: EditorEdge[];
+}
+
+interface CopilotBase extends Snapshot {
+  features: Record<string, unknown>;
+  wfName: string;
+  wfDescription: string;
+  wfIcon: string;
 }
 
 /**
@@ -131,6 +141,15 @@ export interface WorkflowEditorState {
   /** 直接回复节点流式拼装的回答文本（answer 事件） */
   answerText: string;
 
+  // AI 编排（自然语言生成草稿）
+  copilotSessionId: number | null;
+  copilotActive: boolean;
+  copilotStatus: CopilotStatus;
+  copilotMessage: string;
+  copilotEvents: string[];
+  copilotError: string | null;
+  copilotBase: CopilotBase | null;
+
   // ---- actions ----
   init: (wf: WorkflowDetail) => void;
   setMeta: (patch: { name?: string; description?: string; icon?: string; version?: number; isPublished?: boolean }) => void;
@@ -176,6 +195,20 @@ export interface WorkflowEditorState {
   appendLiveLogs: (entries: { node_id: string; node_title: string; ts: number; level: string; message: string }[]) => void;
   setSelectedLogNode: (nodeId: string | null) => void;
   appendAnswer: (chunk: string) => void;
+
+  beginCopilot: (sessionId: number) => void;
+  setCopilotState: (status: CopilotStatus, message?: string) => void;
+  pushCopilotEvent: (message: string) => void;
+  applyCopilotMeta: (meta: { name?: string; description?: string; icon?: string }) => void;
+  applyCopilotNode: (node: CopilotGraphNode) => void;
+  applyCopilotEdge: (edge: CopilotGraphEdge) => void;
+  applyCopilotOp: (op: Record<string, unknown>) => void;
+  previewCopilot: (graph: GraphDSL, summary?: string) => void;
+  commitCopilot: (revision: number) => void;
+  finishCopilot: (graph: GraphDSL, revision: number) => void;
+  pauseCopilot: (message: string) => void;
+  failCopilot: (message: string, status?: "error" | "cancelled") => void;
+  resetCopilot: () => void;
 
   toGraph: () => GraphDSL;
 }
@@ -288,6 +321,13 @@ export const useWorkflowStore = create<WorkflowEditorState>((set, get) => ({
   liveLogs: [],
   selectedLogNodeId: null,
   answerText: "",
+  copilotSessionId: null,
+  copilotActive: false,
+  copilotStatus: "idle",
+  copilotMessage: "",
+  copilotEvents: [],
+  copilotError: null,
+  copilotBase: null,
 
   init: (wf) =>
     set({
@@ -676,9 +716,310 @@ export const useWorkflowStore = create<WorkflowEditorState>((set, get) => ({
       saveState: "dirty",
     })),
 
-  startRun: () =>
+  beginCopilot: (sessionId) =>
+    set((s) => ({
+      copilotSessionId: sessionId,
+      copilotActive: true,
+      copilotStatus: "preparing",
+      copilotMessage: "正在连接 AI 编排服务…",
+      copilotEvents: [],
+      copilotError: null,
+      copilotBase: {
+        nodes: clone(s.nodes),
+        edges: clone(s.edges),
+        features: clone(s.features),
+        wfName: s.wfName,
+        wfDescription: s.wfDescription,
+        wfIcon: s.wfIcon,
+      },
+      selectedNodeId: null,
+      drawerOpen: false,
+      debugOpen: false,
+      saveError: null,
+    })),
+
+  setCopilotState: (status, message = "") =>
+    set((s) => ({
+      copilotStatus: status,
+      copilotMessage: message || s.copilotMessage,
+    })),
+
+  pushCopilotEvent: (message) =>
+    set((s) => ({
+      copilotEvents: [...s.copilotEvents.slice(-29), message],
+    })),
+
+  applyCopilotMeta: (meta) =>
+    set((s) => ({
+      wfName: meta.name ?? s.wfName,
+      wfDescription: meta.description ?? s.wfDescription,
+      wfIcon: meta.icon ?? s.wfIcon,
+    })),
+
+  applyCopilotNode: (node) =>
+    set((s) => {
+      const next: EditorNode = {
+        id: node.id,
+        type: "wf",
+        position: {
+          x: Number(node.position?.x ?? 0),
+          y: Number(node.position?.y ?? 0),
+        },
+        data: {
+          nodeType: node.type,
+          title: node.title || node.type,
+          data: (node.data || {}) as Record<string, unknown>,
+        },
+        dragHandle: ".wf-node-drag-handle",
+      };
+      const exists = s.nodes.some((item) => item.id === node.id);
+      return {
+        nodes: exists
+          ? s.nodes.map((item) => (item.id === node.id ? next : item))
+          : [...s.nodes, next],
+        copilotStatus: "applying",
+        copilotMessage: "正在把节点落到画布",
+      };
+    }),
+
+  applyCopilotEdge: (edge) =>
+    set((s) => {
+      if (s.edges.some((item) => item.id === edge.id)) return s;
+      return {
+        edges: [
+          ...s.edges,
+          {
+            id: edge.id,
+            source: edge.source,
+            target: edge.target,
+            sourceHandle: edge.sourceHandle ?? undefined,
+            type: "wf",
+          },
+        ],
+        copilotStatus: "applying",
+      };
+    }),
+
+  applyCopilotOp: (op) =>
+    set((s) => {
+      const kind = String(op.op || "");
+      if (kind === "add_node" && op.node) {
+        const node = op.node as CopilotGraphNode;
+        const exists = s.nodes.some((item) => item.id === node.id);
+        return {
+          nodes: exists
+            ? s.nodes.map((item) =>
+                item.id === node.id
+                  ? { ...item, position: node.position, data: { nodeType: node.type, title: node.title, data: node.data } }
+                  : item,
+              )
+            : [
+                ...s.nodes,
+                {
+                  id: node.id,
+                  type: "wf",
+                  position: node.position,
+                  data: { nodeType: node.type, title: node.title, data: node.data },
+                  dragHandle: ".wf-node-drag-handle",
+                },
+              ],
+          copilotStatus: "applying",
+        };
+      }
+      if (kind === "update_node" && op.node) {
+        const node = op.node as CopilotGraphNode;
+        return {
+          nodes: s.nodes.map((item) =>
+            item.id === node.id
+              ? { ...item, position: node.position || item.position, data: { nodeType: node.type, title: node.title, data: node.data } }
+              : item,
+          ),
+          copilotStatus: "applying",
+        };
+      }
+      if (kind === "delete_node") {
+        const nodeId = String(op.node_id || "");
+        return {
+          nodes: s.nodes.filter((item) => item.id !== nodeId),
+          edges: s.edges.filter((edge) => edge.source !== nodeId && edge.target !== nodeId),
+          copilotStatus: "applying",
+        };
+      }
+      if (kind === "remove_edge") {
+        const edgeId = String(op.edge_id || "");
+        return {
+          edges: s.edges.filter((edge) => edge.id !== edgeId),
+          copilotStatus: "applying",
+        };
+      }
+      if (kind === "add_edge" && op.edge) {
+        const edge = op.edge as CopilotGraphEdge;
+        if (s.edges.some((item) => item.id === edge.id)) return s;
+        return {
+          edges: [
+            ...s.edges,
+            {
+              id: edge.id,
+              source: edge.source,
+              target: edge.target,
+              sourceHandle: edge.sourceHandle ?? undefined,
+              type: "wf",
+            },
+          ],
+          copilotStatus: "applying",
+        };
+      }
+      if (kind === "set_meta" && op.patch && typeof op.patch === "object") {
+        const patch = op.patch as Record<string, unknown>;
+        return {
+          wfName: patch.name != null ? String(patch.name) : s.wfName,
+          wfDescription: patch.description != null ? String(patch.description) : s.wfDescription,
+          wfIcon: patch.icon != null ? String(patch.icon) : s.wfIcon,
+          copilotStatus: "applying",
+        };
+      }
+      if (kind === "set_features" && op.features && typeof op.features === "object") {
+        return {
+          features: op.features as Record<string, unknown>,
+          copilotStatus: "applying",
+        };
+      }
+      return s;
+    }),
+
+  previewCopilot: (graph, summary = "") =>
+    set((s) => {
+      const view = nodesFromGraph({
+        ...(s as unknown as WorkflowDetail),
+        graph_dsl: graph,
+      });
+      return {
+        nodes: view.nodes,
+        edges: view.edges,
+        features: (graph.features ?? {}) as Record<string, unknown>,
+        copilotActive: true,
+        copilotStatus: "preview",
+        copilotMessage: summary || "修改已生成，确认后应用",
+        copilotError: null,
+        selectedNodeId: null,
+        drawerOpen: false,
+        saveState: "saved",
+      };
+    }),
+
+  commitCopilot: (revision) =>
+    set((s) => {
+      const base = s.copilotBase;
+      return {
+        copilotActive: false,
+        copilotStatus: "done",
+        copilotMessage: "修改已应用，草稿已保存",
+        copilotBase: null,
+        revision,
+        saveState: "saved",
+        saveError: null,
+        past: base
+          ? [...s.past.slice(-(MAX_HISTORY - 1)), { nodes: base.nodes, edges: base.edges }]
+          : s.past,
+        future: [],
+      };
+    }),
+
+  finishCopilot: (graph, revision) =>
+    set((s) => {
+      const view = nodesFromGraph({
+        ...(s as unknown as WorkflowDetail),
+        graph_dsl: graph,
+      });
+      const base = s.copilotBase;
+      return {
+        nodes: view.nodes,
+        edges: view.edges,
+        features: (graph.features ?? {}) as Record<string, unknown>,
+        revision,
+        copilotActive: false,
+        copilotStatus: "done",
+        copilotMessage: `已生成 ${view.nodes.length} 个节点、${view.edges.length} 条连线，草稿已保存`,
+        copilotError: null,
+        copilotBase: null,
+        selectedNodeId: null,
+        drawerOpen: false,
+        saveState: "saved",
+        saveError: null,
+        // 整个 AI 生成只占一个撤销点：一次撤销回到生成前
+        past: base
+          ? [
+              ...s.past.slice(-(MAX_HISTORY - 1)),
+              { nodes: base.nodes, edges: base.edges },
+            ]
+          : s.past,
+        future: [],
+      };
+    }),
+
+  pauseCopilot: (message) =>
+    set((s) => {
+      const base = s.copilotBase;
+      return {
+        nodes: base ? base.nodes : s.nodes,
+        edges: base ? base.edges : s.edges,
+        features: base ? base.features : s.features,
+        wfName: base ? base.wfName : s.wfName,
+        wfDescription: base ? base.wfDescription : s.wfDescription,
+        wfIcon: base ? base.wfIcon : s.wfIcon,
+        copilotActive: false,
+        copilotStatus: "done",
+        copilotMessage: message,
+        copilotError: null,
+        copilotBase: null,
+        saveState: "saved",
+        saveError: null,
+        selectedNodeId: null,
+        drawerOpen: false,
+      };
+    }),
+
+  failCopilot: (message, status = "error") =>
+    set((s) => {
+      const base = s.copilotBase;
+      // `copilotMessage` 是状态行文本、`copilotError` 是详情文本，两个字段过去
+      // 写的是同一句话，面板上下各渲染一次就成了重复。这里把职责分开：
+      // - 主动取消：不算错误，完整文案留给状态行，`copilotError` 置空；
+      // - 真正失败：详情只进 `copilotError`（面板里唯一一处完整展示），
+      //   状态行只留一句短语，避免同一句话出现两次。
+      const cancelled = status === "cancelled";
+      return {
+        nodes: base ? base.nodes : s.nodes,
+        edges: base ? base.edges : s.edges,
+        features: base ? base.features : s.features,
+        wfName: base ? base.wfName : s.wfName,
+        wfDescription: base ? base.wfDescription : s.wfDescription,
+        wfIcon: base ? base.wfIcon : s.wfIcon,
+        copilotActive: false,
+        copilotStatus: status,
+        copilotMessage: cancelled ? message : "生成失败",
+        copilotError: cancelled ? null : message,
+        copilotBase: null,
+        saveState: "saved",
+        saveError: null,
+        selectedNodeId: null,
+        drawerOpen: false,
+      };
+    }),
+
+  resetCopilot: () =>
     set({
-      runStatus: "running",
+      copilotSessionId: null,
+      copilotActive: false,
+      copilotStatus: "idle",
+      copilotMessage: "",
+      copilotEvents: [],
+      copilotError: null,
+      copilotBase: null,
+    }),
+
+  startRun: () =>
+    set({      runStatus: "running",
       runInfo: {},
       liveLogs: [],
       selectedLogNodeId: null,

@@ -2,7 +2,20 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import DebugPanel from "@/components/workflow/DebugPanel";
-import { useWorkflowStore as store } from "@/components/workflow/store";
+import { useWorkflowStore as store, type EditorNode } from "@/components/workflow/store";
+
+/** 面板只关心 LLM 节点的标题和 nodeType，其余字段给最小占位 */
+function llmNode(id: string): EditorNode {
+  return {
+    id,
+    type: "wf",
+    position: { x: 0, y: 0 },
+    data: { nodeType: "llm" as never, title: "LLM", data: {} },
+    dragHandle: ".wf-node-drag-handle",
+    selected: false,
+    measured: { width: 256, height: 72 },
+  } as EditorNode;
+}
 
 vi.mock("@/components/workflow/RunHistoryPanel", () => ({
   default: () => <div>历史运行记录</div>,
@@ -178,6 +191,87 @@ describe("运行结果面板拉伸", () => {
     expect(panel.querySelector("header")!.querySelector("pre")).toBeNull();
     expect(result.closest(".overflow-y-auto")).not.toBeNull();
     expect(result.querySelector("pre")!.className).not.toContain("max-h-");
+  });
+
+  it("运行结果的 text 按 Markdown 渲染，可切回源码，也能放大查看", () => {
+    store.setState({
+      runInfo: { status: "succeeded", outputs: { text: "## 读取结果\n\n- 第一项\n- 第二项" } },
+    });
+    const panel = render();
+    const result = panel.querySelector<HTMLElement>('[aria-label="运行结果"]')!;
+
+    // 默认给渲染后的排版：标题 / 列表都成了真元素，而不是一串 "##" "-"
+    expect(result.querySelector("h2")?.textContent).toBe("读取结果");
+    expect(result.querySelectorAll("li")).toHaveLength(2);
+    expect(result.querySelector("pre")).toBeNull();
+
+    // 切回源码仍能看到原始 Markdown 与完整 outputs 结构
+    click("看源码");
+    expect(result.querySelector("pre")!.textContent).toContain("## 读取结果");
+    expect(result.querySelector("h2")).toBeNull();
+    click("看渲染效果");
+    expect(result.querySelector("h2")).not.toBeNull();
+
+    // 放大查看：独立弹层里按正文大小渲染同一段内容
+    click("放大查看");
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog?.textContent).toContain("Markdown 预览");
+    // Dialog.Title 自己就是个 <h2>，这里要限定到正文容器里找
+    expect(dialog?.querySelector(".rag-markdown h2")?.textContent).toBe("读取结果");
+  });
+
+  it("结束节点把正文起名叫 answer 时也按 Markdown 渲染", () => {
+    // 知识库问答工作流就是这样：end 的 outputs 是 [{name: "answer", value: "{{#llm_1.text#}}"}]
+    store.setState({
+      runInfo: {
+        status: "succeeded",
+        outputs: { answer: "## 回答\n\n1. **要点**\n\n   - 细节" },
+      },
+    });
+    const panel = render();
+    const result = panel.querySelector<HTMLElement>('[aria-label="运行结果"]')!;
+
+    expect(result.querySelector("h2")?.textContent).toBe("回答");
+    expect(result.querySelector("strong")?.textContent).toBe("要点");
+    expect(result.querySelector("pre")).toBeNull();
+    // 放大查看同样可用
+    click("放大查看");
+    expect(document.querySelector<HTMLElement>('[role="dialog"] .rag-markdown h2')?.textContent).toBe("回答");
+  });
+
+  it("不带 Markdown 标记的 answer 仍显示完整 JSON", () => {
+    store.setState({ runInfo: { status: "succeeded", outputs: { answer: "好的" } } });
+    const panel = render();
+    const result = panel.querySelector<HTMLElement>('[aria-label="运行结果"]')!;
+
+    expect(result.querySelector("pre")?.textContent).toContain('"answer": "好的"');
+    expect(result.textContent).not.toContain("放大查看");
+  });
+
+  it("最终用户看到的回复与模型输出重复时只显示一处", () => {
+    const text = "## 回答\n\n- 第一项";
+    store.setState({
+      nodes: [llmNode("llm_1")],
+      nodeStates: { llm_1: { status: "succeeded", stream_text: text } },
+      answerText: text,
+    });
+    const panel = render();
+
+    expect(panel.querySelector('[aria-label="模型输出（流式）"]')).toBeNull();
+    expect(panel.textContent).toContain("最终用户看到的回复（流式）");
+    expect(panel.querySelector('[aria-label="最终用户回复"] h2')?.textContent).toBe("回答");
+  });
+
+  it("两段内容不同时模型输出照常展示", () => {
+    store.setState({
+      nodes: [llmNode("llm_1")],
+      nodeStates: { llm_1: { status: "succeeded", stream_text: "## 草稿" } },
+      answerText: "## 终稿",
+    });
+    const panel = render();
+
+    expect(panel.querySelector('[aria-label="模型输出（流式）"]')).not.toBeNull();
+    expect(panel.querySelector('[aria-label="最终用户回复"]')).not.toBeNull();
   });
 
   it("日志使用面板内容区滚动，不再被固定高度限制", () => {

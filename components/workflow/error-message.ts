@@ -57,22 +57,22 @@ const NODE_CONFIG_RULES: { re: RegExp; what: string; how: string }[] = [
   {
     re: /LLM 节点 (\S+) 未配置模型/,
     what: "LLM 节点还没选模型",
-    how: "双击该节点，在配置面板里选择一个模型。",
+    how: "单击该节点，在配置面板里选择一个模型。",
   },
   {
     re: /代码节点 (\S+) 未填写代码/,
     what: "代码节点还是空的",
-    how: "双击该节点，填入 main(variables) 函数体。",
+    how: "单击该节点，填入 main(variables) 函数体。",
   },
   {
     re: /代码节点 (\S+) 不支持的语言/,
     what: "代码节点的语言不支持",
-    how: "目前只支持 python3 与 javascript，双击该节点改过来。",
+    how: "目前只支持 python3 与 javascript，单击该节点改过来。",
   },
   {
     re: /HTTP 节点 (\S+) 未配置 URL/,
     what: "HTTP 节点还没填 URL",
-    how: "双击该节点，填入以 http:// 或 https:// 开头的地址。",
+    how: "单击该节点，填入以 http:// 或 https:// 开头的地址。",
   },
   {
     re: /HTTP 节点 (\S+) 的 URL 必须以/,
@@ -82,42 +82,42 @@ const NODE_CONFIG_RULES: { re: RegExp; what: string; how: string }[] = [
   {
     re: /HTTP 节点 (\S+) 非法的 Method/,
     what: "HTTP 节点的请求方法不支持",
-    how: "双击该节点，换用 GET / POST / PUT / PATCH / DELETE / HEAD。",
+    how: "单击该节点，换用 GET / POST / PUT / PATCH / DELETE / HEAD。",
   },
   {
     re: /知识库检索节点 (\S+) 未选择知识库/,
     what: "知识库检索节点还没选知识库",
-    how: "双击该节点，选择一个知识库。",
+    how: "单击该节点，选择一个知识库。",
   },
   {
     re: /知识库检索节点 (\S+) 未配置查询变量或检索语句/,
     what: "知识库检索节点还没填检索语句",
-    how: "双击该节点，填入检索语句（可以引用上游变量）。",
+    how: "单击该节点，填入检索语句（可以引用上游变量）。",
   },
   {
     re: /模板转换节点 (\S+) 缺少 template 配置/,
     what: "模板转换节点还没填模板",
-    how: "双击该节点，填入 Jinja2 模板内容。",
+    how: "单击该节点，填入 Jinja2 模板内容。",
   },
   {
     re: /迭代节点 (\S+) 缺少 items 输入配置/,
     what: "迭代节点还没指定要遍历的数组",
-    how: "双击该节点，把 items 指向一个上游的数组变量。",
+    how: "单击该节点，把 items 指向一个上游的数组变量。",
   },
   {
     re: /参数提取节点 (\S+) 未配置/,
     what: "参数提取节点还没配置字段",
-    how: "双击该节点，至少添加一个要提取的字段。",
+    how: "单击该节点，至少添加一个要提取的字段。",
   },
   {
     re: /分类节点 (\S+) 未配置/,
     what: "问题分类节点还没配置分类",
-    how: "双击该节点，至少添加一个分类。",
+    how: "单击该节点，至少添加一个分类。",
   },
   {
     re: /(?:问题分类|分类)节点 (\S+) 未配置分类/,
     what: "问题分类节点还没配置分类",
-    how: "双击该节点，至少添加一个分类。",
+    how: "单击该节点，至少添加一个分类。",
   },
 ];
 
@@ -378,7 +378,81 @@ const RULES: Rule[] = [
   },
 ];
 
+/**
+ * 参数提取节点的字段 Schema 校验（发布阶段）。
+ *
+ * 这些错误是 2026-10 加的：此前发布只检查「fields 非空」，重复字段名、
+ * object/integer 这类非法类型都能发布成功，直到运行时才报一句误导性的
+ * 「值 X 无法转换为 number」。现在发布就拦，文案里带了节点 ID，必须能定位。
+ */
+const EXTRACTOR_RULES: Rule[] = [
+  {
+    re: /参数提取节点 (\S+)[：:]?\s*字段名 (\S+) 重复/,
+    make: (m) => ({
+      title: "参数提取节点有重复的字段名",
+      detail: `节点 ${m[1]} 里有两个字段都叫 ${m[2]}`,
+      hint: "同一节点内字段名必须唯一（它同时是输出变量名），把其中一个改成别的名字。",
+      nodeId: m[1],
+    }),
+  },
+  {
+    re: /参数提取节点 (\S+)[：:]?\s*字段名 (\S+) 非法/,
+    make: (m) => ({
+      title: "参数提取节点的字段名不合法",
+      detail: `有问题的字段名：${m[2]}`,
+      hint: "字段名只能用英文字母、数字、下划线，且必须以字母或下划线开头（最长 64 字符）。",
+      nodeId: m[1],
+    }),
+  },
+  {
+    re: /参数提取节点 (\S+)[：:]?\s*字段 (\S+) 的数组元素类型/,
+    make: (m) => ({
+      title: "数组元素类型不支持",
+      detail: `节点 ${m[1]} 的字段 ${m[2]}`,
+      hint: "数组元素类型只能选 不限/字符串/数字/布尔/对象。",
+      nodeId: m[1],
+    }),
+  },
+  {
+    re: /参数提取节点 (\S+)[：:]?\s*字段 (\S+) 的类型 (.+?) 不受支持/,
+    make: (m) => ({
+      title: "字段类型不受支持",
+      detail: `节点 ${m[1]} 的字段 ${m[2]}，类型 ${m[3]}`,
+      hint: "类型只能选 字符串/数字/布尔/数组；需要整数请用数字类型，需要嵌套结构请用数组 + 对象元素。",
+      nodeId: m[1],
+    }),
+  },
+  {
+    re: /参数提取节点 (\S+)[：:]?\s*第 (\d+) 个字段(缺少名称|不是对象)/,
+    make: (m) => ({
+      title: "有字段还没填名称",
+      detail: `节点 ${m[1]} 的第 ${m[2]} 个字段${m[3] === "缺少名称" ? "没有名字" : "格式异常"}`,
+      hint: "给每个字段填一个英文名；不用的字段直接删掉。",
+      nodeId: m[1],
+    }),
+  },
+  {
+    re: /参数提取节点 (\S+)[：:]?\s*(?:未配置提取字段|至少需要一个提取字段|至少需要一个字段)/,
+    make: (m) => ({
+      title: "参数提取节点还没配置字段",
+      detail: `节点：${m[1]}`,
+      hint: "单击该节点，至少添加一个要提取的字段（名称 + 类型）。",
+      nodeId: m[1],
+    }),
+  },
+  {
+    re: /参数提取节点 (\S+) 缺少 input 配置/,
+    make: (m) => ({
+      title: "参数提取节点还没填输入",
+      detail: `节点：${m[1]}`,
+      hint: "单击该节点，把「输入」指向要提取的上游文本变量。",
+      nodeId: m[1],
+    }),
+  },
+];
+
 /** 节点配置类规则排在结构类之后，避免误匹配 */
+RULES.push(...EXTRACTOR_RULES);
 for (const { re, what, how } of NODE_CONFIG_RULES) {
   RULES.push({
     re,
@@ -411,4 +485,93 @@ export function describeWorkflowError(raw: string, fallbackTitle = "保存失败
     // 「按上面的提示调整」在那种情况下等于什么都没说。
     hint: "按上面的提示调整后重试；看不出问题就打开浏览器控制台（F12 → Console），把红色报错一起反馈。",
   };
+}
+
+/**
+ * 运行时错误码 → 人话标题。
+ *
+ * 上面那套 RULES 处理的是「保存 / 发布阶段」的校验文案（那时后端只给一句话）。
+ * 而节点执行失败给的是**结构化**的 {error_code, error_message, error_suggestion}，
+ * message 已经是给人看的整句，唯独 error_code 是给程序看的全大写下划线串 ——
+ * 直接摊在界面上（TOOL_RESPONSE_PARSE_ERROR）用户只能靠猜。
+ *
+ * 所以这里只做一件事：把码翻成一个 4~8 字的名词短语当标题，
+ * 原文的 message / suggestion 照旧展示，不做任何改写、不覆盖后端文案。
+ * 表里没有的码返回 null，由界面自己决定退回显示原始码（不编造意思）。
+ */
+const ERROR_CODE_LABELS: Record<string, string> = {
+  // ---- 变量 / 通用 ----
+  VARIABLE_NOT_FOUND: "变量不存在",
+  VARIABLE_TYPE_MISMATCH: "变量类型不匹配",
+  VARIABLE_ASSIGN_TARGET_NOT_DECLARED: "变量赋值目标未声明",
+  NODE_TIMEOUT: "节点执行超时",
+  NODE_DISABLED: "节点已被停用",
+  INTERNAL_ERROR: "服务内部错误",
+  // ---- HTTP / 模型 ----
+  HTTP_TIMEOUT: "外部接口响应超时",
+  HTTP_CONNECTION_ERROR: "连不上外部接口",
+  HTTP_UPSTREAM_ERROR: "外部接口返回错误",
+  HTTP_INVALID_REQUEST: "HTTP 请求配置有误",
+  LLM_TIMEOUT: "模型响应超时",
+  LLM_API_ERROR: "模型接口报错",
+  LLM_EMPTY_RESPONSE: "模型没有返回内容",
+  LLM_CONFIG_ERROR: "模型配置不完整",
+  MODEL_NO_VISION: "模型不支持读图",
+  // ---- 代码 / 模板 ----
+  PYTHON_SYNTAX_ERROR: "代码有语法错误",
+  CODE_RUNTIME_ERROR: "代码运行时出错",
+  CODE_OUTPUT_ERROR: "代码返回值不符合要求",
+  CONDITION_EVAL_FAILED: "条件判断失败",
+  AGGREGATOR_NO_MATCH: "变量聚合没有命中任何分组",
+  TEMPLATE_SYNTAX_ERROR: "模板语法错误",
+  TEMPLATE_RENDER_ERROR: "模板渲染失败",
+  // ---- 知识库 ----
+  KNOWLEDGE_BASE_NOT_FOUND: "知识库不存在",
+  RETRIEVAL_ERROR: "知识库检索失败",
+  KNOWLEDGE_CONFIG_INVALID: "知识库节点配置有误",
+  RETRIEVAL_QUERY_EMPTY: "检索语句是空的",
+  KNOWLEDGE_ACCESS_DENIED: "没有这个知识库的访问权限",
+  // ---- 运行输入 ----
+  START_INPUT_INVALID: "开始节点的输入不合要求",
+  INPUT_ASSET_INVALID: "输入文件已失效",
+  // ---- 结构化节点 ----
+  ITERATION_INPUT_NOT_LIST: "迭代节点的输入不是数组",
+  ITERATION_TIMEOUT: "迭代执行超时",
+  SUBGRAPH_EXECUTION_FAILED: "子流程执行失败",
+  CLASSIFICATION_PARSE_FAILED: "分类结果无法解析",
+  NO_MATCHED_CATEGORY: "没有命中任何分类",
+  EXTRACTION_SCHEMA_MISMATCH: "提取结果与字段定义对不上",
+  REQUIRED_PARAM_MISSING: "必填参数没拿到",
+  LIST_OPERATOR_INPUT_NOT_LIST: "列表节点的输入不是数组",
+  LIST_OPERATOR_UNSUPPORTED_OPERATOR: "列表节点不支持这个运算符",
+  LIST_OPERATOR_SORT_TYPE_ERROR: "排序字段的类型不能比较",
+  LIST_OPERATOR_MAP_MISSING: "列表元素缺少要提取的字段",
+  // ---- 文件 / 图片 ----
+  DOCUMENT_PARSE_ERROR: "文档解析失败",
+  UNSUPPORTED_FILE_TYPE: "文件类型不支持",
+  FILE_DOWNLOAD_TIMEOUT: "文件下载超时",
+  IMAGE_FETCH_FAILED: "图片下载失败",
+  IMAGE_TOO_LARGE: "图片超出体积上限",
+  IMAGE_UNSUPPORTED_TYPE: "图片格式不支持",
+  IMAGE_TOO_SMALL: "图片尺寸太小",
+  // ---- 能力调用（tool_call）----
+  TOOL_AUTH_FAILED: "能力调用鉴权失败",
+  TOOL_TIMEOUT_ERROR: "能力调用超时",
+  TOOL_RESPONSE_PARSE_ERROR: "能力返回的内容无法解析",
+  TOOL_INVALID_REQUEST: "能力调用参数不合法",
+  // ---- 沙箱 / 技能包 ----
+  SANDBOX_UNAVAILABLE: "代码沙箱不可用",
+  SANDBOX_TIMEOUT: "沙箱执行超时",
+  SANDBOX_CONFIG_ERROR: "沙箱配置有误",
+  SKILL_SCRIPT_DISABLED: "该技能的脚本能力未开启",
+  SKILL_SCRIPT_NOT_FOUND: "找不到技能脚本",
+  SKILL_SCRIPT_FAILED: "技能脚本执行失败",
+  SKILL_AGENT_MAX_STEPS: "智能体多轮调用轮次用尽",
+  SKILL_AGENT_UNSUPPORTED_PROTOCOL: "当前模型不支持函数调用",
+};
+
+/** 把错误码翻成人话标题；表里没有返回 null（调用方自己决定退回显示原码） */
+export function errorCodeLabel(code?: string | null): string | null {
+  if (!code) return null;
+  return ERROR_CODE_LABELS[code.trim().toUpperCase()] ?? null;
 }

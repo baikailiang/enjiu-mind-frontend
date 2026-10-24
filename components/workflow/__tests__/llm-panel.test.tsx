@@ -194,6 +194,84 @@ describe("LLM 面板：模型选择", () => {
   });
 });
 
+describe("LLM 面板：图片输入", () => {
+  it("默认没有图片行，点「添加图片」追加一个空地址", async () => {
+    const patches = await renderPanel({ provider: "qwen", model: "qwen-plus", model_type: "llm" });
+
+    expect(container.textContent).toContain("图片输入");
+    expect(container.textContent).toContain("添加图片");
+
+    const add = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => (b.textContent ?? "").includes("添加图片")
+    );
+    expect(add).not.toBeUndefined();
+    await clickEl(add!);
+    expect(patches).toContainEqual({ images: [""] });
+  });
+
+  it("已有的图片地址逐行展示，可删除；地址原样保存（变量引用不被解析）", async () => {
+    const patches = await renderPanel({
+      provider: "qwen",
+      model: "qwen-plus",
+      model_type: "vlm",
+      images: ["{{#start.photo#}}", "https://cdn.example.com/a.png"],
+    });
+
+    expect(container.textContent).not.toContain("支持图片");
+    // 两个地址各一行：单行输入框（图片行不占多行 textarea）
+    expect(container.querySelectorAll("textarea")).toHaveLength(2);
+
+    const del = [...container.querySelectorAll<HTMLButtonElement>("button")].filter(
+      (b) => b.title === "删除这张图"
+    );
+    expect(del).toHaveLength(2);
+    await clickEl(del[0]);
+    expect(patches).toContainEqual({ images: ["https://cdn.example.com/a.png"] });
+  });
+
+  it("最多 4 张：到上限后不再显示「添加图片」", async () => {
+    await renderPanel({
+      provider: "qwen",
+      model: "qwen-plus",
+      model_type: "vlm",
+      images: ["a", "b", "c", "d"],
+    });
+    expect(container.textContent).not.toContain("添加图片");
+    // 「可选，最多 4 张」已收进标题后的问号提示，不再平铺在分组标题旁
+    expect(container.querySelector('[aria-label="图片输入说明"]')).not.toBeNull();
+  });
+
+  it("有图且选的是深度思考模型时给软提示（不硬拦，仍可保存）", async () => {
+    await renderPanel({ provider: "qwen", model: "qwen-plus", model_type: "llm", images: ["a"] });
+    expect(container.textContent).toContain("若它不支持图片");
+
+    // 选的是视觉模型就不提示
+    await renderPanel({ provider: "zhipu", model: "glm-4v", model_type: "vlm", images: ["a"] });
+    expect(container.textContent).not.toContain("若它不支持图片");
+  });
+
+  it("有图时出现「图片细节」，可选 low/high 并写回 image_detail", async () => {
+    const patches = await renderPanel({
+      provider: "qwen",
+      model: "qwen-plus",
+      model_type: "vlm",
+      images: ["a"],
+    });
+    expect(container.textContent).toContain("图片细节");
+    expect(container.textContent).toContain("自动（默认）");
+
+    const select = container.querySelector<HTMLSelectElement>("select");
+    expect(select).not.toBeNull();
+    await act(async () => {
+      if (select) {
+        select.value = "high";
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    });
+    expect(patches).toContainEqual({ image_detail: "high" });
+  });
+});
+
 describe("LLM 面板：提示词与生成参数", () => {
   it("System / User Prompt 的输入框放大到 6 / 8 行", async () => {
     await renderPanel({});
@@ -259,5 +337,115 @@ describe("LLM 面板：提示词与生成参数", () => {
       (b) => (b.textContent ?? "").trim() === "输出给最终用户"
     );
     expect(btn2?.getAttribute("aria-pressed")).toBe("false");
+  });
+});
+
+/**
+ * 提示信息的呈现方式：说明收进标题后的问号，标题行只留文字 + 图标。
+ *
+ * 与本项目「知识库检索 → 检索语句 / 查询变量」同一套（`TipLabel`）。锁这条是因为
+ * 行内小字最容易被后来者顺手加回来 —— 一加回来，长说明就把标签撑成窄条、
+ * 同排输入框高低不齐，而这些都只是「看着别扭」，没有任何功能测试会失败。
+ */
+describe("LLM 面板：提示收进问号", () => {
+  /** 展开第 n 个问号（TipLabel 触发器是带 cursor-help 的 span，聚焦即展开） */
+  const openTipAt = async (n: number) => {
+    const triggers = [...container.querySelectorAll<HTMLElement>("span.cursor-help")];
+    const trigger = triggers[n];
+    expect(trigger, `第 ${n} 个问号触发器不存在`).toBeDefined();
+    await act(async () => {
+      trigger.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+  };
+
+  /** 展开纯图标问号（`TipIcon`）：触发器是 button[aria-label="xx说明"] */
+  const openIconTip = async (label: string) => {
+    const trigger = container.querySelector<HTMLElement>(`[aria-label="${label}"]`);
+    expect(trigger, `没找到问号「${label}」`).not.toBeNull();
+    await act(async () => {
+      trigger!.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    });
+    // 同上：固定等待在并行跑时偶发不够，轮询到气泡挂上为止
+    for (let i = 0; i < 10; i++) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      });
+      if (document.querySelector('[role="tooltip"]')) return;
+    }
+  };
+
+  it("System Prompt / User Prompt / 温度 都是「标题 + 问号」，行内不再挂说明", async () => {
+    await renderPanel({ provider: "qwen", model: "qwen-plus", temperature: 0.7 });
+    const labels = [...container.querySelectorAll("span.cursor-help")].map((t) => (t.textContent ?? "").trim());
+    expect(labels).toEqual(expect.arrayContaining(["System Prompt", "User Prompt", "温度"]));
+
+    // 旧写法是 <Label hint="…">，说明直接铺在标题后面
+    expect(container.textContent).not.toContain("设定模型的角色与行为约束");
+    expect(container.textContent).not.toContain("越低越精确稳定");
+    expect(container.textContent).not.toContain("点 {} 插入上游变量");
+  });
+
+  it("问号里保留原来的说明文案", async () => {
+    await renderPanel({ provider: "qwen", model: "qwen-plus", temperature: 0.7 });
+    const labels = [...container.querySelectorAll("span.cursor-help")].map((t) => (t.textContent ?? "").trim());
+    const idx = labels.indexOf("温度");
+    expect(idx).toBeGreaterThanOrEqual(0);
+    await openTipAt(idx);
+    expect(document.body.textContent).toContain("越低越精确稳定，越高越发散有创造性");
+  });
+
+  it("图片输入的「可选，最多 4 张」在分组标题的问号里，不在标题旁", async () => {
+    await renderPanel({ provider: "qwen", model: "qwen-plus", images: ["a"] });
+    // Section 的 tip 是纯图标按钮，与字段标题的 TipLabel 区分开
+    expect(container.querySelector('[aria-label="图片输入说明"]')).not.toBeNull();
+    expect(container.textContent).not.toContain("可选，最多 4 张");
+  });
+
+  it("图片地址说明不再提 base64 内联与 token 估算", async () => {
+    await renderPanel({ provider: "qwen", model: "qwen-plus", images: ["a"] });
+    expect(container.textContent).toContain("单张 ≤10MB");
+    expect(container.textContent).not.toContain("base64 内联发送");
+    expect(container.textContent).not.toContain("1~2k prompt tokens");
+  });
+
+  it("图片地址说明与「图片细节」之间有分隔线，两段文案不会挤成一句", async () => {
+    await renderPanel({ provider: "qwen", model: "qwen-plus", images: ["a"] });
+    const label = Array.from(container.querySelectorAll("span")).find(
+      (el) => el.textContent === "图片细节",
+    );
+    expect(label).toBeTruthy();
+    const block = label!.parentElement!;
+    expect(block.className).toContain("border-t");
+    expect(block.className).toContain("pt-3");
+  });
+
+  it("流式输出 / 输出给最终用户 的说明都收进标签后的问号，不再平铺在开关下面", async () => {
+    await renderPanel({ provider: "qwen", model: "qwen-plus" });
+    // SwitchRow 的 tip 是纯图标按钮（TipIcon），与字段标题的 TipLabel 分开
+    expect(container.querySelector('[aria-label="流式输出说明"]')).not.toBeNull();
+    expect(container.querySelector('[aria-label="输出给最终用户说明"]')).not.toBeNull();
+
+    // 旧写法是 <SwitchRow hint="…">，说明平铺在开关下面
+    expect(container.textContent).not.toContain("与此开关无关");
+    expect(container.textContent).not.toContain("否则一次性推送整段");
+    expect(container.textContent).not.toContain("这个开关不起作用");
+    expect(container.textContent).not.toContain("后端要一次性拿完整结果");
+  });
+
+  it("两个开关的说明文案原样保留在问号气泡里", async () => {
+    await renderPanel({ provider: "qwen", model: "qwen-plus" });
+
+    await openIconTip("流式输出说明");
+    expect(document.body.textContent).toContain(
+      "边生成边逐字返回。关闭后一次性返回完整文本；API 阻塞运行始终一次性返回，与此开关无关。"
+    );
+
+    await openIconTip("输出给最终用户说明");
+    expect(document.body.textContent).toContain(
+      "把生成内容实时推给最终用户。与「流式输出」同时开启才逐字，否则一次性推送整段。"
+    );
   });
 });

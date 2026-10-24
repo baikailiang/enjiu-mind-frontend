@@ -1,5 +1,5 @@
 /**
- * 知识图谱概念向量自检卡片（设置 → 平台运营）。
+ * 静态知识图谱概念向量自检卡片（设置 → 平台运营）。
  *
  * 守住三件事：
  * 1. 四种状态都能渲染出来，且 `stale` 会给出该跑的命令 —— 这块卡片存在的唯一理由
@@ -88,11 +88,19 @@ describe("概念向量自检卡片", () => {
     getKgraphHealth.mockResolvedValue(health());
     await render();
 
-    expect(text()).toContain("知识图谱 · 概念向量");
+    expect(text()).toContain("静态知识图谱 · 概念向量");
     expect(text()).toContain("同源，正常");
     expect(text()).toContain("1.0000"); // 最低余弦
     expect(text()).toContain("bge-m3");
     expect(text()).not.toContain("force");
+  });
+
+  it("说清范围：只管静态本体的本地对齐，不涉及各知识库自己登记的向量模型", async () => {
+    getKgraphHealth.mockResolvedValue(health());
+    await render();
+
+    expect(text()).toContain("本地对齐");
+    expect(text()).toContain("不涉及各知识库");
   });
 
   it("stale 态：给出「向量模型已变」与 force 重算命令", async () => {

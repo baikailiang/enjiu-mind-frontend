@@ -25,7 +25,7 @@ const DialogOverlay = React.forwardRef<
   <DialogPrimitive.Overlay
     ref={ref}
     className={cn(
-      "fixed inset-0 z-50 bg-[#3a2418]/35 backdrop-blur-sm dark:bg-black/60 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
+      "fixed inset-0 z-50 bg-[#152238]/35 backdrop-blur-sm dark:bg-black/60 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
       className
     )}
     {...props}
@@ -43,7 +43,7 @@ const DialogContent = React.forwardRef<
       ref={ref}
       className={cn(
         // 宽度：窄屏留出 2rem 边距，不要贴边；桌面按调用方给的 max-w-*
-        "fixed left-1/2 top-1/2 z-50 w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-white/70 bg-[#fdfaf7]/95 p-5 shadow-warm-lg backdrop-blur-xl sm:p-6 dark:border-white/10 dark:bg-[#1e1815]/95",
+        "fixed left-1/2 top-1/2 z-50 w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-white/70 bg-[#fffdfa]/95 p-5 shadow-warm-lg backdrop-blur-xl sm:p-6 dark:border-white/10 dark:bg-[#131c28]/95",
         // 高度：内容长的弹窗自己滚，而不是顶出视口够不到底部按钮。
         // 用 dvh —— 移动端浏览器地址栏算进 vh，用 vh 会让底部按钮被挡住
         "max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain",

@@ -167,11 +167,19 @@ export function SkillPacksPanel({ canManage }: { canManage: boolean }) {
               </thead>
               <tbody>
                 {filtered.map((pack) => (
-                  <tr key={pack.id} className={trClass}>
+                  <tr
+                    key={pack.id}
+                    className={`${trClass} cursor-pointer`}
+                    onClick={() => {
+                      setDetailId(pack.id);
+                      setDetailOpen(true);
+                    }}
+                  >
                     <td className={tdClass}>
                       <button
                         type="button"
-                        onClick={() => {
+                        onClick={(event) => {
+                          event.stopPropagation();
                           setDetailId(pack.id);
                           setDetailOpen(true);
                         }}
@@ -180,12 +188,18 @@ export function SkillPacksPanel({ canManage }: { canManage: boolean }) {
                         <span className="font-medium text-slate-800 hover:text-brand-700 dark:text-stone-100 dark:hover:text-brand-300">
                           {pack.display_name || pack.name}
                         </span>
+                        {/* 付费技能允许安装，但必须让人一眼看到「还得去授权」 */}
+                        {pack.requires_authorization ? (
+                          <span className="ml-1.5 align-middle">
+                            <Chip tone="amber">需授权</Chip>
+                          </span>
+                        ) : null}
                         <span className="mt-0.5 block max-w-md truncate text-[12px] text-slate-500 dark:text-stone-400">
                           {pack.description || "—"}
                         </span>
                       </button>
                     </td>
-                    <td className={`${tdClass} text-[12px]`}>
+                    <td className={`${tdClass} whitespace-nowrap text-[12px]`}>
                       {SKILL_SOURCE_LABELS[pack.source_type] ?? pack.source_type}
                     </td>
                     <td className={tdClass}>{pack.file_count}</td>
@@ -209,7 +223,7 @@ export function SkillPacksPanel({ canManage }: { canManage: boolean }) {
                     <td className={`${tdClass} text-[12px] text-slate-500 dark:text-stone-400`}>
                       {formatTime(pack.updated_at)}
                     </td>
-                    <td className={tdClass}>
+                    <td className={tdClass} onClick={(event) => event.stopPropagation()}>
                       <div className="flex justify-end">
                         <RowMenu
                           items={

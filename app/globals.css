@@ -41,62 +41,63 @@
 
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 222.2 84% 4.9%;
-    --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
-    --popover: 0 0% 100%;
-    --popover-foreground: 222.2 84% 4.9%;
-    /* 主色 = brand-600 #c4674a。Button / Switch / Progress / Tabs 都吃这个变量，
-       改这一处它们就一起跟着走，不用逐个组件改 class。 */
-    --primary: 14 46% 53%;
-    --primary-foreground: 30 60% 99%;
-    --secondary: 24 40% 96%;
-    --secondary-foreground: 18 45% 25%;
-    --muted: 24 30% 96%;
-    --muted-foreground: 20 12% 45%;
+    /* 页面底是纸张暖白，卡片再提亮一档；蓝色主色负责建立学院感，
+       暖色留在纸底与边框里，避免整站变成冷冰冰的蓝白后台。 */
+    --background: 48 24% 96%;
+    --foreground: 215 30% 17%;
+    --card: 36 100% 99%;
+    --card-foreground: 215 30% 17%;
+    --popover: 36 100% 99%;
+    --popover-foreground: 215 30% 17%;
+    /* 主色 = brand-600 #2853A2（取自 logo）。Button / Switch / Progress / Tabs
+       都吃这个变量，改这一处它们就一起跟着走，不用逐个组件改 class。 */
+    --primary: 219 60% 40%;
+    --primary-foreground: 223 100% 99%;
+    --secondary: 212 57% 95%;
+    --secondary-foreground: 219 60% 27%;
+    --muted: 43 23% 94%;
+    --muted-foreground: 214 16% 43%;
     /* accent 是 hover 的浅底，用 brand-50 那一档 */
-    --accent: 22 60% 96%;
-    --accent-foreground: 18 45% 28%;
+    --accent: 212 68% 96%;
+    --accent-foreground: 219 61% 33%;
     --destructive: 0 72% 51%;
     --destructive-foreground: 210 40% 98%;
-    --border: 24 25% 89%;
-    --input: 24 25% 89%;
-    --ring: 14 46% 53%;
+    --border: 38 17% 88%;
+    --input: 38 17% 88%;
+    --ring: 219 60% 40%;
     --radius: 0.75rem;
   }
 }
 
 /* 深色模式：跟随系统偏好由根布局的内联脚本给 <html> 挂 .dark。
-   色板延续浅色的暖陶土基调——背景换成带暖意的近黑，文字与主色整体提亮一档，
+   色板延续浅色的学院蓝基调——背景换成带墨蓝的黑板色，文字与主色整体提亮一档，
    primary 保持品牌色相只微调明度，让 Button/Switch/Progress/Tabs 在暗底下依然醒目。
 
-   primary 的明度是 47% 而不是更亮的 58%：这个变量会被 Tooltip 当作填充面
-   配 primary-foreground（近白）使用，58% 时白字对比度只有 3.34:1，
-   低于 WCAG AA 的 4.5:1；47%（≈ #b25a3f）对白字是 4.74:1，
-   同时与近黑背景仍有约 3.87:1 的边界对比，控件轮廓依然清晰。
+   primary 的明度定在 50%（≈ #3F73BE）：它会被 Tooltip 当作填充面配
+   primary-foreground（近白）使用，对白字对比度约 4.76:1，达到 WCAG AA 的
+   4.5:1；同时对近黑背景约有 3.81:1 的边界对比，控件轮廓依然清晰。
    Switch 轨道、Progress 填充条只把它当色块用，不受影响。 */
 @layer base {
   .dark {
-    --background: 24 12% 8%;
-    --foreground: 30 15% 92%;
-    --card: 24 10% 11%;
-    --card-foreground: 30 15% 92%;
-    --popover: 24 10% 10%;
-    --popover-foreground: 30 15% 92%;
-    --primary: 14 48% 47%;
-    --primary-foreground: 30 60% 98%;
-    --secondary: 24 8% 16%;
-    --secondary-foreground: 28 12% 85%;
-    --muted: 24 8% 15%;
-    --muted-foreground: 25 8% 62%;
-    --accent: 20 16% 18%;
-    --accent-foreground: 20 45% 88%;
+    --background: 215 36% 9%;
+    --foreground: 215 27% 91%;
+    --card: 214 33% 12%;
+    --card-foreground: 215 27% 91%;
+    --popover: 215 33% 11%;
+    --popover-foreground: 215 27% 91%;
+    --primary: 215 50% 50%;
+    --primary-foreground: 223 100% 99%;
+    --secondary: 212 26% 18%;
+    --secondary-foreground: 213 35% 90%;
+    --muted: 213 26% 17%;
+    --muted-foreground: 214 16% 69%;
+    --accent: 212 32% 20%;
+    --accent-foreground: 214 67% 91%;
     --destructive: 0 62% 46%;
     --destructive-foreground: 0 0% 98%;
-    --border: 24 8% 20%;
-    --input: 24 8% 22%;
-    --ring: 14 48% 58%;
+    --border: 215 22% 22%;
+    --input: 216 22% 24%;
+    --ring: 216 57% 58%;
     color-scheme: dark;
   }
 }
@@ -114,11 +115,12 @@
 }
 
 @layer components {
-  /* 内容卡片的统一底子：半透明白 + 毛玻璃，浮在整屏的暖色渐变上。
+  /* 内容卡片的统一底子：半透明白 + 毛玻璃，浮在整屏的纸张色渐变上。
      写成一个类而不是每处抄一遍工具类，是为了让「协调」这件事有个单一出处——
-     圆角/透明度/阴影只在这里调一次。需要局部微调时照常用工具类覆盖即可。 */
+     圆角/透明度/阴影只在这里调一次。需要局部微调时照常用工具类覆盖即可。
+     教学/知识场景以阅读为主，透明度比原方案再收一点，保证正文对比。 */
   .glass-panel {
-    @apply rounded-2xl border border-white/60 bg-white/75 shadow-warm backdrop-blur-xl;
+    @apply rounded-2xl border border-white/70 bg-white/80 shadow-warm backdrop-blur-xl;
   }
 
   /* 可点击的卡片：加一点悬停抬升 */
@@ -137,7 +139,7 @@
     @apply rounded-xl border border-brand-100/70 bg-white/55;
   }
 
-  /* 骨架屏占位。压在渐变背景上要用半透明白，灰色块会在暖底上显出脏边 */
+  /* 骨架屏占位。压在渐变背景上要用半透明白，灰色块会在纸张底上显出脏边 */
   .skeleton-block {
     @apply animate-pulse rounded-2xl border border-white/50 bg-white/45;
   }
@@ -146,41 +148,41 @@
      模型产出的 SVG 不写死颜色，统一引用这些变量：主题切换时整张图跟着变，
      提示词里也只教这一套名字。挂在前缀类上而不是 :root，避免与全局变量混淆。 */
   .svg-diagram-host {
-    --dg-panel: rgba(255, 255, 255, 0.6);
+    --dg-panel: rgba(255, 255, 255, 0.64);
     --dg-card: #ffffff;
-    --dg-text: #4a2f24;
-    --dg-sub: #8a7568;
-    --dg-border: #e7d6c9;
-    --dg-line: #c9a795;
-    --dg-accent: #c4674a;
+    --dg-text: #223044;
+    --dg-sub: #67788c;
+    --dg-border: #d8e0ea;
+    --dg-line: #a9bcd6;
+    --dg-accent: #2853a2;
   }
 
   .dark .svg-diagram-host {
     --dg-panel: rgba(255, 255, 255, 0.04);
-    --dg-card: #241d19;
-    --dg-text: #e8e1dc;
-    --dg-sub: #a89a8f;
+    --dg-card: #151e2a;
+    --dg-text: #e6ebf2;
+    --dg-sub: #a6b2c2;
     --dg-border: rgba(255, 255, 255, 0.12);
-    --dg-line: #9a8578;
-    --dg-accent: #de8f71;
+    --dg-line: #7f93ad;
+    --dg-accent: #7fb0e0;
   }
 
-  /* ---- 深色模式下的 glass 系列：换成半透明暖黑玻璃，浮在暗色 mesh 渐变上 ---- */
+  /* ---- 深色模式下的 glass 系列：换成半透明墨蓝玻璃，浮在暗色 mesh 渐变上 ---- */
   .dark .glass-panel {
-    background-color: rgba(30, 24, 21, 0.72);
+    background-color: rgba(21, 30, 42, 0.72);
     border-color: rgba(255, 255, 255, 0.08);
     box-shadow: 0 8px 30px -12px rgba(0, 0, 0, 0.5);
   }
 
   .dark .glass-panel-hover:hover {
-    background-color: rgba(41, 33, 28, 0.85);
-    border-color: rgba(222, 143, 113, 0.35);
+    background-color: rgba(29, 41, 56, 0.85);
+    border-color: rgba(127, 176, 224, 0.35);
     box-shadow: 0 20px 60px -15px rgba(0, 0, 0, 0.6);
   }
 
   .dark .glass-panel-dashed {
-    background-color: rgba(30, 24, 21, 0.5);
-    border-color: rgba(222, 143, 113, 0.3);
+    background-color: rgba(21, 30, 42, 0.5);
+    border-color: rgba(127, 176, 224, 0.3);
   }
 
   .dark .glass-inset {
@@ -231,7 +233,7 @@ select:autofill {
   /* ---- React Flow（工作流画布）------------------------------------------
      库内置了一套 .react-flow.dark 变量组，但它是挂在画布容器自身上的类，
      而我们的主题开关挂在 <html>，所以用 .dark .react-flow（权重 0-2-0）
-     盖过库里的 .react-flow（0-1-0）。色值沿用全局的暖陶土暗色，不用库里
+     盖过库里的 .react-flow（0-1-0）。色值沿用全局的墨蓝暗色，不用库里
      那套偏冷的 #141414，避免工作流页和别处是两个色调。 */
   .dark .react-flow {
     /* 画布底保持透明，让外面的暗色玻璃面板透出来 */
@@ -239,21 +241,21 @@ select:autofill {
     --xy-background-pattern-dots-color: rgba(255, 255, 255, 0.14);
     --xy-background-pattern-lines-color: rgba(255, 255, 255, 0.08);
     --xy-edge-stroke: rgba(255, 255, 255, 0.3);
-    --xy-edge-stroke-selected: #cf8f6f;
+    --xy-edge-stroke-selected: #7fb0e0;
     --xy-connectionline-stroke: rgba(255, 255, 255, 0.35);
-    --xy-selection-background-color: rgba(207, 143, 111, 0.12);
-    --xy-selection-border: 1px dotted rgba(207, 143, 111, 0.75);
-    --xy-controls-button-background-color: rgba(32, 25, 22, 0.92);
-    --xy-controls-button-background-color-hover: rgba(56, 44, 37, 0.96);
-    --xy-controls-button-color: #d8d0cb;
+    --xy-selection-background-color: rgba(127, 176, 224, 0.14);
+    --xy-selection-border: 1px dotted rgba(127, 176, 224, 0.75);
+    --xy-controls-button-background-color: rgba(21, 30, 42, 0.92);
+    --xy-controls-button-background-color-hover: rgba(36, 51, 71, 0.96);
+    --xy-controls-button-color: #ccd5e1;
     --xy-controls-button-color-hover: #ffffff;
     --xy-controls-button-border-color: rgba(255, 255, 255, 0.12);
     --xy-controls-box-shadow: 0 0 2px 1px rgba(0, 0, 0, 0.45);
-    --xy-minimap-background-color: rgba(26, 20, 18, 0.88);
-    --xy-minimap-mask-background-color: rgba(96, 82, 73, 0.4);
-    --xy-edge-label-background-color: #1e1815;
-    --xy-edge-label-color: #e8e1dc;
-    --xy-attribution-background-color: rgba(30, 24, 21, 0.7);
+    --xy-minimap-background-color: rgba(16, 24, 35, 0.88);
+    --xy-minimap-mask-background-color: rgba(76, 92, 114, 0.4);
+    --xy-edge-label-background-color: #151e2a;
+    --xy-edge-label-color: #e6ebf2;
+    --xy-attribution-background-color: rgba(21, 30, 42, 0.7);
   }
 
   /* 栅格点。<Background color="#cbd5e1" /> 的颜色是作为内联 CSS 变量
@@ -280,11 +282,11 @@ select:autofill {
      这里用 [data-sonner-theme]（0-3-0）把它整体换掉。
      注：库注入的 <style> 在文档里排在 globals.css 之后，所以必须靠权重取胜。 */
   .dark [data-sonner-toaster][data-sonner-theme] {
-    --normal-bg: #241d19;
-    --normal-bg-hover: #2e2521;
+    --normal-bg: #151e2a;
+    --normal-bg-hover: #1d2938;
     --normal-border: rgba(255, 255, 255, 0.1);
     --normal-border-hover: rgba(255, 255, 255, 0.16);
-    --normal-text: hsl(30 15% 92%);
+    --normal-text: hsl(215 27% 91%);
     --success-bg: #14251d;
     --success-border: rgba(16, 185, 129, 0.3);
     --success-text: #6ee7b7;
@@ -312,9 +314,9 @@ select:autofill {
 }
 
 @layer base {
-  /* 选中文本：暗底上默认的蓝紫高亮和暖色主题打架，换成品牌色系 */
+  /* 选中文本：暗底上默认的蓝紫高亮和墨蓝主题不协调，换成品牌色系 */
   .dark ::selection {
-    background-color: rgba(207, 143, 111, 0.32);
+    background-color: rgba(127, 176, 224, 0.3);
     color: #ffffff;
   }
 }
@@ -359,13 +361,13 @@ select:autofill {
      变量缺失时 stroke 会落到初始值 none，表现成「点一下连线，线就没了」
      （拖连线弯折松开鼠标时最明显：pointerup 冒泡到 React Flow 会把这条边选中）。
      暗色下的值在下面的 .dark .react-flow 里覆盖。 */
-  --xy-edge-stroke-selected: #c4674a;
-  /* 悬停高亮色：浅色用品牌 500，暗色在下面覆盖成品牌 400（与选中色同色系） */
-  --wf-edge-stroke-hover: #d4744f;
+  --xy-edge-stroke-selected: #2853a2;
+  /* 悬停高亮色：浅色用品牌 500，暗色在下面覆盖成品牌 300（与选中色同色系） */
+  --wf-edge-stroke-hover: #3b74be;
 }
 
 .dark .react-flow {
-  --wf-edge-stroke-hover: #cf8f6f;
+  --wf-edge-stroke-hover: #7fb0e0;
 }
 
 .react-flow .react-flow__edge .react-flow__edge-interaction {
@@ -412,11 +414,11 @@ select:autofill {
 }
 
 .react-flow .react-flow__handle.connectionindicator:hover {
-  box-shadow: 0 0 0 5px rgba(212, 116, 79, 0.22);
+  box-shadow: 0 0 0 5px rgba(59, 116, 190, 0.22);
 }
 
 .dark .react-flow .react-flow__handle.connectionindicator:hover {
-  box-shadow: 0 0 0 5px rgba(207, 143, 111, 0.28);
+  box-shadow: 0 0 0 5px rgba(127, 176, 224, 0.28);
 }
 
 /* ---- 智能问答（RAG）：回答正文的 Markdown 排版 ----
@@ -443,7 +445,7 @@ select:autofill {
   padding: 0.1em 0.35em;
   border-radius: 0.375em;
   font-size: 0.875em;
-  background: rgba(148, 132, 117, 0.14);
+  background: rgba(100, 116, 139, 0.14);
 }
 .rag-markdown pre {
   margin: 0.6em 0;
@@ -452,14 +454,14 @@ select:autofill {
   overflow-x: auto;
   font-size: 0.8125em;
   line-height: 1.6;
-  background: rgba(148, 132, 117, 0.12);
+  background: rgba(100, 116, 139, 0.12);
 }
 .rag-markdown pre code { padding: 0; background: transparent; }
 .rag-markdown blockquote {
   margin: 0.6em 0;
   padding: 0.2em 0 0.2em 0.9em;
-  border-left: 3px solid rgba(212, 116, 79, 0.4);
-  color: rgba(100, 92, 82, 0.95);
+  border-left: 3px solid rgba(40, 83, 162, 0.4);
+  color: rgba(71, 85, 105, 0.95);
 }
 .rag-markdown table {
   margin: 0.6em 0;
@@ -468,10 +470,17 @@ select:autofill {
   width: 100%;
 }
 .rag-markdown th, .rag-markdown td {
-  border: 1px solid rgba(148, 132, 117, 0.25);
+  border: 1px solid rgba(100, 116, 139, 0.25);
   padding: 0.35em 0.6em;
   text-align: left;
 }
-.rag-markdown th { background: rgba(148, 132, 117, 0.1); font-weight: 600; }
-.rag-markdown a { color: #b4552d; text-decoration: underline; text-underline-offset: 2px; }
-.rag-markdown hr { margin: 0.9em 0; border: 0; border-top: 1px solid rgba(148, 132, 117, 0.25); }
+.rag-markdown th { background: rgba(100, 116, 139, 0.1); font-weight: 600; }
+.rag-markdown a { color: #2853a2; text-decoration: underline; text-underline-offset: 2px; }
+.rag-markdown hr { margin: 0.9em 0; border: 0; border-top: 1px solid rgba(100, 116, 139, 0.25); }
+
+/* 回答气泡在深色模式下是墨蓝底，链接和引用需要提亮才读得清 */
+.dark .rag-markdown a { color: #7fb0e0; }
+.dark .rag-markdown blockquote {
+  border-left-color: rgba(127, 176, 224, 0.45);
+  color: rgba(203, 213, 225, 0.95);
+}

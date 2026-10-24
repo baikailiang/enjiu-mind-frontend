@@ -87,11 +87,11 @@ export function MermaidView({ code, className }: { code: string; className?: str
             theme: dark ? "dark" : "base",
             fontFamily: "inherit",
             themeVariables: {
-              // 主色对齐项目品牌色（brand-500），否则默认的蓝紫和整站暖陶土调子打架
-              primaryColor: dark ? "#3a2a22" : "#fae9e0",
-              primaryTextColor: dark ? "#e8e1dc" : "#4a2f24",
-              primaryBorderColor: dark ? "#8a5a45" : "#eab29b",
-              lineColor: dark ? "#9a8578" : "#c9a795",
+              // 主色对齐项目品牌色（学院蓝），否则 mermaid 默认的蓝紫和整站墨蓝调子打架
+              primaryColor: dark ? "#25344a" : "#eaf0f8",
+              primaryTextColor: dark ? "#e3e8f0" : "#1f2d3d",
+              primaryBorderColor: dark ? "#4f6d94" : "#bcd3f0",
+              lineColor: dark ? "#7f93ad" : "#a9bcd6",
               fontSize: "13px",
             },
           });

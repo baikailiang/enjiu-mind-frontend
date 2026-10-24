@@ -232,7 +232,7 @@ function KnowledgePointCard({
               className="flex items-start gap-2 text-[12.5px] leading-relaxed text-slate-500 dark:text-stone-400"
             >
               <span
-                className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-slate-300 dark:bg-stone-600"
+                className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-slate-300 dark:bg-slate-600"
                 aria-hidden
               />
               {detail}

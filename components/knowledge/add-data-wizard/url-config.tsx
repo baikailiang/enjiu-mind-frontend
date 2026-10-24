@@ -117,7 +117,7 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
                 type="checkbox"
                 checked={includeAttachments}
                 onChange={(e) => setValue("includeAttachments", e.target.checked)}
-                className="h-4 w-4 rounded border-brand-300 dark:border-brand-500/30 accent-[#c4674a]"
+                className="h-4 w-4 rounded border-brand-300 dark:border-brand-500/30 accent-brand-600"
               />
               <span className="text-sm font-medium text-slate-700 dark:text-stone-200">抓取附件</span>
               <TooltipInfo text="自动发现并下载页面中的 PDF、PPTX、DOCX、XLSX 和图片附件" />
@@ -267,7 +267,7 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
                               type="checkbox"
                               checked={attachmentFormats.includes(opt.value)}
                               onChange={() => toggleFormat(opt.value)}
-                              className="h-4 w-4 rounded border-brand-300 dark:border-brand-500/30 accent-[#c4674a]"
+                              className="h-4 w-4 rounded border-brand-300 dark:border-brand-500/30 accent-brand-600"
                             />
                             <span className="text-sm text-slate-600 dark:text-stone-300">{opt.label}</span>
                           </label>

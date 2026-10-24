@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Loader2, Plus, RefreshCw, Search, Server, Wrench } from "lucide-react";
+import { Loader2, Plus, RefreshCw, Search, Server, Sparkles, Wrench } from "lucide-react";
 import { toast } from "sonner";
 
 import {
@@ -180,19 +180,37 @@ export function McpServersPanel({
               />
             </div>
           </div>
-          {canManage ? (
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => {
-                setEditing(null);
-                setDialogOpen(true);
-              }}
-            >
-              <Plus className="mr-1 h-3.5 w-3.5" aria-hidden />
-              新增服务器
-            </Button>
-          ) : null}
+          <div className="flex items-center gap-2">
+            <span title="暂不可用，待开发" className="inline-flex">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled
+                aria-label="智能查找 MCP（暂不可用，待开发）"
+                className="cursor-not-allowed"
+              >
+                <Sparkles className="mr-1 h-3.5 w-3.5" aria-hidden />
+                智能查找 MCP
+                <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-normal text-slate-500 dark:bg-white/10 dark:text-stone-400">
+                  待开发
+                </span>
+              </Button>
+            </span>
+            {canManage ? (
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  setEditing(null);
+                  setDialogOpen(true);
+                }}
+              >
+                <Plus className="mr-1 h-3.5 w-3.5" aria-hidden />
+                新增服务器
+              </Button>
+            ) : null}
+          </div>
         </PanelToolbar>
 
         {loading ? (
@@ -248,11 +266,18 @@ export function McpServersPanel({
                   const meta = STATUS_META[server.status] ?? STATUS_META.unknown;
                   const busy = busyId === server.id;
                   return (
-                    <tr key={server.id} className={trClass}>
+                    <tr
+                      key={server.id}
+                      className={`${trClass} cursor-pointer`}
+                      onClick={() => void openPreview(server)}
+                    >
                       <td className={tdClass}>
                         <button
                           type="button"
-                          onClick={() => void openPreview(server)}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void openPreview(server);
+                          }}
                           className="text-left font-medium text-slate-800 hover:text-brand-700 dark:text-stone-100 dark:hover:text-brand-300"
                         >
                           {server.name}
@@ -273,7 +298,7 @@ export function McpServersPanel({
                         <Chip tone={meta.tone}>{meta.label}</Chip>
                       </td>
                       <td className={tdClass}>{server.tool_count}</td>
-                      <td className={tdClass}>
+                      <td className={tdClass} onClick={(event) => event.stopPropagation()}>
                         <Switch
                           checked={server.is_enabled}
                           disabled={busy || !canManage}
@@ -287,7 +312,7 @@ export function McpServersPanel({
                       <td className={`${tdClass} text-[12px] text-slate-500 dark:text-stone-400`}>
                         {formatTime(server.last_sync_at)}
                       </td>
-                      <td className={tdClass}>
+                      <td className={tdClass} onClick={(event) => event.stopPropagation()}>
                         <div className="flex items-center justify-end gap-1">
                           {busy ? (
                             <Loader2 className="h-4 w-4 animate-spin text-slate-400" aria-hidden />
@@ -381,51 +406,61 @@ export function McpServersPanel({
             setTools(null);
           }
         }}
+        className="sm:w-[560px]"
         title={preview?.name ?? "工具清单"}
         subtitle={preview ? `${MCP_TRANSPORT_LABELS[preview.transport] ?? preview.transport}` : undefined}
       >
-        {tools === null ? (
-          <div className="flex items-center gap-2 py-6 text-[13px] text-slate-400 dark:text-stone-500">
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-            加载中
-          </div>
-        ) : tools.length === 0 ? (
-          <p className="py-4 text-[13px] leading-relaxed text-slate-500 dark:text-stone-400">
-            还没有同步出任何工具。先「测试连接」，再「立即同步」。
-          </p>
-        ) : (
-          <SheetSection title={`已同步工具（${tools.length}）`}>
-            <div className="space-y-3">
-              {tools.map((tool) => (
-                <div key={tool.id}>
-                  <div className="flex items-center gap-2">
-                    <Wrench className="h-3.5 w-3.5 shrink-0 text-brand-500" aria-hidden />
-                    <span className="truncate font-mono text-[13px] text-slate-800 dark:text-stone-100">
-                      {tool.name}
-                    </span>
-                    {!tool.is_active ? <Chip tone="gray">已失效</Chip> : null}
-                  </div>
-                  {tool.description ? (
-                    <p className="mt-1 pl-5 text-[12.5px] leading-relaxed text-slate-500 dark:text-stone-400">
-                      {tool.description}
-                    </p>
-                  ) : null}
-                </div>
-              ))}
+        <div className="space-y-5 [&_h3]:text-[13px] [&_h3]:text-slate-600 dark:[&_h3]:text-stone-300">
+          {tools === null ? (
+            <div className="flex items-center gap-2 py-6 text-[13px] text-slate-500 dark:text-stone-400">
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+              加载中
             </div>
-          </SheetSection>
-        )}
+          ) : tools.length === 0 ? (
+            <p className="py-4 text-[13.5px] leading-6 text-slate-600 dark:text-stone-300">
+              还没有同步出任何工具。先「测试连接」，再「立即同步」。
+            </p>
+          ) : (
+            <SheetSection title={`已同步工具（${tools.length}）`}>
+              <div className="space-y-2.5">
+                {tools.map((tool) => (
+                  <div
+                    key={tool.id}
+                    className="rounded-xl border border-slate-200/70 bg-slate-50/70 px-3.5 py-3 dark:border-white/10 dark:bg-white/[0.05]"
+                  >
+                    <div className="flex items-start gap-2">
+                      <Wrench className="mt-0.5 h-4 w-4 shrink-0 text-brand-500" aria-hidden />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="break-all font-mono text-[13.5px] font-medium text-slate-800 dark:text-stone-100">
+                            {tool.name}
+                          </span>
+                          {!tool.is_active ? <Chip tone="gray">已失效</Chip> : null}
+                        </div>
+                        {tool.description ? (
+                          <p className="mt-1.5 whitespace-pre-wrap break-words text-[13px] leading-6 text-slate-600 dark:text-stone-300">
+                            {tool.description}
+                          </p>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </SheetSection>
+          )}
 
-        {preview ? (
-          <SheetSection title="连接信息">
-            <SheetField label="地址">
-              <span className="break-all font-mono text-[12.5px]">
-                {preview.url ?? preview.command ?? "—"}
-              </span>
-            </SheetField>
-            <SheetField label="最近同步">{formatTime(preview.last_sync_at)}</SheetField>
-          </SheetSection>
-        ) : null}
+          {preview ? (
+            <SheetSection title="连接信息">
+              <SheetField label="地址">
+                <span className="break-all font-mono text-[13px] leading-6">
+                  {preview.url ?? preview.command ?? "—"}
+                </span>
+              </SheetField>
+              <SheetField label="最近同步">{formatTime(preview.last_sync_at)}</SheetField>
+            </SheetSection>
+          ) : null}
+        </div>
       </Sheet>
 
       <RefreshHint />

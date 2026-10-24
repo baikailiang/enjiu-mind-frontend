@@ -7,13 +7,14 @@ import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 
 import WorkflowEditor from "@/components/workflow/WorkflowEditor";
-import { getWorkflow } from "@/lib/api";
+import { getCopilotSession, getWorkflow } from "@/lib/api";
 import { ApiError } from "@/lib/api";
-import type { WorkflowDetail } from "@/types/workflow";
+import type { CopilotSession, WorkflowDetail } from "@/types/workflow";
 
 export default function WorkflowEditorPage({ params }: { params: { id: string } }) {
   const id = params.id;
   const [workflow, setWorkflow] = useState<WorkflowDetail | null>(null);
+  const [copilotSession, setCopilotSession] = useState<CopilotSession | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -24,6 +25,22 @@ export default function WorkflowEditorPage({ params }: { params: { id: string } 
       })
       .catch((err) => {
         if (!cancelled) setError(err instanceof ApiError ? err.message : "加载工作流失败");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [id]);
+
+  useEffect(() => {
+    const sessionId = new URLSearchParams(window.location.search).get("copilot");
+    if (!sessionId) return;
+    let cancelled = false;
+    getCopilotSession(sessionId)
+      .then((session) => {
+        if (!cancelled) setCopilotSession(session);
+      })
+      .catch(() => {
+        // 会话查不到不阻塞编辑器；用户可以继续编辑骨架草稿
       });
     return () => {
       cancelled = true;
@@ -49,5 +66,5 @@ export default function WorkflowEditorPage({ params }: { params: { id: string } 
     );
   }
 
-  return <WorkflowEditor initialWorkflow={workflow} />;
+  return <WorkflowEditor initialWorkflow={workflow} copilotSession={copilotSession} />;
 }

@@ -125,4 +125,37 @@ describe("运行历史节点诊断", () => {
     // 错误码只出现两次（运行行徽标 + 节点诊断标题），正文不再重复拼 [CODE]
     expect(container.textContent?.split("CODE_RUNTIME_ERROR").length).toBe(3);
   });
+
+  it("正文受限时不请求日志、禁用重跑并展示说明", async () => {
+    const restricted: WorkflowRun = {
+      ...failedRun,
+      created_by: 1,
+      payload_visible: false,
+      inputs: null,
+      outputs: null,
+      node_executions: failedRun.node_executions?.map((node) => ({
+        ...node,
+        inputs: null,
+        outputs: null,
+        error_detail: null,
+      })),
+    };
+    vi.mocked(listWorkflowRuns).mockResolvedValue({ items: [restricted], total: 1, page: 1, size: 20 });
+    vi.mocked(getWorkflowRun).mockResolvedValue(restricted);
+    const onRerun = vi.fn();
+    await act(async () => {
+      root.render(<RunHistoryPanel workflowId={1} onRerun={onRerun} />);
+      await Promise.resolve();
+    });
+    const row = Array.from(container.querySelectorAll("button")).find((el) => el.textContent?.includes("#6"))!;
+    await act(async () => {
+      row.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await Promise.resolve();
+    });
+    expect(getRunLogs).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("无权查看的知识库或文件");
+    const rerun = Array.from(container.querySelectorAll("button")).find((el) => el.textContent?.includes("重跑")) as HTMLButtonElement;
+    expect(rerun.disabled).toBe(true);
+    expect(onRerun).not.toHaveBeenCalled();
+  });
 });

@@ -2,7 +2,7 @@
  * 整屏柔和的彩色网格渐变（mesh gradient）背景。
  *
  * 背景由若干重叠的大半径色团构成，各自加重模糊后融成一片，
- * 桃橙 -> 粉 -> 紫 -> 蓝 的色相沿对角线过渡。
+ * 雾蓝 -> 青绿 -> 淡紫 -> 暖沙 的色相沿对角线过渡。
  * 色团用 `blur-[100px]` 而不是 CSS 滤镜叠加，避免在低端机上掉帧。
  *
  * 登录页和主界面共用这一份，改配色只改这里，两边不会走偏。
@@ -26,39 +26,39 @@ export function MeshBackdrop({ muted = false }: { muted?: boolean }) {
   return (
     <>
       <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
-        {/* 左上：暖桃 */}
+        {/* 左上：雾蓝，主色在背景里的淡影 */}
         <div
-          className={`absolute -left-[10%] -top-[15%] h-[55vw] w-[55vw] rounded-full bg-[#f9c9a3] blur-[100px] dark:bg-[#4a3325] ${
+          className={`absolute -left-[10%] -top-[15%] h-[55vw] w-[55vw] rounded-full bg-[#d8e6f5] blur-[100px] dark:bg-[#1c2b3f] ${
             muted ? "opacity-50" : "opacity-70"
           }`}
         />
-        {/* 左中偏下：橙红，整屏最暖的一块 */}
+        {/* 左中偏下：青绿，对应「成长/知识」的辅助色 */}
         <div
-          className={`absolute -left-[5%] top-[35%] h-[45vw] w-[45vw] rounded-full bg-[#f4a582] blur-[100px] dark:bg-[#4a2a1d] ${
+          className={`absolute -left-[5%] top-[35%] h-[45vw] w-[45vw] rounded-full bg-[#cfe5dd] blur-[100px] dark:bg-[#1b332e] ${
             muted ? "opacity-40" : "opacity-60"
           }`}
         />
-        {/* 中部：淡紫，衔接暖色与冷色 */}
+        {/* 中部：淡紫，衔接冷色与暖沙 */}
         <div
-          className={`absolute left-[28%] top-[10%] h-[50vw] w-[50vw] rounded-full bg-[#d9c2e8] blur-[100px] dark:bg-[#2e2840] ${
+          className={`absolute left-[28%] top-[10%] h-[50vw] w-[50vw] rounded-full bg-[#e3ddf2] blur-[100px] dark:bg-[#2a2940] ${
             muted ? "opacity-35" : "opacity-55"
           }`}
         />
-        {/* 右上：天蓝 */}
+        {/* 右上：晴空蓝 */}
         <div
-          className={`absolute -right-[8%] -top-[10%] h-[48vw] w-[48vw] rounded-full bg-[#bcd4f0] blur-[100px] dark:bg-[#22334a] ${
+          className={`absolute -right-[8%] -top-[10%] h-[48vw] w-[48vw] rounded-full bg-[#d3e3f4] blur-[100px] dark:bg-[#1c324b] ${
             muted ? "opacity-45" : "opacity-65"
           }`}
         />
-        {/* 右下：粉 */}
+        {/* 右下：暖沙，给整屏留一点纸张的暖意 */}
         <div
-          className={`absolute -bottom-[20%] right-[5%] h-[50vw] w-[50vw] rounded-full bg-[#f2c4d4] blur-[100px] dark:bg-[#3f2a33] ${
+          className={`absolute -bottom-[20%] right-[5%] h-[50vw] w-[50vw] rounded-full bg-[#f1e3d2] blur-[100px] dark:bg-[#382f26] ${
             muted ? "opacity-40" : "opacity-60"
           }`}
         />
-        {/* 左下：奶白，把左下角提亮，避免暖色压得太沉 */}
+        {/* 左下：象牙白，把左下角提亮，避免蓝色压得太沉 */}
         <div
-          className={`absolute -bottom-[15%] -left-[10%] h-[40vw] w-[40vw] rounded-full bg-[#fdf1e3] blur-[100px] dark:bg-[#2a221b] ${
+          className={`absolute -bottom-[15%] -left-[10%] h-[40vw] w-[40vw] rounded-full bg-[#faf7ef] blur-[100px] dark:bg-[#26231d] ${
             muted ? "opacity-55" : "opacity-70"
           }`}
         />

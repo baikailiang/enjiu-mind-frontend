@@ -10,6 +10,7 @@ import {
   ChevronRight,
   Cpu,
   LayoutDashboard,
+  LayoutGrid,
   LogOut,
   MessagesSquare,
   Settings,
@@ -53,7 +54,7 @@ const navGroups: NavGroup[] = [
     title: "AI 工作台",
     items: [
       {
-        label: "智能问答",
+        label: "知识库问答",
         href: "/rag-chat",
         icon: <MessagesSquare className="h-5 w-5" />,
       },
@@ -66,6 +67,11 @@ const navGroups: NavGroup[] = [
         label: "工作流",
         href: "/workflows",
         icon: <Workflow className="h-5 w-5" />,
+      },
+      {
+        label: "应用",
+        href: "/apps",
+        icon: <LayoutGrid className="h-5 w-5" />,
       },
       {
         label: "技能",
@@ -220,7 +226,7 @@ export function Sidebar({
   return (
     <aside
       className={cn(
-        "flex h-[100dvh] shrink-0 flex-col border-r border-white/50 bg-white/55 backdrop-blur-xl transition-all duration-300 dark:border-white/10 dark:bg-[#1a1512]/70",
+        "flex h-[100dvh] shrink-0 flex-col border-r border-white/50 bg-white/55 backdrop-blur-xl transition-all duration-300 dark:border-white/10 dark:bg-[#151e2a]/70",
         // 窄屏：抽屉（fixed 移出视口，由 mobileOpen 控制滑入）；桌面：常驻静态栏。
         // 关着的抽屉加 pointer-events-none，免得隔着屏幕点到看不见的菜单
         "fixed inset-y-0 left-0 z-50 lg:static lg:z-auto",
@@ -414,7 +420,7 @@ export function Sidebar({
       {/* 折叠按钮：只属于桌面常驻形态。窄屏是抽屉，没有「折叠」这回事 */}
       <button
         onClick={() => setCollapsed((v) => !v)}
-        className="absolute -right-3 top-[3.75rem] z-20 hidden h-6 w-6 items-center justify-center rounded-full border border-brand-200/80 bg-white text-slate-400 shadow-sm transition-colors hover:text-brand-600 lg:flex dark:border-brand-500/40 dark:bg-stone-800 dark:text-stone-400 dark:hover:text-brand-300"
+        className="absolute -right-3 top-[3.75rem] z-20 hidden h-6 w-6 items-center justify-center rounded-full border border-brand-200/80 bg-white text-slate-400 shadow-sm transition-colors hover:text-brand-600 lg:flex dark:border-brand-500/40 dark:bg-[#1a2431] dark:text-stone-400 dark:hover:text-brand-300"
         aria-label={collapsed ? "展开菜单" : "收起菜单"}
       >
         {collapsed ? (

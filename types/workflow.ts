@@ -21,7 +21,7 @@ export type WorkflowNodeType =
   | "tool_call"
   | "answer";
 
-export type VarType = "string" | "number" | "object";
+export type VarType = "string" | "number" | "object" | "document" | "image";
 
 export interface VarDecl {
   name: string;
@@ -29,6 +29,91 @@ export interface VarDecl {
   required?: boolean;
   default?: string | number | object | null;
   description?: string;
+}
+
+/**
+ * 运行输入的上传资产（文档 / 图片）。
+ *
+ * 运行请求里传这个对象本身，或只传 `ref`（`asset://123`）即可；后端按
+ * 租户 + 工作流复核后从对象存储读取。资产默认保留 24 小时。
+ */
+export interface WorkflowInputAsset {
+  asset_id: number;
+  kind: "document" | "image";
+  name: string;
+  content_type: string;
+  size: number;
+  ref: string;
+  content_url: string;
+  expires_at: string;
+}
+
+/** 工作流 AI 编排会话（创建时同时生成一份草稿工作流）。 */
+export interface CopilotSession {
+  id: number;
+  workflow_id: number;
+  status: "pending" | "running" | "preview" | "active" | "committed" | "failed" | "cancelled";
+  mode?: "create" | "edit";
+  scope_node_id?: string | null;
+  prompt: string;
+  node_count: number;
+  edge_count: number;
+  turn_no?: number;
+  last_seq?: number;
+  model_name?: string | null;
+  error_code?: string | null;
+  error_message?: string | null;
+  created_at: string;
+  finished_at?: string | null;
+  /** P1/P2 预览中的完整图 */
+  working_graph?: GraphDSL | null;
+  messages?: CopilotMessage[];
+  /** P2 已应用/已撤销的轮次，用于分轮撤销 */
+  turns?: CopilotTurn[];
+  /** 本轮暂停等待用户补充的问题与选项 */
+  clarification?: { question: string; options: string[] } | null;
+}
+
+export interface CopilotMessage {
+  id: number;
+  role: "user" | "assistant";
+  content: string;
+  turn_no: number;
+  created_at: string;
+}
+
+export interface CopilotTurn {
+  id: number;
+  turn_no: number;
+  prompt: string;
+  after_revision?: number | null;
+  status: "applied" | "reverted" | "rejected" | "failed" | string;
+  created_at: string;
+}
+
+export type CopilotStatus =
+  | "idle"
+  | "preparing"
+  | "planning"
+  | "applying"
+  | "preview"
+  | "done"
+  | "error"
+  | "cancelled";
+
+export interface CopilotGraphNode {
+  id: string;
+  type: WorkflowNodeType;
+  title: string;
+  position: { x: number; y: number };
+  data: Record<string, unknown>;
+}
+
+export interface CopilotGraphEdge {
+  id: string;
+  source: string;
+  target: string;
+  sourceHandle?: string | null;
 }
 
 /**
@@ -82,6 +167,17 @@ export interface LlmData {
    *  answer / end 节点都在上游跑完之后才执行，只能切块「假装」逐字。
    *  新建节点默认 **true**（见 constants.tsx 的 llm defaultData）；历史节点没这个字段时按 false 处理。 */
   reply_to_user?: boolean;
+  /** 是否把同一会话的历史注入这个 LLM 节点（默认关闭）。
+   *  只对已发布应用/渠道的会话生效；同一工作流的多个 LLM 节点可分别开关。 */
+  use_conversation_history?: boolean;
+  /** 携带最近多少轮（一轮 = 用户 + 助手），1–20，默认 6。 */
+  history_turns?: number;
+  /** 图片输入：每项是图片地址，支持 `{{#节点.变量#}}` 引用。
+   *  后端统一取字节后以 base64 内联发送（最多 4 张，单张 ≤10MB），
+   *  并把 /api/v1 的百炼端点自动改写成 compatible-mode（原生端点不吃 content 数组）。 */
+  images?: string[];
+  /** 图片细节档位：auto（默认，不显式传）/ low / high */
+  image_detail?: "auto" | "low" | "high";
   continue_on_error?: boolean;
 }
 
@@ -219,6 +315,9 @@ export interface ParameterExtractorData {
 
 export interface DocumentExtractorData {
   url: string;
+  download_timeout?: number;
+  parse_timeout?: number;
+  /** 旧版字段：仅作为下载超时兼容读取 */
   timeout?: number;
   max_chars?: number;
   continue_on_error?: boolean;
@@ -243,6 +342,8 @@ export interface ListOperatorData {
   offset?: number;
   /** 提取字段成新列表 */
   map_field?: string;
+  /** 字段缺失或值为 null 时的处理：保留空值（默认）/ 跳过该条 / 报错中断 */
+  map_missing?: "keep" | "skip" | "error";
   continue_on_error?: boolean;
 }
 
@@ -257,17 +358,62 @@ export interface ToolAuth {
 }
 
 export interface ToolCallData {
+  /**
+   * 能力来源：mcp = 调用项目里接入的 MCP 工具；skill = 用技能包的 SKILL.md
+   * 作为系统指令交给模型执行。空 / 缺省表示旧版 REST 工具节点（仅兼容存量）。
+   */
+  source?: "mcp" | "skill" | "";
+  /** MCP：服务器与工具（tool_name 仅用于画布摘要展示） */
+  server_id?: number;
+  server_name?: string;
+  tool_id?: number;
+  tool_name?: string;
+  /** MCP：按工具 inputSchema 填写的参数，值支持 {{#node.var#}} 引用 */
+  arguments?: Record<string, unknown>;
+  /** 技能包（Skill Pack） */
+  skill_id?: number;
+  skill_name?: string;
+  /**
+   * 技能执行方式：
+   * - `llm`（默认）：只把 SKILL.md 交给模型，不执行脚本、不读其他文件；
+   * - `script`：执行节点里指定的那个脚本，stdin 收输入；
+   * - `agent`：模型读完 SKILL.md 后自己决定读哪个文件、跑哪个脚本（沙箱执行）。
+   */
+  execution_mode?: "llm" | "script" | "agent";
+  /** 技能包内的脚本相对路径（如 scripts/main.py），`script` 模式使用 */
+  script_path?: string;
+  script_name?: string;
+  /** 脚本参数（空格/引号分隔，作为 argv 传入，不经过 shell 插值） */
+  script_args?: string;
+  /**
+   * 脚本执行的文件输入：name -> 上游文件变量引用。
+   * 文件复制到沙箱 /workspace/inputs/，清单写入 manifest.json。
+   */
+  file_inputs?: NamedValueItem[];
+  input?: string;
+  /** agent 模式：模型最多执行多少轮（含工具调用轮），默认 6 */
+  max_steps?: number;
+  /** 技能执行所用模型（与 LLM 节点同口径，从模型中心选择） */
+  provider?: string;
+  model?: string;
+  model_type?: string;
+  api_base?: string;
+  api_key?: string;
+  temperature?: number;
+  max_tokens?: number;
+  /** 共用超时（秒） */
+  timeout?: number;
+  // ---- 旧版 REST 工具字段（无 source 时生效，保留以兼容存量工作流）----
   name?: string;
-  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD";
-  url: string;
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD";
+  url?: string;
   auth?: ToolAuth;
-  headers: KeyValueItem[];
-  params: KeyValueItem[];
-  body_type: HttpBodyType;
+  headers?: KeyValueItem[];
+  params?: KeyValueItem[];
+  body_type?: HttpBodyType;
   body?: string | Record<string, string> | null;
   /** 点路径提取响应字段作为 data */
   response_key?: string;
-  timeout?: number;
   ignore_errors?: boolean;
   continue_on_error?: boolean;
 }
@@ -370,6 +516,8 @@ export interface WorkflowSummary {
   icon: string;
   version: number;
   is_published: boolean;
+  /** 曾发布过，但当前草稿在发布后又保存过（外部 API 默认仍运行旧发布图） */
+  has_unpublished_changes?: boolean;
   published_at: string | null;
   created_at: string;
   updated_at: string;
@@ -432,6 +580,14 @@ export interface NodeExecution {
   inputs: Record<string, unknown> | null;
   outputs: Record<string, unknown> | null;
   error_message: string | null;
+  /**
+   * 下面三项由后端从节点诊断日志里合并进 node_executions，
+   * 前端拿运行详情就能直接展示「错误码 / 怎么修 / 结构化细节」，
+   * 不必再为每个节点额外请求一次 /runs/{id}/logs。
+   */
+  error_code?: string | null;
+  error_suggestion?: string | null;
+  error_detail?: Record<string, unknown> | null;
   elapsed_time: number;
   total_tokens: number;
   prompt_tokens: number;
@@ -444,6 +600,8 @@ export interface NodeExecution {
 export interface WorkflowRun {
   id: number;
   workflow_id: number;
+  /** published 运行时绑定的版本快照行 ID；draft 运行为空 */
+  workflow_version_id?: number | null;
   status: "running" | "succeeded" | "failed" | "stopped";
   trigger: string;
   source: string;
@@ -452,6 +610,10 @@ export interface WorkflowRun {
   error_message: string | null;
   error_node_id?: string | null;
   error_code?: string | null;
+  /** 触发人用户 ID */
+  created_by?: number;
+  /** 当前账号能否查看运行正文（inputs/outputs/节点正文/日志） */
+  payload_visible?: boolean;
   created_at: string;
   inputs?: Record<string, unknown> | null;
   outputs?: Record<string, unknown> | null;
@@ -511,7 +673,17 @@ export interface UpstreamVarSource {
   title: string;
   /** 画布节点类型。全局变量不是画布上的节点，所以没有这个字段 */
   type?: WorkflowNodeType;
-  variables: { name: string; type: string; description?: string }[];
+  variables: {
+    name: string;
+    type: string;
+    description?: string;
+    /**
+     * 该变量在运行时**可能不存在**（目前用于参数提取节点的可选字段：
+     * 原文没提到时不会输出这个键，引用它会得到 VARIABLE_NOT_FOUND）。
+     * 后端下发的是字符串 "true"，与 VariableSource.variables 的 str 值约定一致。
+     */
+    may_be_missing?: string;
+  }[];
   /**
    * 这一组是「全局变量」而不是画布节点。
    *

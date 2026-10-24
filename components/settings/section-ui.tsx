@@ -141,7 +141,7 @@ export function StatusDot({ on }: { on: boolean }) {
   return (
     <span
       aria-hidden
-      className={cn("inline-block h-2 w-2 rounded-full", on ? "bg-emerald-500" : "bg-slate-300 dark:bg-stone-600")}
+      className={cn("inline-block h-2 w-2 rounded-full", on ? "bg-emerald-500" : "bg-slate-300 dark:bg-slate-600")}
     />
   );
 }
@@ -282,6 +282,7 @@ export function Sheet({
   title,
   subtitle,
   headerExtra,
+  className,
   children,
 }: {
   open: boolean;
@@ -290,18 +291,21 @@ export function Sheet({
   subtitle?: React.ReactNode;
   /** 标题右侧的补充信息（如状态标签） */
   headerExtra?: React.ReactNode;
+  /** 按详情内容复杂度覆盖抽屉宽度；默认 424px */
+  className?: string;
   children: React.ReactNode;
 }) {
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-[#3a2418]/35 backdrop-blur-sm data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 dark:bg-black/60" />
+        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-[#152238]/35 backdrop-blur-sm data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 dark:bg-black/60" />
         <DialogPrimitive.Content
           className={cn(
-            "fixed inset-y-0 right-0 z-50 flex w-full flex-col border-l border-white/70 bg-[#fdfaf7]/97 backdrop-blur-xl sm:w-[424px] dark:border-white/10 dark:bg-[#1e1815]/97",
+            "fixed inset-y-0 right-0 z-50 flex w-full flex-col border-l border-white/70 bg-[#fffdfa]/97 backdrop-blur-xl sm:w-[424px] dark:border-white/10 dark:bg-[#131c28]/97",
             "data-[state=open]:animate-in data-[state=closed]:animate-out",
             "data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right",
             "duration-200",
+            className,
           )}
         >
           <div className="flex shrink-0 items-center gap-3 border-b border-slate-100/80 px-4 py-4 dark:border-white/10">
@@ -460,7 +464,7 @@ export function RowMenu({ items, label = "更多操作" }: { items: RowMenuItem[
               data-row-menu
               role="menu"
               style={{ position: "fixed", top: pos.top, right: pos.right }}
-              className="z-[60] w-44 rounded-xl border border-white/70 bg-[#fdfaf7]/98 p-1 shadow-warm-lg backdrop-blur-xl dark:border-white/10 dark:bg-[#1e1815]/98"
+              className="z-[60] w-44 rounded-xl border border-white/70 bg-[#fffdfa]/98 p-1 shadow-warm-lg backdrop-blur-xl dark:border-white/10 dark:bg-[#131c28]/98"
             >
               {items.map((item) => (
                 <button

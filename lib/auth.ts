@@ -37,6 +37,17 @@ export function clearAuth(): void {
   //   —— 不清就是"换账号后继续用别人的令牌读文件"，所以这一处尤其必须清。
   void import("@/lib/kb-cache").then((m) => m.resetKbCache());
   void import("@/lib/api").then((m) => m.resetMediaTokenCache());
+  // RAG 会话的「最后打开」键与旧版消息缓存都带用户内容/身份线索，
+  // 换账号前必须清掉，否则同一浏览器会恢复上一个账号的会话入口
+  try {
+    for (const key of Object.keys(window.localStorage)) {
+      if (key.startsWith("enjiu_rag_")) {
+        window.localStorage.removeItem(key);
+      }
+    }
+  } catch {
+    // 忽略存储异常
+  }
 }
 
 export function saveUser(user: AuthUser): void {

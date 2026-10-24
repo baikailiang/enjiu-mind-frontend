@@ -3,7 +3,7 @@
 /**
  * 工作台（/dashboard）—— Bento 指挥台。
  *
- * 设计取向与站内其它页不同，但共用同一套暖陶土色板：
+ * 设计取向与站内其它页不同，但共用同一套学院蓝色板：
  *
  * 1. **一条深色主视觉带**压在整屏浅色玻璃之上，形成"抬头"的层次。
  *    其余页面都是白玻璃卡片直接铺在渐变背景上，这里刻意破一下，
@@ -93,7 +93,7 @@ const CARD =
 const ACTIONS = [
   {
     href: "/rag-chat",
-    title: "智能问答",
+    title: "知识库问答",
     desc: "检索知识库，答案带原文溯源",
     icon: MessagesSquare,
     chip: "bg-brand-100/90 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300",
@@ -221,7 +221,7 @@ export function Workbench() {
               平台就绪
             </h2>
             <p className="mt-1 text-[11.5px] text-slate-400 dark:text-stone-500">
-              问答、知识检索与工具调用各自依赖的配置项
+              问答、工作流与智能体所需的模型和技能
             </p>
           </header>
 
@@ -248,8 +248,8 @@ export function Workbench() {
                 : models === null
                   ? "模型与技能由组织管理员维护，当前账号没有模型中心的查看权限。"
                   : blocking === 0
-                    ? "平台已就绪，智能问答与知识检索都可以正常使用。"
-                    : `还差 ${blocking} 项配置，智能问答或知识检索可能不可用。`}
+                    ? "必需配置已齐全，问答、工作流与智能体可以正常使用。"
+                    : `还差 ${blocking} 项必需配置，部分能力可能不可用。`}
             </span>
           </div>
 
@@ -257,7 +257,7 @@ export function Workbench() {
             <ReadyRow
               href="/models?type=llm"
               label="深度思考"
-              desc="智能问答与工作流的语言能力来源"
+              desc="知识库问答与工作流的语言能力来源"
               ready={models !== null && llmCount > 0}
               unknown={models === null}
               countText={!loaded ? "—" : models === null ? "无权限" : `${llmCount} 个`}
@@ -371,7 +371,7 @@ export function Workbench() {
 
 function Hero({ now, user }: { now: Date | null; user: AuthUser | null }) {
   return (
-    <section className="relative overflow-hidden rounded-[28px] bg-gradient-to-br from-[#3b2418] via-[#4d2d1e] to-[#7c4526] text-white shadow-warm-lg ring-1 ring-inset ring-white/10 dark:from-[#342219] dark:via-[#472c1e] dark:to-[#5d3723] dark:ring-white/[0.13]">
+    <section className="relative overflow-hidden rounded-[28px] bg-gradient-to-br from-[#15253d] via-[#1c3555] to-[#2b568c] text-white shadow-warm-lg ring-1 ring-inset ring-white/10 dark:from-[#152238] dark:via-[#1d3050] dark:to-[#284a76] dark:ring-white/[0.13]">
       {/* 网格纹理：用两组 1px 线性渐变拼出来，比贴图轻，且随容器自适应。
           radial mask 让纹理从左上向右下淡出，避免整块死板 */}
       <div
@@ -387,10 +387,10 @@ function Hero({ now, user }: { now: Date | null; user: AuthUser | null }) {
             "radial-gradient(ellipse at 18% 10%, rgba(0,0,0,0.95), transparent 72%)",
         }}
       />
-      {/* 右上暖光晕 */}
+      {/* 右上冷光晕 */}
       <div
         aria-hidden
-        className="pointer-events-none absolute -right-24 -top-32 h-[420px] w-[420px] rounded-full bg-[radial-gradient(circle,rgba(255,190,150,0.35),transparent_62%)] blur-2xl"
+        className="pointer-events-none absolute -right-24 -top-32 h-[420px] w-[420px] rounded-full bg-[radial-gradient(circle,rgba(168,206,255,0.32),transparent_62%)] blur-2xl"
       />
       {/* 同心弧线：借「图谱」的意象，纯装饰，不承载信息 */}
       <svg
@@ -403,28 +403,28 @@ function Hero({ now, user }: { now: Date | null; user: AuthUser | null }) {
           cy="210"
           r="168"
           fill="none"
-          stroke="rgba(255,214,190,0.22)"
+          stroke="rgba(196,224,255,0.22)"
           strokeWidth="1"
           strokeDasharray="2 7"
         />
-        <circle cx="210" cy="210" r="122" fill="none" stroke="rgba(255,214,190,0.16)" strokeWidth="1" />
-        <circle cx="210" cy="210" r="76" fill="none" stroke="rgba(255,214,190,0.12)" strokeWidth="1" />
+        <circle cx="210" cy="210" r="122" fill="none" stroke="rgba(196,224,255,0.16)" strokeWidth="1" />
+        <circle cx="210" cy="210" r="76" fill="none" stroke="rgba(196,224,255,0.12)" strokeWidth="1" />
         <path
           d="M210 42 A168 168 0 0 1 378 210"
           fill="none"
-          stroke="rgba(255,196,158,0.6)"
+          stroke="rgba(176,212,255,0.6)"
           strokeWidth="1.5"
           strokeLinecap="round"
         />
         <path
           d="M332 210 A122 122 0 0 1 210 332"
           fill="none"
-          stroke="rgba(255,214,190,0.34)"
+          stroke="rgba(196,224,255,0.34)"
           strokeWidth="1.5"
           strokeLinecap="round"
         />
-        <circle cx="378" cy="210" r="3.5" fill="#ffd2b8" />
-        <circle cx="210" cy="332" r="2.5" fill="rgba(255,210,184,0.75)" />
+        <circle cx="378" cy="210" r="3.5" fill="#cfe4ff" />
+        <circle cx="210" cy="332" r="2.5" fill="rgba(207,228,255,0.75)" />
       </svg>
 
       <div className="relative z-10 flex flex-col gap-8 p-6 sm:p-8 lg:flex-row lg:items-center lg:justify-between lg:p-9">

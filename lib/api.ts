@@ -23,6 +23,23 @@ import type {
   ModelCatalog,
   ModelType,
 } from "@/types/model";
+import type {
+  WorkflowApp,
+  WorkflowAppChannel,
+  WorkflowAppCredentialPlatform,
+  WorkflowAppCredentialSession,
+  WorkflowAppCredentialStatus,
+  WorkflowAppDingTalkChannel,
+  WorkflowAppDingTalkTestResult,
+  WorkflowAppDingTalkUpdate,
+  WorkflowAppFeishuChannel,
+  WorkflowAppFeishuTestResult,
+  WorkflowAppFeishuUpdate,
+  WorkflowAppInputAsset,
+  WorkflowAppRunResult,
+  WorkflowAppRunSummary,
+  WorkflowAppToken,
+} from "@/types/workflow-app";
 import { clearAuth, type AuthUser } from "@/lib/auth";
 import { streamSSE } from "@/components/workflow/sse";
 
@@ -590,54 +607,145 @@ export interface RagSource {
   kb_id?: number | null;
 }
 
-export interface RagChatHistoryItem {
-  role: "user" | "assistant";
-  content: string;
+export interface RagConversationOut {
+  id: number;
+  title: string;
+  kb_id: number | null;
+  kb_name: string;
+  turn_count: number;
+  last_message_at: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
-export interface RagChatStreamBody {
-  query: string;
+export interface RagConversationPage {
+  items: RagConversationOut[];
+  total: number;
+  page: number;
+  size: number;
+}
+
+export interface RagMessageOut {
+  id: number;
+  role: "user" | "assistant";
+  content: string;
+  status: "streaming" | "completed" | "empty" | "failed" | "stopped";
+  sources: RagSource[];
+  error: string | null;
+  elapsed_ms: number | null;
+  created_at: string;
+}
+
+export interface RagMessagePage {
+  items: RagMessageOut[];
+  has_more: boolean;
+  next_before_id: number | null;
+}
+
+export interface RagStreamBody {
+  conversation_id?: number;
+  client_conversation_id?: string;
   kb_id?: number | null;
   doc_ids?: string[];
-  history?: RagChatHistoryItem[];
+  query: string;
+  client_message_id: string;
   top_k?: number;
+}
+
+export interface RagStreamMeta {
+  conversation_id: number;
+  user_message_id: number;
+  assistant_message_id: number;
+  title: string;
 }
 
 /** done 事件的统计载荷 */
 export interface RagChatDoneStats {
+  assistant_message_id?: number;
+  status?: string;
   elapsed_ms?: number;
   answer_chars?: number;
   empty?: boolean;
   error?: boolean;
+  finish_reason?: string | null;
   usage?: { prompt_tokens?: number; completion_tokens?: number };
 }
 
-/** SSE 流式问答的回调集合：sources 先行 -> message 增量 -> done / error */
+/** SSE 流式问答的回调集合：meta -> sources -> message -> done / error */
 export interface RagChatStreamHandlers {
+  onMeta?: (meta: RagStreamMeta) => void;
   onSources: (sources: RagSource[], elapsedMs: number) => void;
   onDelta: (delta: string) => void;
   onDone: (stats: RagChatDoneStats) => void;
   onError: (message: string, detail?: string) => void;
 }
 
-/**
- * 发起一次流式问答（POST /chat/rag/stream）。
- * 复用工作流的 fetch-SSE 客户端：POST 携带 Bearer、支持 AbortSignal 中断、
- * 容忍服务端心跳注释行。连接断开（用户停止）由 signal 触发、走 onDone 收尾。
- */
-export function streamRagChat(
-  body: RagChatStreamBody,
+export function listRagConversations(params: {
+  page?: number;
+  pageSize?: number;
+} = {}): Promise<RagConversationPage> {
+  const query = new URLSearchParams();
+  if (params.page != null) query.set("page", String(params.page));
+  if (params.pageSize != null) query.set("page_size", String(params.pageSize));
+  const suffix = query.toString();
+  return request<RagConversationPage>(`/chat/conversations${suffix ? `?${suffix}` : ""}`, {
+    auth: true,
+  });
+}
+
+export function getRagConversation(conversationId: number): Promise<RagConversationOut> {
+  return request<RagConversationOut>(`/chat/conversations/${conversationId}`, { auth: true });
+}
+
+export function renameRagConversation(
+  conversationId: number,
+  title: string
+): Promise<RagConversationOut> {
+  return request<RagConversationOut>(`/chat/conversations/${conversationId}`, {
+    method: "PATCH",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title }),
+  });
+}
+
+export function deleteRagConversation(conversationId: number): Promise<void> {
+  return request<void>(`/chat/conversations/${conversationId}`, {
+    method: "DELETE",
+    auth: true,
+  });
+}
+
+export function listRagMessages(
+  conversationId: number,
+  params: { beforeId?: number; limit?: number } = {}
+): Promise<RagMessagePage> {
+  const query = new URLSearchParams();
+  if (params.beforeId != null) query.set("before_id", String(params.beforeId));
+  if (params.limit != null) query.set("limit", String(params.limit));
+  const suffix = query.toString();
+  return request<RagMessagePage>(
+    `/chat/conversations/${conversationId}/messages${suffix ? `?${suffix}` : ""}`,
+    { auth: true }
+  );
+}
+
+function _streamRagEvents(
+  path: string,
+  body: unknown,
   handlers: RagChatStreamHandlers,
   signal?: AbortSignal
 ): Promise<void> {
   const token =
     typeof window !== "undefined" ? window.localStorage.getItem("enjiu_token") : null;
   return streamSSE(
-    `${API_BASE_URL}${API_PREFIX}/chat/rag/stream`,
-    { method: "POST", body, token, signal },
+    `${API_BASE_URL}${API_PREFIX}${path}`,
+    { method: "POST", body, token, signal, terminal: ["done"] },
     {
       onEvent: (event, data) => {
-        if (event === "sources") {
+        if (event === "meta") {
+          handlers.onMeta?.(data as unknown as RagStreamMeta);
+        } else if (event === "sources") {
           handlers.onSources(
             Array.isArray(data.sources) ? (data.sources as RagSource[]) : [],
             Number(data.elapsed_ms) || 0
@@ -645,7 +753,7 @@ export function streamRagChat(
         } else if (event === "message") {
           if (typeof data.delta === "string" && data.delta) handlers.onDelta(data.delta);
         } else if (event === "done") {
-          handlers.onDone(data as RagChatDoneStats);
+          handlers.onDone(data as unknown as RagChatDoneStats);
         } else if (event === "error") {
           handlers.onError(
             typeof data.message === "string" ? data.message : "回答生成失败",
@@ -655,6 +763,30 @@ export function streamRagChat(
       },
       onError: (error) => handlers.onError(error.message),
     }
+  );
+}
+
+/** 发送一条消息；没有 conversation_id 时服务端按 client_conversation_id 创建会话。 */
+export function streamRagMessage(
+  body: RagStreamBody,
+  handlers: RagChatStreamHandlers,
+  signal?: AbortSignal
+): Promise<void> {
+  return _streamRagEvents("/chat/conversations/stream", body, handlers, signal);
+}
+
+/** 重新生成最后一条回答（原地覆盖，不新增 user 消息）。 */
+export function regenerateRagMessage(
+  conversationId: number,
+  assistantMessageId: number,
+  handlers: RagChatStreamHandlers,
+  signal?: AbortSignal
+): Promise<void> {
+  return _streamRagEvents(
+    `/chat/conversations/${conversationId}/messages/${assistantMessageId}/regenerate`,
+    {},
+    handlers,
+    signal
   );
 }
 
@@ -830,7 +962,7 @@ export function fetchUrlPageSnapshot(
 // ── 模型管理 ────────────────────────────────────────────────────────────────
 
 /**
- * 厂商目录：三类用途各自可选的云厂商、接口地址与推荐模型。
+ * 厂商目录：各类用途可选的云厂商、接口地址与推荐模型。
  *
  * **完全以后端为唯一来源**：厂商、模型候选、接口地址模板、用途显示名
  * （「深度思考」「视觉理解」）、厂商显示名（「火山引擎」）全部由后端下发，
@@ -880,11 +1012,13 @@ export function deleteModel(id: number): Promise<void> {
 // 工作流模块（完全隔离的新增区块，不改动上方任何既有逻辑）
 // =====================================================================
 import type {
+  CopilotSession,
   GraphDSL,
   NodeTestResult,
   RunListResponse,
   UpstreamVarSource,
   WorkflowDetail,
+  WorkflowInputAsset,
   WorkflowListResponse,
   WorkflowRun,
   WorkflowVersion,
@@ -942,12 +1076,20 @@ export function deleteWorkflow(id: number): Promise<{ msg: string }> {
   return request<{ msg: string }>(`/workflows/${id}`, { method: "DELETE", auth: true });
 }
 
-export function publishWorkflow(id: number | string, note = ""): Promise<{ version: number }> {
+export function publishWorkflow(
+  id: number | string,
+  note = "",
+  options?: { expectedRevision?: number; expectedVersion?: number },
+): Promise<{ version: number }> {
   return request<{ version: number }>(`/workflows/${id}/publish`, {
     method: "POST",
     auth: true,
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ note }),
+    body: JSON.stringify({
+      note,
+      expected_revision: options?.expectedRevision,
+      expected_version: options?.expectedVersion,
+    }),
   });
 }
 
@@ -974,6 +1116,484 @@ export function runWorkflow(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
+}
+
+/**
+ * 上传运行输入文件（文档 / 图片），返回可直接放进 `inputs` 的资产描述。
+ *
+ * 走独立上传端点（不经 `/workflows` 的 4MB DSL 闸门）；不要用
+ * `runWorkflow` 直接传 File —— 运行请求体是 JSON，文件必须先进资产。
+ */
+export function uploadWorkflowInput(
+  id: number | string,
+  kind: "document" | "image",
+  file: File,
+): Promise<WorkflowInputAsset> {
+  const form = new FormData();
+  form.append("kind", kind);
+  form.append("file", file);
+  return request<WorkflowInputAsset>(`/workflows/${id}/inputs`, {
+    method: "POST",
+    auth: true,
+    body: form,
+  });
+}
+
+// ── 工作流发布应用 ────────────────────────────────────────────────────────────
+
+export function listWorkflowApps(includeDisabled = false): Promise<WorkflowApp[]> {
+  return request<WorkflowApp[]>(
+    `/apps${includeDisabled ? "?include_disabled=true" : ""}`,
+    { auth: true },
+  );
+}
+
+export function getWorkflowApp(slug: string): Promise<WorkflowApp> {
+  return request<WorkflowApp>(`/apps/${encodeURIComponent(slug)}`, { auth: true });
+}
+
+export function createWorkflowApp(payload: {
+  workflow_id: number;
+  name?: string;
+  description?: string;
+  icon?: string;
+}): Promise<WorkflowApp> {
+  return request<WorkflowApp>("/apps", {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateWorkflowApp(
+  id: number,
+  payload: {
+    name?: string;
+    description?: string;
+    icon?: string;
+    is_enabled?: boolean;
+    run_as_user_id?: number;
+    daily_run_limit?: number;
+    refresh_version?: boolean;
+  },
+): Promise<WorkflowApp> {
+  return request<WorkflowApp>(`/apps/${id}`, {
+    method: "PATCH",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteWorkflowApp(id: number): Promise<{ msg: string }> {
+  return request<{ msg: string }>(`/apps/${id}`, { method: "DELETE", auth: true });
+}
+
+/** 生成公开访问令牌；明文只返回这一次，旧令牌立即失效。 */
+export function issueWorkflowAppToken(id: number): Promise<WorkflowAppToken> {
+  return request<WorkflowAppToken>(`/apps/${id}/token`, {
+    method: "POST",
+    auth: true,
+  });
+}
+
+export function revokeWorkflowAppToken(id: number): Promise<WorkflowApp> {
+  return request<WorkflowApp>(`/apps/${id}/token`, {
+    method: "DELETE",
+    auth: true,
+  });
+}
+
+export function listWorkflowAppRuns(
+  id: number,
+  limit = 50,
+): Promise<WorkflowAppRunSummary[]> {
+  return request<WorkflowAppRunSummary[]>(
+    `/apps/${id}/runs?limit=${encodeURIComponent(String(limit))}`,
+    { auth: true },
+  );
+}
+
+export function uploadWorkflowAppInput(
+  slug: string,
+  kind: "document" | "image",
+  file: File,
+): Promise<WorkflowAppInputAsset> {
+  const form = new FormData();
+  form.append("kind", kind);
+  form.append("file", file);
+  return request<WorkflowAppInputAsset>(`/apps/${encodeURIComponent(slug)}/inputs`, {
+    method: "POST",
+    auth: true,
+    body: form,
+  });
+}
+
+export function runWorkflowApp(
+  slug: string,
+  inputs: Record<string, unknown>,
+  conversationId?: string,
+): Promise<WorkflowAppRunResult> {
+  return request<WorkflowAppRunResult>(`/apps/${encodeURIComponent(slug)}/run`, {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      inputs,
+      ...(conversationId ? { conversation_id: conversationId } : {}),
+    }),
+  });
+}
+
+// ── 工作流应用 · 钉钉机器人接入（仅管理员） ──────────────────────────────────
+
+export function getWorkflowAppDingTalk(
+  id: number,
+): Promise<WorkflowAppDingTalkChannel> {
+  return request<WorkflowAppDingTalkChannel>(`/apps/${id}/dingtalk`, { auth: true });
+}
+
+export function saveWorkflowAppDingTalk(
+  id: number,
+  payload: WorkflowAppDingTalkUpdate,
+): Promise<WorkflowAppDingTalkChannel> {
+  return request<WorkflowAppDingTalkChannel>(`/apps/${id}/dingtalk`, {
+    method: "PUT",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteWorkflowAppDingTalk(id: number): Promise<{ msg: string }> {
+  return request<{ msg: string }>(`/apps/${id}/dingtalk`, {
+    method: "DELETE",
+    auth: true,
+  });
+}
+
+export function testWorkflowAppDingTalk(
+  id: number,
+): Promise<WorkflowAppDingTalkTestResult> {
+  return request<WorkflowAppDingTalkTestResult>(`/apps/${id}/dingtalk/test`, {
+    method: "POST",
+    auth: true,
+  });
+}
+
+// ── 工作流应用 · 飞书机器人接入（仅管理员） ──────────────────────────────────
+
+export function getWorkflowAppFeishu(
+  id: number,
+): Promise<WorkflowAppFeishuChannel> {
+  return request<WorkflowAppFeishuChannel>(`/apps/${id}/feishu`, { auth: true });
+}
+
+export function saveWorkflowAppFeishu(
+  id: number,
+  payload: WorkflowAppFeishuUpdate,
+): Promise<WorkflowAppFeishuChannel> {
+  return request<WorkflowAppFeishuChannel>(`/apps/${id}/feishu`, {
+    method: "PUT",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteWorkflowAppFeishu(id: number): Promise<{ msg: string }> {
+  return request<{ msg: string }>(`/apps/${id}/feishu`, {
+    method: "DELETE",
+    auth: true,
+  });
+}
+
+export function testWorkflowAppFeishu(
+  id: number,
+): Promise<WorkflowAppFeishuTestResult> {
+  return request<WorkflowAppFeishuTestResult>(`/apps/${id}/feishu/test`, {
+    method: "POST",
+    auth: true,
+  });
+}
+
+// ── 工作流应用 · 扫码创建钉钉/飞书应用（仅管理员） ──────────────────────────
+
+export function startWorkflowAppCredentialSession(
+  id: number,
+  platform: WorkflowAppCredentialPlatform,
+): Promise<WorkflowAppCredentialSession> {
+  return request<WorkflowAppCredentialSession>(
+    `/apps/${id}/${platform}/create-app`,
+    { method: "POST", auth: true },
+  );
+}
+
+export function getWorkflowAppCredentialStatus(
+  id: number,
+  platform: WorkflowAppCredentialPlatform,
+  sessionId: string,
+): Promise<WorkflowAppCredentialStatus> {
+  return request<WorkflowAppCredentialStatus>(
+    `/apps/${id}/${platform}/create-app/${encodeURIComponent(sessionId)}`,
+    { auth: true },
+  );
+}
+
+export function cancelWorkflowAppCredentialSession(
+  id: number,
+  platform: WorkflowAppCredentialPlatform,
+  sessionId: string,
+): Promise<{ msg: string }> {
+  return request<{ msg: string }>(
+    `/apps/${id}/${platform}/create-app/${encodeURIComponent(sessionId)}`,
+    { method: "DELETE", auth: true },
+  );
+}
+
+export function listWorkflowAppChannels(
+  id: number,
+): Promise<WorkflowAppChannel[]> {
+  return request<WorkflowAppChannel[]>(`/apps/${id}/channels`, { auth: true });
+}
+
+// ── 公开应用（分享链接 / 嵌入页 / 单请求 API，不带登录态） ──────────────────
+
+export function getPublicWorkflowApp(token: string): Promise<WorkflowApp> {
+  return request<WorkflowApp>(`/public/apps/${encodeURIComponent(token)}`);
+}
+
+export interface PublicWorkflowAppInvokeOptions {
+  /** 服务端流式输出时的文本增量 */
+  onDelta?: (chunk: string, nodeId?: string) => void;
+  onStatus?: (status: string) => void;
+  signal?: AbortSignal;
+  /** 默认 auto：工作流有可流式 LLM 节点就走 SSE，否则返回 JSON */
+  mode?: "auto" | "json" | "stream";
+  /** 会话 id：用于同一会话的多轮上下文；不传则本次调用无记忆 */
+  conversationId?: string;
+}
+
+interface ParsedSSEBlock {
+  event: string;
+  data: string;
+}
+
+function parseSSEBlock(block: string): ParsedSSEBlock | null {
+  let event = "";
+  const dataLines: string[] = [];
+  for (const line of block.split("\n")) {
+    if (!line || line.startsWith(":")) continue;
+    if (line.startsWith("event:")) event = line.slice(6).trim();
+    else if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
+  }
+  if (!event && dataLines.length === 0) return null;
+  return { event: event || "message", data: dataLines.join("\n") };
+}
+
+async function readInvokeEventStream(
+  response: Response,
+  options: PublicWorkflowAppInvokeOptions,
+): Promise<WorkflowAppRunResult> {
+  if (!response.body) throw new ApiError("服务端没有返回可读取的流", 0);
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+  let finalResult: WorkflowAppRunResult | null = null;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let index: number;
+      while ((index = buffer.indexOf("\n\n")) >= 0) {
+        const block = buffer.slice(0, index);
+        buffer = buffer.slice(index + 2);
+        const parsed = parseSSEBlock(block);
+        if (!parsed) continue;
+        let data: Record<string, unknown>;
+        try {
+          data = JSON.parse(parsed.data) as Record<string, unknown>;
+        } catch {
+          continue;
+        }
+        if (parsed.event === "answer.delta") {
+          const chunk = typeof data.chunk === "string" ? data.chunk : "";
+          if (chunk) {
+            options.onDelta?.(
+              chunk,
+              typeof data.node_id === "string" ? data.node_id : undefined,
+            );
+          }
+        } else if (parsed.event === "run.started") {
+          options.onStatus?.("running");
+        } else if (
+          parsed.event === "run.completed" ||
+          parsed.event === "run.failed" ||
+          parsed.event === "run.stopped"
+        ) {
+          finalResult = data as unknown as WorkflowAppRunResult;
+          if (typeof data.status === "string") options.onStatus?.(data.status);
+        }
+      }
+    }
+  } catch (err) {
+    if ((err as Error)?.name === "AbortError") throw err;
+    throw new ApiError("读取运行结果流中断，请稍后重试", 0);
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // ignore
+    }
+  }
+  if (!finalResult) throw new ApiError("运行连接已结束，但没有收到最终结果", 0);
+  return finalResult;
+}
+
+/**
+ * 单请求调用公开应用：参数和文件一次提交，服务端自动返回 JSON 或 SSE。
+ */
+export async function invokePublicWorkflowApp(
+  token: string,
+  inputs: Record<string, unknown>,
+  files: Record<string, File[]> = {},
+  options: PublicWorkflowAppInvokeOptions = {},
+): Promise<WorkflowAppRunResult> {
+  const hasFiles = Object.values(files).some((list) => list.length > 0);
+  const headers: Record<string, string> = {
+    Accept: "text/event-stream, application/json",
+  };
+  let body: BodyInit;
+  if (hasFiles) {
+    const form = new FormData();
+    form.append("inputs", JSON.stringify(inputs));
+    for (const [name, list] of Object.entries(files)) {
+      for (const file of list) form.append(name, file);
+    }
+    body = form;
+  } else {
+    headers["Content-Type"] = "application/json";
+    body = JSON.stringify({ inputs });
+  }
+
+  const mode = options.mode && options.mode !== "auto" ? options.mode : "";
+  const params = new URLSearchParams();
+  if (mode) params.set("mode", mode);
+  if (options.conversationId) {
+    params.set("conversation_id", options.conversationId);
+  }
+  const query = params.toString() ? `?${params.toString()}` : "";
+  const url = apiUrl(
+    `/public/apps/${encodeURIComponent(token)}/invoke${query}`,
+  );
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers,
+      body,
+      signal: options.signal,
+    });
+  } catch (err) {
+    if ((err as Error)?.name === "AbortError") throw err;
+    throw new ApiError(`网络连接失败：POST ${url} 没有拿到任何响应`, 0);
+  }
+
+  if (!response.ok) {
+    let message = `请求失败 (${response.status})`;
+    try {
+      const data = (await response.json()) as { detail?: string };
+      if (typeof data.detail === "string") message = data.detail;
+    } catch {
+      // ignore
+    }
+    throw new ApiError(message, response.status);
+  }
+
+  const contentType = response.headers.get("content-type") || "";
+  if (contentType.includes("application/json")) {
+    return (await response.json()) as WorkflowAppRunResult;
+  }
+  if (contentType.includes("text/event-stream")) {
+    return readInvokeEventStream(response, options);
+  }
+  throw new ApiError("服务端返回了不支持的内容类型", 0);
+}
+
+/** 创建 AI 编排会话：后端同时创建草稿工作流，前端拿到 workflow_id 后跳转。 */
+export function createCopilotSession(
+  prompt: string,
+  clientSessionId: string,
+  options?: { workflowId?: number; mode?: "create" | "edit"; scopeNodeId?: string | null },
+): Promise<CopilotSession> {
+  return request<CopilotSession>("/workflows/copilot/sessions", {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      prompt,
+      client_session_id: clientSessionId,
+      mode: options?.mode ?? (options?.workflowId ? "edit" : "create"),
+      workflow_id: options?.workflowId,
+      scope_node_id: options?.scopeNodeId || undefined,
+    }),
+  });
+}
+
+export function getCopilotSession(id: number | string): Promise<CopilotSession> {
+  return request<CopilotSession>(`/workflows/copilot/sessions/${id}`, { auth: true });
+}
+
+export function postCopilotMessage(
+  id: number | string,
+  prompt: string,
+  scopeNodeId?: string | null,
+): Promise<CopilotSession> {
+  return request<CopilotSession>(`/workflows/copilot/sessions/${id}/messages`, {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ prompt, scope_node_id: scopeNodeId || undefined }),
+  });
+}
+
+export function applyCopilotSession(id: number | string, expectedRevision?: number): Promise<{ revision: number }> {
+  return request<{ revision: number }>(`/workflows/copilot/sessions/${id}/apply`, {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ expected_revision: expectedRevision }),
+  });
+}
+
+export function rejectCopilotSession(id: number | string): Promise<{ msg: string }> {
+  return request<{ msg: string }>(`/workflows/copilot/sessions/${id}/reject`, {
+    method: "POST",
+    auth: true,
+  });
+}
+
+export function stopCopilotSession(id: number | string): Promise<{ msg: string }> {
+  return request<{ msg: string }>(`/workflows/copilot/sessions/${id}/stop`, {
+    method: "POST",
+    auth: true,
+  });
+}
+
+export function undoCopilotTurn(id: number | string, turnNo: number): Promise<{ revision: number }> {
+  return request<{ revision: number }>(`/workflows/copilot/sessions/${id}/turns/${turnNo}/undo`, {
+    method: "POST",
+    auth: true,
+  });
+}
+
+/** SSE 地址（与 workflowRunStreamUrl 同口径，带完整 base + prefix）。 */
+export function copilotStreamUrl(id: number | string, afterSeq = 0): string {
+  const suffix = afterSeq > 0 ? `?after_seq=${afterSeq}` : "";
+  return apiUrl(`/workflows/copilot/sessions/${id}/stream${suffix}`);
 }
 
 export function listWorkflowRuns(id: number | string, page = 1, page_size = 20): Promise<RunListResponse> {
@@ -1395,11 +2015,11 @@ export function getUserAccess(userId: number): Promise<UserAccess> {
 // ── 知识图谱健康（平台运营）─────────────────────────────────────────────────
 
 /**
- * 概念向量自检的四种结论。
+ * 静态本体概念向量自检的四种结论（静态知识图谱 · 本地对齐）。
  *
- * `stale` 是唯一需要人动手的那种：换了本地向量模型 / 改了向量服务地址但没重算
- * 概念向量 —— 存量向量与查询向量不再同源，**维度都是 1024 所以任何接口都不会报错**，
- * 只是相似度变成噪声、图谱对齐命中率暴跌、`RESOLVED_TO` 大面积缺失。
+ * `stale` 是唯一需要人动手的那种：换了本地向量模型 / 改了本地向量服务地址但没重算
+ * 概念向量 —— 静态本体里的存量向量与现算的查询向量不再同源，**维度都是 1024 所以
+ * 任何接口都不会报错**，只是相似度变成噪声、本地对齐命中率暴跌、`RESOLVED_TO` 大面积缺失。
  * 看到它就去跑 `POST /kgraph/ontology/seed` 带 `{"force": true}`。
  */
 export type VectorCheckStatus = "ok" | "stale" | "empty" | "unavailable";
@@ -1508,6 +2128,7 @@ import type {
   SkillPackGitImportPayload,
   SkillPackListResponse,
   SkillPackMarketSearchResponse,
+  SkillHubMarketSearchResponse,
 } from "@/types/skill-pack";
 
 /** 技能包列表（登录用户可读） */
@@ -1585,6 +2206,34 @@ export function installSkillPackFromMarket(payload: {
   skill_name?: string;
 }): Promise<SkillPack> {
   return request<SkillPack>("/skill-packs/market/install", {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+/** 搜 SkillHub 市场（skillhub.cn，服务端代理；q 留空取热门） */
+export function searchSkillHubMarket(params: {
+  q?: string;
+  page?: number;
+  page_size?: number;
+}): Promise<SkillHubMarketSearchResponse> {
+  const qs = new URLSearchParams({
+    q: params.q ?? "",
+    page: String(params.page ?? 1),
+    page_size: String(params.page_size ?? 20),
+  });
+  return request<SkillHubMarketSearchResponse>(`/skill-packs/market/skillhub/search?${qs}`, { auth: true });
+}
+
+/** 从 SkillHub 安装（直下 zip，不走 git；付费技能会带 requires_authorization 标记） */
+export function installSkillPackFromSkillHub(payload: {
+  namespace: string;
+  slug: string;
+  display_name?: string | null;
+}): Promise<SkillPack> {
+  return request<SkillPack>("/skill-packs/market/skillhub/install", {
     method: "POST",
     auth: true,
     headers: { "Content-Type": "application/json" },

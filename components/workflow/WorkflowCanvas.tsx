@@ -100,7 +100,17 @@ function CanvasInner({ onSave, onRun }: { onSave: () => void; onRun: () => void 
   const pasteClipboard = useWorkflowStore((s) => s.pasteClipboard);
   const deleteSelection = useWorkflowStore((s) => s.deleteSelection);
   const select = useWorkflowStore((s) => s.select);
-  const { screenToFlowPosition } = useReactFlow();
+  const copilotActive = useWorkflowStore((s) => s.copilotActive);
+  const { screenToFlowPosition, fitView } = useReactFlow();
+
+  // AI 逐条落节点时自动把新节点收进视口；只影响编排过程，普通编辑完全不变。
+  useEffect(() => {
+    if (!copilotActive) return;
+    const timer = setTimeout(() => {
+      void fitView({ padding: 0.25, duration: 250 });
+    }, 100);
+    return () => clearTimeout(timer);
+  }, [copilotActive, nodes.length, fitView]);
 
   const wrapperRef = useRef<HTMLDivElement>(null);
 
@@ -215,7 +225,7 @@ function CanvasInner({ onSave, onRun }: { onSave: () => void; onRun: () => void 
         <button
           type="button"
           onClick={() => setShortcutsOpen(true)}
-          className="sticky bottom-0 mt-2 flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-left text-xs font-medium text-slate-600 shadow-sm transition hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 dark:border-white/10 dark:bg-[#1a1512] dark:text-stone-300 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15 dark:hover:text-brand-300"
+          className="sticky bottom-0 mt-2 flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-left text-xs font-medium text-slate-600 shadow-sm transition hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 dark:border-white/10 dark:bg-[#151e2a] dark:text-stone-300 dark:hover:border-brand-400/50 dark:hover:bg-brand-500/15 dark:hover:text-brand-300"
         >
           <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500 dark:bg-white/10 dark:text-stone-400">
             <Keyboard className="h-3.5 w-3.5" />
@@ -283,7 +293,7 @@ function CanvasInner({ onSave, onRun }: { onSave: () => void; onRun: () => void 
             pannable
             zoomable
             className="!rounded-xl !border !border-slate-200"
-            nodeColor={(n) => (n.type === "wf" ? "#c4674a" : "#94a3b8")}
+            nodeColor={(n) => (n.type === "wf" ? "#2853a2" : "#94a3b8")}
           />
         </ReactFlow>
       </div>
@@ -293,7 +303,7 @@ function CanvasInner({ onSave, onRun }: { onSave: () => void; onRun: () => void 
       <Dialog.Root open={shortcutsOpen} onOpenChange={setShortcutsOpen}>
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-900/30 backdrop-blur-sm dark:bg-black/60" />
-          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[460px] max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl outline-none dark:border-white/10 dark:bg-[#1c1714]">
+          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[460px] max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl outline-none dark:border-white/10 dark:bg-[#131c28]">
             <div className="flex items-start gap-3">
               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-brand-300">
                 <Keyboard className="h-5 w-5" />

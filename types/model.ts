@@ -1,7 +1,7 @@
 /** 模型用途。取值需与后端 `app/models/ai_model.py` 的 MODEL_TYPE_* 一致 */
-export type ModelType = "embedding" | "llm" | "vlm";
+export type ModelType = "embedding" | "llm" | "vlm" | "rerank";
 
-/** 部署方式。只有向量模型允许 local，大语言模型与视觉模型必须 cloud */
+/** 部署方式。只有向量模型允许 local，其余用途必须 cloud */
 export type DeployType = "local" | "cloud";
 
 /** 一条模型配置。注意没有 api_key——后端只回脱敏值 */

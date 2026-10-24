@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { describeWorkflowError } from "@/components/workflow/error-message";
+import { describeWorkflowError, errorCodeLabel } from "@/components/workflow/error-message";
 
 describe("describeWorkflowError", () => {
   it("把用户实际遇到的那条翻译成人话", () => {
@@ -31,7 +31,7 @@ describe("describeWorkflowError", () => {
 
     expect(r.title).toBe("LLM 节点还没选模型");
     expect(r.nodeId).toBe("llm_1");
-    expect(r.hint).toContain("双击");
+    expect(r.hint).toContain("单击");
   });
 
   it("HTTP / 知识库 / 模板 / 迭代 等节点配置错误都有对应文案", () => {
@@ -134,5 +134,22 @@ describe("describeWorkflowError", () => {
       const r = describeWorkflowError("HTTP 请求失败：Connection refused");
       expect(r.title).not.toBe("服务端出错了");
     });
+  });
+});
+
+describe("errorCodeLabel", () => {
+  it("能力调用与技能包的新错误码都有人话标题", () => {
+    expect(errorCodeLabel("TOOL_RESPONSE_PARSE_ERROR")).toBe("能力返回的内容无法解析");
+    expect(errorCodeLabel("TOOL_TIMEOUT_ERROR")).toBe("能力调用超时");
+    expect(errorCodeLabel("SKILL_AGENT_MAX_STEPS")).toBe("智能体多轮调用轮次用尽");
+    expect(errorCodeLabel("LLM_EMPTY_RESPONSE")).toBe("模型没有返回内容");
+    expect(errorCodeLabel("NODE_TIMEOUT")).toBe("节点执行超时");
+  });
+
+  it("大小写/空白宽容，未知码返回 null 由界面退回显示原码", () => {
+    expect(errorCodeLabel("  tool_auth_failed ")).toBe("能力调用鉴权失败");
+    expect(errorCodeLabel("SOMETHING_NEW")).toBeNull();
+    expect(errorCodeLabel(null)).toBeNull();
+    expect(errorCodeLabel("")).toBeNull();
   });
 });

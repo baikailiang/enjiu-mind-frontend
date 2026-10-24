@@ -12,7 +12,7 @@
  */
 import * as Dialog from "@radix-ui/react-dialog";
 import { CircleAlert, CircleCheck, FlaskConical, Loader2, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { GLOBAL_VAR_NAMESPACE, globalVariablesOf, useWorkflowStore } from "@/components/workflow/store";
 import { isNodeConfigured, nodeMeta, START_TRIGGER_OPTIONS, startTriggerOf } from "@/components/workflow/constants";
 import { HINT_FONT, HINT_TONE } from "@/components/workflow/controls";
@@ -58,6 +58,10 @@ const PANEL_MAP: Partial<Record<WorkflowNodeType, React.ComponentType<import("@/
   tool_call: ToolPanel,
   answer: AnswerPanel,
 };
+
+/** 试跑结果区的高度上下限（px）。默认值等于原来的 max-h-32（8rem）。 */
+const RESULT_MIN_HEIGHT = 96;
+const RESULT_DEFAULT_HEIGHT = 128;
 
 /** 计算某节点的全部上游变量（沿边反推 + 输出 schema） */
 export function useUpstreamSources(nodeId: string | null): UpstreamVarSource[] {
@@ -121,6 +125,43 @@ export default function ConfigDrawer() {
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<NodeTestResult | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
+  // 试跑结果区的高度：默认沿用原来的 max-h-32（128px），可拖上边缘往上拉。
+  // 结果里可能是整段 MCP 文本或技能输出，固定 128px 只能看到三五行，滚动得很费劲。
+  const [resultHeight, setResultHeight] = useState(RESULT_DEFAULT_HEIGHT);
+  const drawerRef = useRef<HTMLElement>(null);
+  const resizeRef = useRef<{ startY: number; startH: number } | null>(null);
+
+  /** 结果区最多能长到多少：给头部、状态行和参数表单各留一块，不能把表单挤没 */
+  const maxResultHeight = () => {
+    const h = drawerRef.current?.clientHeight ?? 0;
+    return Math.max(RESULT_MIN_HEIGHT, (h || 720) - 270);
+  };
+
+  const startResize = (e: React.PointerEvent) => {
+    e.preventDefault();
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+    resizeRef.current = { startY: e.clientY, startH: resultHeight };
+  };
+
+  const moveResize = (e: React.PointerEvent) => {
+    const g = resizeRef.current;
+    if (!g) return;
+    // 向上拖 → clientY 变小 → 高度变大
+    const next = g.startH + (g.startY - e.clientY);
+    setResultHeight(Math.min(Math.max(RESULT_MIN_HEIGHT, next), maxResultHeight()));
+  };
+
+  const endResize = (e: React.PointerEvent) => {
+    if (!resizeRef.current) return;
+    resizeRef.current = null;
+    (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
+  };
+
+  const nudgeResize = (delta: number) => {
+    setResultHeight((h) =>
+      Math.min(Math.max(RESULT_MIN_HEIGHT, h + delta), maxResultHeight()),
+    );
+  };
 
   const Panel = node ? PANEL_MAP[node.data.nodeType] : undefined;
 
@@ -161,7 +202,7 @@ export default function ConfigDrawer() {
     return (
       <Dialog.Root open={open} onOpenChange={setOpen} modal={false}>
         <Dialog.Content asChild>
-          <aside className="absolute inset-y-0 right-0 z-40 flex h-full w-full flex-col border-l border-slate-200 bg-white sm:static sm:w-[420px] sm:shrink-0 dark:border-white/10 dark:bg-[#1c1714]">
+          <aside className="absolute inset-y-0 right-0 z-40 flex h-full w-full flex-col border-l border-slate-200 bg-white sm:static sm:w-[420px] sm:shrink-0 dark:border-white/10 dark:bg-[#131c28]">
             <Dialog.Title className="sr-only">节点参数</Dialog.Title>
             <div className={`flex flex-1 items-center justify-center ${HINT_FONT} ${HINT_TONE.hint}`}>
               未选中节点
@@ -184,8 +225,17 @@ export default function ConfigDrawer() {
 
   return (
     <Dialog.Root open={open} onOpenChange={setOpen} modal={false}>
-      <Dialog.Content asChild onOpenAutoFocus={(e) => e.preventDefault()}>
-        <aside className="absolute inset-y-0 right-0 z-40 flex h-full w-full flex-col border-l border-slate-200 bg-white sm:static sm:w-[420px] sm:shrink-0 dark:border-white/10 dark:bg-[#1c1714]">
+      <Dialog.Content
+        asChild
+        onOpenAutoFocus={(e) => e.preventDefault()}
+        /* 切到别的应用再切回浏览器时，焦点会先离开抽屉、回来时再落到抽屉里，
+           而 Radix 的 DismissableLayer 把「focusin 时焦点不在层内」当成用户点了外面，
+           直接 onOpenChange(false) 把面板关掉 —— 于是每次切窗口回来都得重新点节点。
+           这里只拦「焦点跑到层外」这一种关闭路径：鼠标点画布/工具栏照旧能关
+           （指针那一路走 onInteractOutside，未受影响），× 和 Esc 也照旧。 */
+        onFocusOutside={(e) => e.preventDefault()}
+      >
+        <aside ref={drawerRef} className="absolute inset-y-0 right-0 z-40 flex h-full w-full flex-col border-l border-slate-200 bg-white sm:static sm:w-[420px] sm:shrink-0 dark:border-white/10 dark:bg-[#131c28]">
           <Dialog.Title className="sr-only">节点参数：{node.data.title}</Dialog.Title>
           {/* 头部 = 节点身份 + 主操作。
               节点名就地可改：原先名字是正文里一个单独的「节点名称」输入框，头部只剩一个
@@ -263,7 +313,35 @@ export default function ConfigDrawer() {
           {/* 底部只在有试跑结果时出现：空着的时候不留一条没有内容的横线。
               结果做成「状态徽标 + 耗时 + 关闭」一行，比原来一整行小字更好扫读。 */}
           {hasResult && (
-            <footer className="border-t border-slate-100 px-5 py-4 dark:border-white/10">
+            <footer className="relative shrink-0 border-t border-slate-100 px-5 py-4 dark:border-white/10">
+              {/* 上边缘可拖动：结果长的时候往上拉，正文区让出高度。
+                  做成贴着分隔线的一条细把手，不占版面；键盘也能调（↑/↓）。 */}
+              <div
+                role="separator"
+                aria-orientation="horizontal"
+                aria-label="拖动调整试跑结果高度"
+                aria-valuemin={RESULT_MIN_HEIGHT}
+                aria-valuemax={Math.round(maxResultHeight())}
+                aria-valuenow={Math.round(resultHeight)}
+                tabIndex={0}
+                title="拖动调整高度"
+                onPointerDown={startResize}
+                onPointerMove={moveResize}
+                onPointerUp={endResize}
+                onPointerCancel={endResize}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    nudgeResize(16);
+                  } else if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    nudgeResize(-16);
+                  }
+                }}
+                className="group absolute inset-x-0 -top-1.5 z-10 flex h-3 cursor-ns-resize touch-none items-center justify-center outline-none"
+              >
+                <span className="h-1 w-9 rounded-full bg-slate-200 transition group-hover:bg-brand-400 group-focus-visible:bg-brand-500 dark:bg-white/15 dark:group-hover:bg-brand-400" />
+              </div>
               <div className="flex items-center gap-2">
                 <span
                   className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium ${
@@ -292,7 +370,8 @@ export default function ConfigDrawer() {
                 </button>
               </div>
               <pre
-                className={`mt-2.5 max-h-32 overflow-y-auto whitespace-pre-wrap rounded-lg p-2.5 font-mono text-xs leading-5 ${
+                style={{ height: resultHeight }}
+                className={`mt-2.5 overflow-y-auto whitespace-pre-wrap rounded-lg p-2.5 font-mono text-xs leading-5 ${
                   resultOk
                     ? "bg-slate-50 text-slate-700 dark:bg-white/5 dark:text-stone-200"
                     : "bg-red-50 text-red-600 dark:bg-red-500/15 dark:text-red-300"

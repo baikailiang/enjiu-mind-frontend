@@ -304,7 +304,7 @@ export default function GlobalVariablesDialog() {
     >
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-900/30 backdrop-blur-sm dark:bg-black/60" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[80vh] w-[min(600px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl outline-none dark:bg-stone-800">
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[80vh] w-[min(600px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl outline-none dark:bg-[#131c28]">
           <Dialog.Title className="text-lg font-semibold text-slate-800 dark:text-stone-100">全局变量</Dialog.Title>
           {/* 说明文字走 controls.tsx 的提示色（青），但字号比面板里的 12px 大一档 ——
               弹窗里没有面板那种密集字段，13px 更好读。

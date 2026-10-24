@@ -66,13 +66,24 @@ export function nodeOutputVariables(type: WorkflowNodeType, data: Record<string,
         { name: "items", type: "object", description: "处理后的列表" },
         { name: "count", type: "number", description: "条数" },
       ];
-    case "tool_call":
+    case "tool_call": {
+      const source = String(data.source || "");
+      if (source === "mcp" || source === "skill") {
+        return [
+          { name: "text", type: "string", description: "调用结果文本" },
+          { name: "structured", type: "object", description: "结构化结果（MCP；技能为空）" },
+          { name: "raw", type: "object", description: "原始返回" },
+          { name: "source", type: "string", description: "来源：mcp / skill" },
+          { name: "name", type: "string", description: "工具名或技能名" },
+        ];
+      }
       return [
         { name: "status_code", type: "number", description: "HTTP 状态码" },
         { name: "data", type: "any", description: "按 response_key 提取的数据" },
         { name: "body", type: "string", description: "响应体原文" },
         { name: "headers", type: "object", description: "响应头" },
       ];
+    }
     case "answer":
       return [{ name: "answer", type: "string", description: "回复文本" }];
     case "template":

@@ -169,7 +169,7 @@ const host = document.getElementById("root");
 if (!host) throw new Error("缺少 #root 挂载点");
 
 createRoot(host).render(
-  <div className="relative flex h-screen overflow-hidden bg-[#f7f3ef] text-slate-800 dark:bg-[#16110e] dark:text-stone-200">
+  <div className="relative flex h-screen overflow-hidden bg-background text-slate-800 dark:text-stone-200">
     <MeshBackdrop muted />
     <div className="relative z-10 flex h-full w-full">
       <Sidebar />

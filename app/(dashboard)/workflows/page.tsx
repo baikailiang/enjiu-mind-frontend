@@ -9,9 +9,10 @@ import Link from "next/link";
 import * as Dialog from "@radix-ui/react-dialog";
 import { ArrowRight, Loader2, Plus, Search, Sparkles, Workflow as WorkflowIcon, Trash2 } from "lucide-react";
 
-import { createWorkflow, deleteWorkflow, listWorkflows } from "@/lib/api";
+import { createCopilotSession, createWorkflow, deleteWorkflow, listWorkflows } from "@/lib/api";
 import { ApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
+import { IconTile } from "@/components/ui/icon-tile";
 import { DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { emptyGraph } from "@/components/workflow/dsl";
 import type { WorkflowSummary } from "@/types/workflow";
@@ -152,6 +153,10 @@ export default function WorkflowsPage() {
   const [newName, setNewName] = useState("");
   const [newDesc, setNewDesc] = useState("");
   const [creating, setCreating] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiPrompt, setAiPrompt] = useState("");
+  const [aiCreating, setAiCreating] = useState(false);
+  const [aiError, setAiError] = useState("");
   /** 待删除的工作流（非 null 即删除确认弹窗打开） */
   const [deleteTarget, setDeleteTarget] = useState<WorkflowSummary | null>(null);
 
@@ -227,6 +232,24 @@ export default function WorkflowsPage() {
     }
   };
 
+  const onAiCreate = async () => {
+    const prompt = aiPrompt.trim();
+    if (!prompt || aiCreating) return;
+    setAiCreating(true);
+    setAiError("");
+    try {
+      const clientId =
+        typeof crypto !== "undefined" && "randomUUID" in crypto
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      const session = await createCopilotSession(prompt, clientId);
+      router.push(`/workflows/${session.workflow_id}?copilot=${session.id}`);
+    } catch (err) {
+      setAiError(err instanceof ApiError ? err.message : "AI 编排启动失败，请重试");
+      setAiCreating(false);
+    }
+  };
+
   /* 删除走确认弹窗（DeleteWorkflowDialog）：点卡片上的删除按钮只负责
      记下「要删谁」，真正的删除请求在用户于弹窗里确认后才发出。 */
 
@@ -252,8 +275,8 @@ export default function WorkflowsPage() {
                 24px 粗体标题旁边太单薄，撑不起页头的视觉锚点。形状沿用智库空间那套
                 「图标块 + 标题」的排法（h-11 圆角块 + h-6 图标 + 3 间距），
                 块本身用 App 里已有的 brand 渐变（模型中心的类型图标、向导的胶囊都是这套）：
-                from-brand-500 → brand-700 的暖陶土渐变 + 白色图标，再压一道内侧白环当高光，
-                配站内统一那层暖阴影。深色下不再单独换色——饱和渐变在两种主题下都立得住。
+                from-brand-500 → brand-700 的学院蓝渐变 + 白色图标，再压一道内侧白环当高光，
+                配站内统一那层墨蓝阴影。深色下不再单独换色——饱和渐变在两种主题下都立得住。
                 图标仍用 Workflow（和左侧导航同一个字形，模块 ↔ 导航对得上） */}
             <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 text-white shadow-warm ring-1 ring-inset ring-white/20">
               <WorkflowIcon className="h-6 w-6" />
@@ -267,7 +290,9 @@ export default function WorkflowsPage() {
           <div className="mt-4">
             <span className="flex w-full items-center justify-center gap-2 rounded-full border border-brand-200/60 bg-white/70 px-4 py-1.5 text-xs font-medium tracking-wide text-slate-500 shadow-sm dark:border-brand-500/30 dark:bg-white/10 dark:text-stone-400">
               <Sparkles className="h-3.5 w-3.5 shrink-0 text-brand-500 dark:text-brand-400" aria-hidden />
-              可视化编排 AI 流程
+              {/* 文案覆盖三条能力：AI 生成初稿、AI 修改已有流程（编辑器里的「AI 修改」）、
+                  以及随时在画布上手工精调。只说「生成」会漏掉改流程这条最常用的路径。 */}
+              AI 生成、AI 修改，可视化精调
             </span>
           </div>
         </div>
@@ -284,6 +309,17 @@ export default function WorkflowsPage() {
               onChange={(e) => setKeyword(e.target.value)}
             />
           </div>
+          <button
+            type="button"
+            onClick={() => {
+              setAiError("");
+              setAiOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-brand-200 bg-brand-50 px-4 py-2 text-sm font-medium text-brand-700 shadow-sm transition hover:bg-brand-100 dark:border-brand-400/30 dark:bg-brand-500/10 dark:text-brand-300 dark:hover:bg-brand-500/20"
+          >
+            <Sparkles className="h-4 w-4" />
+            AI 生成
+          </button>
           <button
             type="button"
             onClick={() => setCreateOpen(true)}
@@ -367,9 +403,7 @@ export default function WorkflowsPage() {
                     图标块从「纯色小方块」升级成有厚度感的渐变磁贴（渐变 + 内高光 + 内描边 + 落影），
                     尺寸 40→52px、emoji 18→24px，卡片一眼有主体。 */}
                 <div className="flex items-start gap-3.5">
-                  <span className="flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-[18px] bg-gradient-to-br from-brand-100 to-brand-200 text-[24px] leading-none shadow-[inset_0_1px_0_rgba(255,255,255,0.75),0_3px_8px_-3px_rgba(180,91,63,0.45)] ring-1 ring-inset ring-white/70 transition group-hover:brightness-[1.03] dark:from-brand-500/30 dark:to-brand-700/30 dark:ring-white/10 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.09)]">
-                    {iconOf.get(wf.id) ?? wf.icon}
-                  </span>
+                  <IconTile icon={iconOf.get(wf.id) ?? wf.icon} />
                   {/* pr-6：给右上角 hover 才出现的删除按钮让位，长标题不会从它底下穿过去 */}
                   <div className="min-w-0 flex-1 pr-6">
                     {/* 字号/字距/行高与全站卡片（知识库等）同款：标题不加 tracking-tight
@@ -411,7 +445,7 @@ export default function WorkflowsPage() {
                     >
                       <span
                         className={`h-1.5 w-1.5 rounded-full ${
-                          wf.is_published ? "bg-emerald-500" : "bg-slate-400 dark:bg-stone-400"
+                          wf.is_published ? "bg-emerald-500" : "bg-slate-400 dark:bg-slate-400"
                         }`}
                       />
                       {wf.is_published ? `已发布 v${wf.version}` : "草稿"}
@@ -449,11 +483,71 @@ export default function WorkflowsPage() {
         </div>
       </div>
 
+      {/* AI 生成对话框 */}
+      <Dialog.Root
+        open={aiOpen}
+        onOpenChange={(open) => {
+          if (!aiCreating) setAiOpen(open);
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-900/30 dark:bg-black/60 backdrop-blur-sm" />
+          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[min(520px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-white p-5 shadow-2xl outline-none dark:bg-[#131c28]">
+            <Dialog.Title className="text-sm font-semibold text-slate-800 dark:text-stone-200">
+              AI 生成工作流
+            </Dialog.Title>
+            <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-stone-400">
+              描述你希望工作流完成什么。生成时会自动打开编辑器，并把节点实时画到画布上。
+            </p>
+            <textarea
+              autoFocus
+              rows={5}
+              maxLength={4000}
+              className="mt-3 w-full resize-none rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand-400 focus:ring-2 focus:ring-brand-100 dark:border-white/10 dark:bg-white/5 dark:focus:ring-brand-400/40"
+              placeholder="例如：用户输入一个问题，先检索产品知识库，再让大模型基于检索结果回答，最后输出答案。"
+              value={aiPrompt}
+              onChange={(e) => setAiPrompt(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void onAiCreate();
+              }}
+            />
+            <div className="mt-1 flex items-center justify-between text-[11px] text-slate-400 dark:text-stone-500">
+              <span>最多 4000 字，Ctrl+Enter 生成</span>
+              <span>{aiPrompt.length}/4000</span>
+            </div>
+            {aiError && (
+              <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-xs leading-5 text-red-600 dark:bg-red-500/15 dark:text-red-300">
+                {aiError}
+              </p>
+            )}
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={aiCreating}
+                className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs text-slate-600 disabled:opacity-50 dark:border-white/10 dark:text-stone-300"
+                onClick={() => setAiOpen(false)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={aiCreating || !aiPrompt.trim()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-brand-700 disabled:opacity-50 dark:bg-brand-700 dark:hover:bg-brand-600"
+                onClick={() => void onAiCreate()}
+              >
+                {aiCreating ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+                {aiCreating ? "启动中…" : "生成并打开编辑器"}
+              </button>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
       {/* 新建对话框 */}
       <Dialog.Root open={createOpen} onOpenChange={setCreateOpen}>
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-900/30 dark:bg-black/60 backdrop-blur-sm" />
-          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[min(400px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-white dark:bg-[#1e1815] p-5 shadow-2xl outline-none">
+          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[min(400px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-white dark:bg-[#131c28] p-5 shadow-2xl outline-none">
             <Dialog.Title className="text-sm font-semibold text-slate-800 dark:text-stone-200">新建工作流</Dialog.Title>
             <div className="mt-4 space-y-3">
               <div>

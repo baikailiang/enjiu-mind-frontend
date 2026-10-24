@@ -1,12 +1,12 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Eye, EyeOff, Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { ApiError, login } from "@/lib/api";
-import { saveToken } from "@/lib/auth";
+import { getToken, saveToken } from "@/lib/auth";
 import { resetOrgContext } from "@/lib/org-context";
 import { cn } from "@/lib/utils";
 
@@ -40,7 +40,7 @@ function FloatingField({
       <div
         className={cn(
           "relative rounded-xl border bg-white/70 px-4 pb-2.5 pt-3 transition-colors dark:bg-white/5 dark:focus-within:bg-white/10",
-          "focus-within:border-[#c4674a] focus-within:bg-white dark:focus-within:bg-white/10 dark:focus-within:border-[#d98c6a]",
+          "focus-within:border-brand-500 focus-within:bg-white dark:focus-within:bg-white/10 dark:focus-within:border-brand-400",
           error ? "border-red-300 dark:border-red-800" : "border-black/10 dark:border-white/10"
         )}
       >
@@ -64,6 +64,12 @@ const BARE_INPUT =
 
 export default function LoginPage() {
   const router = useRouter();
+
+  // 已登录用户直接进工作台，避免停在登录表单上重复登录。
+  // 退出登录时 clearAuth() 会先清 token 再跳这里，不会被这个 effect 弹回去。
+  useEffect(() => {
+    if (getToken()) router.replace("/dashboard");
+  }, [router]);
 
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -130,20 +136,20 @@ export default function LoginPage() {
               "sm:text-[2.75rem] lg:text-[3.75rem]",
               // 字面的底色由 background-color 提供（bg-clip-text 同样会裁剪它），
               // 渐变只负责那一道高光，两侧收成透明，让底色透出来。
-              // 以前把棕色写在渐变里，高光扫完必须停在某个位置上，
+              // 以前把深色写在渐变里，高光扫完必须停在某个位置上，
               // 加上背景默认 repeat，平铺出来的下一道亮带正好落在字中间——
               // 那就是「扫到一半停住不动」的来源。
-              "bg-[#8a4a33] dark:bg-[#cf8f6f]",
-              "bg-[linear-gradient(100deg,transparent_0%,transparent_42%,#f6ded2_47%,#ffffff_50%,#f6ded2_53%,transparent_58%,transparent_100%)]",
-              // 不平铺：起止位置都在画外，间歇期整块字就是纯棕色
+              "bg-[#1c3a70] dark:bg-[#91b8e2]",
+              "bg-[linear-gradient(100deg,transparent_0%,transparent_42%,#dbe9f8_47%,#ffffff_50%,#dbe9f8_53%,transparent_58%,transparent_100%)]",
+              // 不平铺：起止位置都在画外，间歇期整块字就是纯深蓝
               "bg-[length:300%_100%] bg-[position:200%_50%] bg-no-repeat",
               // 关掉动效时把渐变整条撤掉，否则 text-transparent 会让字消失
-              "animate-text-shine motion-reduce:animate-none motion-reduce:bg-none motion-reduce:text-[#8a4a33] dark:motion-reduce:text-[#cf8f6f]"
+              "animate-text-shine motion-reduce:animate-none motion-reduce:bg-none motion-reduce:text-[#1c3a70] dark:motion-reduce:text-[#91b8e2]"
             )}
           >
             恩久智脑
           </h1>
-          <p className="mt-3.5 text-sm text-[#a86b52] sm:text-base lg:mt-4 lg:text-[17px] dark:text-[#c9987f]">
+          <p className="mt-3.5 text-sm text-brand-700/90 sm:text-base lg:mt-4 lg:text-[17px] dark:text-brand-300/90">
             打造懂教育 能执行的 AI 知识大脑
           </p>
         </div>
@@ -152,7 +158,7 @@ export default function LoginPage() {
       {/* 右半：登录卡片 */}
       <section className="flex flex-1 items-center justify-center px-4 pb-10 pt-4 sm:px-6 lg:py-0">
         <div className="w-full max-w-[468px] animate-fade-in">
-          <div className="rounded-[26px] border border-white/60 bg-[#fdfaf7]/90 p-8 shadow-[0_20px_60px_-15px_rgba(120,80,60,0.25)] backdrop-blur-xl dark:border-white/10 dark:bg-[#1e1815]/90 dark:shadow-[0_20px_60px_-15px_rgba(0,0,0,0.6)] sm:p-10">
+          <div className="rounded-[26px] border border-white/70 bg-[#fffdfa]/90 p-8 shadow-[0_20px_60px_-15px_rgba(31,45,70,0.22)] backdrop-blur-xl dark:border-white/10 dark:bg-[#131c28]/90 dark:shadow-[0_20px_60px_-15px_rgba(0,0,0,0.6)] sm:p-10">
             <h2 className="text-center text-[30px] font-bold tracking-tight text-slate-900 dark:text-stone-100">
               登录
             </h2>
@@ -160,7 +166,7 @@ export default function LoginPage() {
               使用账号和密码登录您的账户
             </p>
 
-            <form onSubmit={onSubmit} noValidate className="mt-8 space-y-4">
+            <form onSubmit={onSubmit} method="post" noValidate className="mt-8 space-y-4">
               <FloatingField id="username" label="账号" error={errors.username}>
                 <input
                   id="username"
@@ -203,7 +209,7 @@ export default function LoginPage() {
                     onClick={() => setShowPwd((v) => !v)}
                     tabIndex={-1}
                     aria-label={showPwd ? "隐藏密码" : "显示密码"}
-                    className="shrink-0 rounded-md p-1 text-slate-400 transition-colors hover:text-[#c4674a] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#c4674a]/40 dark:focus-visible:ring-[#d98c6a]/40 dark:text-stone-500 dark:hover:text-[#d98c6a]"
+                    className="shrink-0 rounded-md p-1 text-slate-400 transition-colors hover:text-brand-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 dark:focus-visible:ring-brand-400/40 dark:text-stone-500 dark:hover:text-brand-300"
                   >
                     {showPwd ? (
                       <EyeOff className="h-4 w-4" />
@@ -226,7 +232,7 @@ export default function LoginPage() {
               <Button
                 type="submit"
                 disabled={submitting}
-                className="mt-1 h-[52px] w-full rounded-xl bg-[#c4674a] dark:bg-[#b25a3f] text-base font-semibold text-white shadow-sm transition-colors hover:bg-[#b25a3f] dark:hover:bg-[#c4674a] disabled:bg-[#c4674a]/50 dark:disabled:bg-[#b25a3f]/40"
+                className="mt-1 h-[52px] w-full rounded-xl bg-brand-600 text-base font-semibold text-white shadow-sm transition-colors hover:bg-brand-700 disabled:bg-brand-600/50 dark:bg-brand-700 dark:hover:bg-brand-600 dark:disabled:bg-brand-700/40"
               >
                 {submitting ? (
                   <>
@@ -240,7 +246,7 @@ export default function LoginPage() {
             </form>
           </div>
 
-          <footer className="mt-7 text-center text-xs text-[#a86b52]/70 dark:text-[#c9987f]/80">
+          <footer className="mt-7 text-center text-xs text-brand-700/70 dark:text-brand-300/80">
             <p>© 2026 河南恩久科技信息有限公司</p>
           </footer>
         </div>

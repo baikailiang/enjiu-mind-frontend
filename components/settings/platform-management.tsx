@@ -28,14 +28,16 @@ import {
 } from "@/components/settings/section-ui";
 
 /**
- * 平台运营：全平台的组织（原「租户」）总览 + 知识图谱概念向量自检。仅超级管理员可见。
+ * 平台运营：全平台的组织（原「租户」）总览 + 静态知识图谱概念向量自检。仅超级管理员可见。
  *
  * 组织总览是「平台层」与「组织层」分离后留给平台管理员的常驻入口：
  * 一所学校 / 一家企业一个组织；建好组织后，到「成员」分区把负责人
  * 归到新组织并授予 owner 角色，之后那个组织就由它自己的管理员自治。
  *
- * 概念向量自检（`KgraphHealthCard`）放在这里，是因为「换本地向量模型」正是平台级
- * 运维动作，而它引发的对齐静默失效没有任何别的界面能看出来。
+ * 概念向量自检（`KgraphHealthCard`）放在这里，是因为它盯的是**静态本体层的本地对齐**：
+ * 概念向量全平台共享一份、固定用本地 bge-m3 现算比对，与各知识库自己登记的向量模型
+ * 无关；而「换本地向量模型」正是平台级运维动作，它引发的对齐静默失效没有任何别的
+ * 界面能看出来。
  */
 export function PlatformManagement() {
   const [tenants, setTenants] = useState<TenantInfo[]>([]);
@@ -185,7 +187,7 @@ export function PlatformManagement() {
         并把他的组织角色设为管理员 —— 之后这个组织就由他自理，平台不再介入日常管理。
       </p>
 
-      {/* 概念向量自检：把「换向量模型导致对齐静默失效」摊开给平台管理员看 */}
+      {/* 概念向量自检：把「换本地向量模型导致静态知识图谱本地对齐静默失效」摊开给平台管理员看 */}
       <KgraphHealthCard />
 
       <Dialog open={createOpen} onOpenChange={(next) => !busy && setCreateOpen(next)}>

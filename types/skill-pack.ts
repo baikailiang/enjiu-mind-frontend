@@ -30,6 +30,11 @@ export interface SkillPack {
   script_count: number;
   file_count: number;
   risk_level: SkillRiskLevel;
+  /**
+   * 是否需要授权才能使用（SkillHub 的付费 / 按次计费 / 服务化技能）。
+   * 只做标注、不拦截安装与启用 —— 能不能跑取决于是否已在来源平台拿到授权。
+   */
+  requires_authorization: boolean;
   owner_id: number | null;
   created_at: string | null;
   updated_at: string | null;
@@ -77,7 +82,6 @@ export interface SkillPackGitImportPayload {
 
 export interface SkillPackMarketItem {
   name: string;
-  description: string;
   installs: number;
   /** owner/repo */
   source: string;
@@ -89,6 +93,35 @@ export interface SkillPackMarketSearchResponse {
   total: number;
   query: string;
 }
+
+/** SkillHub（skillhub.cn）搜索结果：比 skills.sh 多描述、下载量、认证与付费标记 */
+export interface SkillHubMarketItem {
+  name: string;
+  slug: string;
+  /** 发布者 handle，与 slug 一起唯一确定技能 */
+  namespace: string;
+  description: string;
+  version: string;
+  downloads: number;
+  category: string;
+  /** 平台认证（多为企业官方技能） */
+  verified: boolean;
+  /** 付费 / 按次计费 → 装进来也要先在 SkillHub 授权 */
+  requires_authorization: boolean;
+  pricing_type: string;
+  install_url: string;
+}
+
+export interface SkillHubMarketSearchResponse {
+  items: SkillHubMarketItem[];
+  total: number;
+  page: number;
+  page_size: number;
+  query: string;
+}
+
+/** 市场来源：两个市场入参完全不同（owner/repo vs namespace/slug），前端按来源分流 */
+export type SkillMarketSource = "skills.sh" | "skillhub";
 
 /** 从「示例 / 过程说明 / 录音」反推出来的草稿（未落库） */
 export interface SkillPackDraftResult {

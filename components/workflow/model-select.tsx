@@ -159,7 +159,7 @@ export function ModelSelect({
               data-model-select
               role="listbox"
               style={{ position: "fixed", top: pos.top, left: pos.left, width: pos.width }}
-              className="z-[60] max-h-72 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1 shadow-warm-lg dark:border-white/10 dark:bg-stone-800"
+              className="z-[60] max-h-72 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1 shadow-warm-lg dark:border-white/10 dark:bg-[#151e2a]"
             >
               {options.map((option, i) => {
                 const isSelected = option.value === value;

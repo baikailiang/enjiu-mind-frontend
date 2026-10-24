@@ -91,7 +91,7 @@ function Panel({
   });
   return (
     <div className="min-w-0 flex-1">
-      <div className="mb-3 rounded-xl bg-slate-900 px-3 py-2 text-xs font-semibold text-white dark:bg-stone-800">
+      <div className="mb-3 rounded-xl bg-slate-900 px-3 py-2 text-xs font-semibold text-white dark:bg-[#151e2a]">
         {title}
         <span className="ml-2 font-normal text-white/70">{hint}</span>
       </div>
@@ -109,7 +109,7 @@ if (!host) throw new Error("缺少 #root 挂载点");
 
 createRoot(host).render(
   <CapabilitiesProvider capabilities={CAPABILITIES}>
-    <div className="flex gap-6 bg-[#f7f3ef] p-6 text-slate-800 dark:bg-[#16110e] dark:text-stone-200">
+    <div className="flex gap-6 bg-background p-6 text-slate-800 dark:text-stone-200">
       <Panel
         panelId="url-only"
         title="左：纯链接导入"
