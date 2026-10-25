@@ -25,6 +25,11 @@ export interface CreatedAppCredentials {
   client_secret: string;
 }
 
+/** 轮询节奏：优先用服务端透传的平台建议间隔，缺省 2.5 秒。 */
+const DEFAULT_POLL_MS = 2500;
+const MIN_POLL_MS = 2000;
+const MAX_POLL_MS = 30000;
+
 const PLATFORM_META: Record<
   WorkflowAppCredentialPlatform,
   { name: string; hint: string }
@@ -36,6 +41,10 @@ const PLATFORM_META: Record<
   feishu: {
     name: "飞书",
     hint: "使用飞书扫码并确认授权，会自动创建应用并回填 App ID / Secret；也可以关闭后手动填写。",
+  },
+  wecom_bot: {
+    name: "企业微信",
+    hint: "使用企业微信扫码并确认授权，会自动创建机器人并回填 Bot ID / Secret；也可以关闭后手动填写。",
   },
 };
 
@@ -71,7 +80,7 @@ export function CredentialQrDialog({
 
   const stopTimers = useCallback(() => {
     if (pollTimerRef.current !== null) {
-      window.clearInterval(pollTimerRef.current);
+      window.clearTimeout(pollTimerRef.current);
       pollTimerRef.current = null;
     }
     if (countdownTimerRef.current !== null) {
@@ -149,7 +158,10 @@ export function CredentialQrDialog({
         });
       }, 1000);
 
-      pollTimerRef.current = window.setInterval(async () => {
+      // 轮询间隔跟着服务端给的 interval 走（飞书 begin 会返回建议值，slow_down 时还会加长），
+      // 未提供时用默认值。用递归 setTimeout 而不是 setInterval，才能逐次调整节奏。
+      let nextDelayMs = DEFAULT_POLL_MS;
+      const poll = async (): Promise<void> => {
         const sessionId = sessionRef.current;
         if (!sessionId || cancelledRef.current) return;
         try {
@@ -159,6 +171,12 @@ export function CredentialQrDialog({
             sessionId,
           );
           if (cancelledRef.current) return;
+          if (typeof status.interval === "number" && status.interval > 0) {
+            nextDelayMs = Math.min(
+              MAX_POLL_MS,
+              Math.max(MIN_POLL_MS, Math.round(status.interval * 1000)),
+            );
+          }
           if (
             status.status === "success" &&
             status.client_id &&
@@ -172,10 +190,13 @@ export function CredentialQrDialog({
               client_secret: status.client_secret,
             });
             window.setTimeout(() => onOpenChangeRef.current(false), 900);
-          } else if (status.status === "error") {
+            return;
+          }
+          if (status.status === "error") {
             stopTimers();
             setState("error");
             setError(status.error || "授权失败，请重新扫码");
+            return;
           }
         } catch (err) {
           if (
@@ -185,10 +206,17 @@ export function CredentialQrDialog({
             stopTimers();
             setState("error");
             setError(err.message);
+            return;
           }
           // 其它瞬时错误继续轮询。
         }
-      }, 2500);
+        if (cancelledRef.current) return;
+        pollTimerRef.current = window.setTimeout(() => void poll(), nextDelayMs);
+      };
+      pollTimerRef.current = window.setTimeout(
+        () => void poll(),
+        DEFAULT_POLL_MS,
+      );
     } catch (err) {
       setState("error");
       setError(

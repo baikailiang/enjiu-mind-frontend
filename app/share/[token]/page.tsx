@@ -3,9 +3,10 @@ import type { Metadata } from "next";
 import { MeshBackdrop } from "@/components/shared/mesh-backdrop";
 import { Logo } from "@/components/shared/logo";
 import { PublicAppRunner } from "@/components/workflow-app/public-app-runner";
+import { APP_NAME } from "@/lib/brand";
 
 export const metadata: Metadata = {
-  title: "工作流应用 · 恩久AI",
+  title: `工作流应用 · ${APP_NAME}`,
   robots: { index: false, follow: false },
 };
 
@@ -22,7 +23,7 @@ export default function SharedAppPage({
           <Logo size="sm" />
           <div>
             <p className="text-sm font-semibold text-slate-800 dark:text-stone-100">
-              恩久AI
+              {APP_NAME}
             </p>
             <p className="text-xs text-slate-400 dark:text-stone-500">
               工作流应用

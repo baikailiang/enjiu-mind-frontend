@@ -2,11 +2,12 @@ import type { Metadata } from "next";
 import { Toaster } from "sonner";
 
 import { ThemeSync } from "@/components/theme/theme-sync";
+import { APP_NAME } from "@/lib/brand";
 
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "恩久AI",
+  title: APP_NAME,
   description: "河南恩久科技信息有限公司 · AI 后端管理平台",
   icons: {
     icon: "/favicon.png",

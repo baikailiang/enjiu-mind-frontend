@@ -7,6 +7,7 @@ import { Eye, EyeOff, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ApiError, login } from "@/lib/api";
 import { getToken, saveToken } from "@/lib/auth";
+import { APP_NAME } from "@/lib/brand";
 import { resetOrgContext } from "@/lib/org-context";
 import { cn } from "@/lib/utils";
 
@@ -147,7 +148,7 @@ export default function LoginPage() {
               "animate-text-shine motion-reduce:animate-none motion-reduce:bg-none motion-reduce:text-[#1c3a70] dark:motion-reduce:text-[#91b8e2]"
             )}
           >
-            恩久智脑
+            {APP_NAME}
           </h1>
           <p className="mt-3.5 text-sm text-brand-700/90 sm:text-base lg:mt-4 lg:text-[17px] dark:text-brand-300/90">
             打造懂教育 能执行的 AI 知识大脑

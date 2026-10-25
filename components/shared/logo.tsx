@@ -1,4 +1,5 @@
 import Image from "next/image";
+import { APP_NAME } from "@/lib/brand";
 import { cn } from "@/lib/utils";
 
 interface LogoProps {
@@ -17,7 +18,7 @@ export function Logo({ className, size = "md" }: LogoProps) {
   return (
     <Image
       src="/login-brand-logo.png"
-      alt="恩久智脑 Logo"
+      alt={`${APP_NAME} Logo`}
       width={px}
       height={px}
       className={cn("object-contain [mix-blend-mode:multiply] dark:[mix-blend-mode:normal]", className)}

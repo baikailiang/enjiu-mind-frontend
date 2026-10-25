@@ -40,12 +40,34 @@ import type {
   WorkflowAppRunSummary,
   WorkflowAppToken,
 } from "@/types/workflow-app";
+import type {
+  ChannelTypeOption,
+  GenericChannel,
+  GenericChannelCreateInput,
+  GenericChannelUpdateInput,
+} from "@/types/app-channel";
 import { clearAuth, type AuthUser } from "@/lib/auth";
 import { streamSSE } from "@/components/workflow/sse";
 
+// 默认走同源转发（见 next.config.mjs 的 rewrites）：浏览器只看到面板自己的域名，
+// 不产生跨域请求，也就不依赖后端 CORS 名单，分享出去的页面在别人机器上也能用。
+// （后端地址由服务端代理持有，改它要改 API_PROXY_ORIGIN 并重新打包，见该文件注释。）
+// 这里取 window.location.origin 而不是留空，是因为这些地址不只用于 fetch：
+// 还会被当成绝对 URL 展示（分享弹窗里的 curl 示例）并赋给 <img>/<video>/下载链接，
+// 绝对形式在这几种用法下都成立。显式设置 NEXT_PUBLIC_API_BASE_URL 时仍然直连后端，
+// 那条路径回到原来的跨域 + CORS 语义。
 const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
+  process.env.NEXT_PUBLIC_API_BASE_URL ||
+  (typeof window === "undefined" ? "" : window.location.origin);
 const API_PREFIX = process.env.NEXT_PUBLIC_API_PREFIX || "/api/v1";
+
+/**
+ * 错误文案会被原样渲染到页面上，而公开分享的访问令牌就长在 /public/apps/<token>
+ * 这段路径里。拼消息前先把它替换掉，免得报错时把凭据留在屏幕、截图或复制内容中。
+ */
+function redactShareToken(url: string): string {
+  return url.replace(/\/public\/apps\/[^/?#]+/g, "/public/apps/{token}");
+}
 
 /**
  * 拼一个完整的 API 地址。
@@ -113,7 +135,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     // 这里至少补上「方法 + 完整地址」，用户和排查者才知道是哪个请求、连的哪台机器。
     if ((err as Error)?.name === "AbortError") throw err; // 主动取消不是错误
     throw new ApiError(
-      `网络连接失败：${method} ${url} 没有拿到任何响应` +
+      `网络连接失败：${method} ${redactShareToken(url)} 没有拿到任何响应` +
         `（浏览器原始报错：${(err as Error)?.message || "Failed to fetch"}）`,
       0,
     );
@@ -1499,7 +1521,7 @@ export async function invokePublicWorkflowApp(
     });
   } catch (err) {
     if ((err as Error)?.name === "AbortError") throw err;
-    throw new ApiError(`网络连接失败：POST ${url} 没有拿到任何响应`, 0);
+    throw new ApiError(`网络连接失败：POST ${redactShareToken(url)} 没有拿到任何响应`, 0);
   }
 
   if (!response.ok) {
@@ -2305,4 +2327,44 @@ export async function downloadSkillPackZip(id: number, filename: string): Promis
   anchor.download = `${filename}.zip`;
   anchor.click();
   URL.revokeObjectURL(url);
+}
+
+/** 后端已注册的通用渠道类型（企业微信机器人等）及其能力。 */
+export function listChannelTypes(): Promise<ChannelTypeOption[]> {
+  return request<ChannelTypeOption[]>("/apps/channel-types", { auth: true });
+}
+
+export function listGenericChannels(appId: number | string): Promise<GenericChannel[]> {
+  return request<GenericChannel[]>(`/apps/${appId}/generic-channels`, { auth: true });
+}
+
+export function createGenericChannel(
+  appId: number | string,
+  payload: GenericChannelCreateInput,
+): Promise<GenericChannel> {
+  return request<GenericChannel>(`/apps/${appId}/generic-channels`, {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateGenericChannel(
+  channelId: number,
+  payload: GenericChannelUpdateInput,
+): Promise<GenericChannel> {
+  return request<GenericChannel>(`/apps/generic-channels/${channelId}`, {
+    method: "PATCH",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteGenericChannel(channelId: number): Promise<void> {
+  return request<void>(`/apps/generic-channels/${channelId}`, {
+    method: "DELETE",
+    auth: true,
+  });
 }

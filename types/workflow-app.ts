@@ -150,7 +150,7 @@ export interface WorkflowAppFeishuTestResult {
   message: string;
 }
 
-export type WorkflowAppCredentialPlatform = "dingtalk" | "feishu";
+export type WorkflowAppCredentialPlatform = "dingtalk" | "feishu" | "wecom_bot";
 
 export interface WorkflowAppCredentialSession {
   session_id: string;
@@ -164,6 +164,8 @@ export interface WorkflowAppCredentialStatus {
   client_id?: string | null;
   client_secret?: string | null;
   error?: string | null;
+  /** 平台建议的轮询间隔（秒）；前端据此调整节奏 */
+  interval?: number | null;
 }
 
 export interface WorkflowAppChannel {

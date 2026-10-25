@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { Menu } from "lucide-react";
 
 import { Sidebar } from "@/components/layout/sidebar";
+import { APP_NAME } from "@/lib/brand";
 
 /**
  * 应用外壳：左侧导航 + 内容区。
@@ -78,13 +79,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="flex min-w-0 items-center gap-2">
             <Image
               src="/login-brand-logo.png"
-              alt="恩久AI"
+              alt={APP_NAME}
               width={26}
               height={26}
               className="shrink-0 [mix-blend-mode:multiply] dark:[mix-blend-mode:normal]"
             />
             <span className="truncate text-base font-bold text-brand-800 dark:text-brand-200">
-              恩久AI
+              {APP_NAME}
             </span>
           </div>
         </header>

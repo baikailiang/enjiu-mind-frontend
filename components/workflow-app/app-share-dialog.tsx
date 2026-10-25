@@ -36,6 +36,10 @@ import {
 import { ConfirmDialog } from "@/components/settings/confirm-dialog";
 import { CredentialQrDialog } from "@/components/workflow-app/credential-qr-dialog";
 import {
+  GENERIC_STATUS_META,
+  GenericChannelSection,
+} from "@/components/workflow-app/generic-channel-section";
+import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
@@ -97,6 +101,9 @@ function channelStatusText(channel: WorkflowAppChannel): string {
   }
   if (channel.key === "feishu") {
     return FEISHU_STATUS_META[channel.status]?.label ?? channel.status;
+  }
+  if (channel.key === "wecom_bot") {
+    return GENERIC_STATUS_META[channel.status]?.label ?? channel.status;
   }
   if (channel.status === "ready") return "已开启";
   if (channel.status === "not_configured") return "未开启";
@@ -639,6 +646,10 @@ ${requestExampleText}
     if (channel.key === "feishu") {
       setCollapsedSections((prev) => ({ ...prev, feishu: false }));
       scrollToSection("feishu-section");
+      return;
+    }
+    if (channel.key === "wecom_bot") {
+      scrollToSection("generic-channel-section");
       return;
     }
     if (channel.key === "share" && shareUrl) {
@@ -1547,7 +1558,7 @@ ${requestExampleText}
                 钉
               </span>
               <h3 className="text-sm font-semibold text-slate-800 dark:text-stone-100">
-                钉钉机器人
+                钉钉
               </h3>
               <span
                 className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${dingtalkStatusMeta.tone}`}
@@ -1800,7 +1811,7 @@ ${requestExampleText}
                       htmlFor="dingtalk-enabled"
                       className="text-xs text-slate-600 dark:text-stone-300"
                     >
-                      启用钉钉机器人
+                      启用钉钉
                     </label>
                     {dingtalk?.configured && dingtalk.last_message_at && (
                       <span className="ml-auto text-[11px] text-slate-400 dark:text-stone-500">
@@ -1892,7 +1903,7 @@ ${requestExampleText}
                 飞
               </span>
               <h3 className="text-sm font-semibold text-slate-800 dark:text-stone-100">
-                飞书机器人
+                飞书
               </h3>
               <span
                 className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${feishuStatusMeta.tone}`}
@@ -2145,7 +2156,7 @@ ${requestExampleText}
                       htmlFor="feishu-enabled"
                       className="text-xs text-slate-600 dark:text-stone-300"
                     >
-                      启用飞书机器人
+                      启用飞书
                     </label>
                     {feishu?.configured && feishu.last_message_at && (
                       <span className="ml-auto text-[11px] text-slate-400 dark:text-stone-500">
@@ -2226,6 +2237,11 @@ ${requestExampleText}
             </div>
             </div>
           </section>
+
+          <GenericChannelSection
+            appId={app.id}
+            onChanged={() => void loadChannels(app.id)}
+          />
 
           <section className="mt-4 rounded-xl border border-slate-200 p-4 dark:border-white/10">
             <div className="flex items-center gap-2">

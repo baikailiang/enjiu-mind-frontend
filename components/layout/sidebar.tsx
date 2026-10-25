@@ -27,6 +27,7 @@ import { SidebarThemeToggle } from "@/components/theme/theme-toggle";
 import { cachedOrgContext, loadOrgContext } from "@/lib/org-context";
 import { SETTINGS_SECTIONS, sectionVisibleFor, settingsHref } from "@/lib/settings-sections";
 import { getCurrentUser } from "@/lib/api";
+import { APP_NAME } from "@/lib/brand";
 
 interface NavItem {
   label: string;
@@ -247,7 +248,7 @@ export function Sidebar({
       >
         <Image
           src="/login-brand-logo.png"
-          alt="恩久AI"
+          alt={APP_NAME}
           width={32}
           height={32}
           className="shrink-0 [mix-blend-mode:multiply] dark:[mix-blend-mode:normal]"
@@ -258,7 +259,7 @@ export function Sidebar({
             collapsed && "lg:hidden"
           )}
         >
-          恩久AI
+          {APP_NAME}
         </span>
       </div>
 
