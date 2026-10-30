@@ -655,6 +655,7 @@ export function ImportTaskList({
       <ImportTaskDetailDialog
         kbId={kbId}
         task={detailTask}
+        canWrite={canWrite}
         onOpenChange={(v) => {
           if (!v) setDetailTask(null);
         }}

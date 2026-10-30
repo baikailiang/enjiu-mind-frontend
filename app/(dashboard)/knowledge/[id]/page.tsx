@@ -16,6 +16,13 @@ import {
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { ImportTaskList } from "@/components/knowledge/import-task-list";
 import { KbMemberDialog } from "@/components/knowledge/kb-member-dialog";
 import { KbGraphPreviewDialog } from "@/components/knowledge/task-graph-preview";
@@ -77,6 +84,7 @@ export default function KnowledgeDetailPage() {
   const [reindexStatus, setReindexStatus] = useState<ReindexStatus | null>(null);
   const [reindexError, setReindexError] = useState<string | null>(null);
   const [reindexStarting, setReindexStarting] = useState(false);
+  const [reindexConfirmOpen, setReindexConfirmOpen] = useState(false);
   // 整库图谱弹窗：只读入口，数据来自 GET /knowledge/{kb}/graph
   const [graphOpen, setGraphOpen] = useState(false);
   // 对齐待复核队列弹窗：只读，复核动作后期待开发
@@ -277,7 +285,7 @@ export default function KnowledgeDetailPage() {
               variant="outline"
               size="sm"
               disabled={reindexStarting || reindexRunning}
-              onClick={handleStartReindex}
+              onClick={() => setReindexConfirmOpen(true)}
             >
               <RefreshCw className="mr-1.5 h-4 w-4" />
               {reindexRunning ? "重建中…" : "重建索引"}
@@ -431,6 +439,44 @@ export default function KnowledgeDetailPage() {
         open={reviewOpen}
         onOpenChange={setReviewOpen}
       />
+
+      <Dialog open={reindexConfirmOpen} onOpenChange={setReindexConfirmOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>重建索引</DialogTitle>
+            <DialogDescription>
+              重建会按原文档重新切分并重新生成向量。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <p className="rounded-lg border border-amber-200/80 bg-amber-50/70 px-3.5 py-3 text-xs leading-relaxed text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+              重建索引会覆盖所有手动编辑和手动新增的分块。已禁用的分块也会按原文档重新生成并恢复。
+            </p>
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setReindexConfirmOpen(false)}
+                disabled={reindexStarting}
+              >
+                取消
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={reindexStarting}
+                onClick={() => {
+                  setReindexConfirmOpen(false);
+                  void handleStartReindex();
+                }}
+              >
+                {reindexStarting ? "正在受理…" : "确认重建"}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

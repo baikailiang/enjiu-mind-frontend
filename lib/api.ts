@@ -10,6 +10,10 @@ import type {
   KnowledgeBaseListResponse,
   KnowledgeBaseStats,
   KnowledgeBaseUpdate,
+  KnowledgeChunk,
+  KnowledgeChunkCreate,
+  KnowledgeChunkList,
+  KnowledgeChunkUpdate,
   ReindexResponse,
   ReindexStatus,
   UrlPageListResponse,
@@ -257,6 +261,77 @@ export function deleteKnowledgeBase(id: number): Promise<void> {  return request
     method: "DELETE",
     auth: true,
   });
+}
+
+/**
+ * 解析结果的分块列表。文档/图片可编辑，音视频只读。
+ */
+export function listKnowledgeChunks(
+  kbId: number,
+  taskId: string,
+  params: {
+    page?: number;
+    page_size?: number;
+    keyword?: string;
+    enabled?: boolean;
+    source?: "auto" | "manual";
+  } = {},
+): Promise<KnowledgeChunkList> {
+  const qs = new URLSearchParams();
+  if (params.page) qs.set("page", String(params.page));
+  if (params.page_size) qs.set("page_size", String(params.page_size));
+  if (params.keyword) qs.set("keyword", params.keyword);
+  if (params.enabled !== undefined) qs.set("enabled", String(params.enabled));
+  if (params.source) qs.set("source", params.source);
+  const query = qs.toString();
+  return request<KnowledgeChunkList>(
+    `/knowledge/${kbId}/import-tasks/${taskId}/chunks${query ? `?${query}` : ""}`,
+    { auth: true },
+  );
+}
+
+export function createKnowledgeChunk(
+  kbId: number,
+  taskId: string,
+  body: KnowledgeChunkCreate,
+): Promise<KnowledgeChunk> {
+  return request<KnowledgeChunk>(
+    `/knowledge/${kbId}/import-tasks/${taskId}/chunks`,
+    {
+      method: "POST",
+      auth: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    },
+  );
+}
+
+export function updateKnowledgeChunk(
+  kbId: number,
+  taskId: string,
+  chunkId: number,
+  body: KnowledgeChunkUpdate,
+): Promise<KnowledgeChunk> {
+  return request<KnowledgeChunk>(
+    `/knowledge/${kbId}/import-tasks/${taskId}/chunks/${chunkId}`,
+    {
+      method: "PATCH",
+      auth: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    },
+  );
+}
+
+export function deleteKnowledgeChunk(
+  kbId: number,
+  taskId: string,
+  chunkId: number,
+): Promise<void> {
+  return request<void>(
+    `/knowledge/${kbId}/import-tasks/${taskId}/chunks/${chunkId}`,
+    { method: "DELETE", auth: true },
+  );
 }
 
 /**

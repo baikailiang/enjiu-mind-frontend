@@ -26,6 +26,7 @@ import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { detectFileType, formatFileSize } from "@/components/knowledge/add-data-wizard/utils";
 import { TaskGraphPreviewDialog } from "@/components/knowledge/task-graph-preview";
+import { ChunkManagerDialog } from "@/components/knowledge/chunk-manager-dialog";
 import {
   EmptyHint,
   ImageGrid,
@@ -94,10 +95,12 @@ function LoadingHint({ text = "加载中…" }: { text?: string }) {
 export function ImportTaskDetailDialog({
   kbId,
   task,
+  canWrite,
   onOpenChange,
 }: {
   kbId: number;
   task: ImportTask | null;
+  canWrite: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const [detail, setDetail] = useState<ImportTaskResultDetail | null>(null);
@@ -111,6 +114,7 @@ export function ImportTaskDetailDialog({
   const [lightboxZoomed, setLightboxZoomed] = useState(false);
   /** 打开知识图谱预览的任务；null 表示预览弹窗关闭 */
   const [graphPreviewTask, setGraphPreviewTask] = useState<ImportTask | null>(null);
+  const [chunkManagerOpen, setChunkManagerOpen] = useState(false);
 
   const open = task !== null;
   const failed = task?.status === "failed";
@@ -122,6 +126,7 @@ export function ImportTaskDetailDialog({
       setThumbs([]);
       setLightbox(null);
       setError(null);
+      setChunkManagerOpen(false);
       return;
     }
     let alive = true;
@@ -291,7 +296,12 @@ export function ImportTaskDetailDialog({
                           tone: "bg-violet-50 text-violet-600 dark:bg-violet-500/15 dark:text-violet-300",
                           label: "向量数量",
                           value: detail.vector_count ?? "—",
-                          hint: "含画面描述向量",
+                          hint:
+                            detail.vector_count != null &&
+                            detail.chunk_count != null &&
+                            detail.vector_count < detail.chunk_count
+                              ? "部分分块已禁用"
+                              : "含画面描述向量",
                         },
                       ]
                     : []),
@@ -303,6 +313,20 @@ export function ImportTaskDetailDialog({
                   },
                 ]}
               />
+
+              {task.status === "success" && task.task_type !== "reindex" && (
+                <div className="flex justify-end">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setChunkManagerOpen(true)}
+                  >
+                    <Blocks className="mr-1.5 h-3.5 w-3.5" aria-hidden />
+                    查看分块
+                  </Button>
+                </div>
+              )}
 
               {/* 原文件 */}
               <Section
@@ -666,6 +690,13 @@ export function ImportTaskDetailDialog({
         onOpenChange={(v) => {
           if (!v) setGraphPreviewTask(null);
         }}
+      />
+      <ChunkManagerDialog
+        kbId={kbId}
+        task={task}
+        canWrite={canWrite}
+        open={chunkManagerOpen}
+        onOpenChange={setChunkManagerOpen}
       />
     </Dialog>
   );

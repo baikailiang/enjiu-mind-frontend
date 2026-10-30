@@ -289,6 +289,43 @@ export interface ImportTaskResultDetail {  task_id: string;
 /** 按需生成的后置产物类型 */
 export type ImportTaskArtifactKind = "summary" | "diagram" | "mindmap";
 
+/** 解析结果里的单个知识分块 */
+export interface KnowledgeChunk {
+  id: number;
+  chunk_index: number;
+  media_type: string;
+  content_kind: string;
+  section: string | null;
+  content: string;
+  start_ms: number;
+  end_ms: number;
+  speakers: string;
+  enabled: boolean;
+  source: "auto" | "manual" | string;
+  version: number;
+  updated_at: string;
+}
+
+export interface KnowledgeChunkList {
+  items: KnowledgeChunk[];
+  total: number;
+  page: number;
+  page_size: number;
+  editable: boolean;
+  read_only_reason: string | null;
+}
+
+export interface KnowledgeChunkCreate {
+  content: string;
+  section?: string | null;
+}
+
+export interface KnowledgeChunkUpdate {
+  content?: string;
+  enabled?: boolean;
+  version?: number;
+}
+
 /** 单种按需产物的状态。content 为 Markdown（知识总结）或 Mermaid 源码（图解/导图） */
 export interface ImportTaskArtifact {
   status: "built" | "failed" | "skipped" | string;
