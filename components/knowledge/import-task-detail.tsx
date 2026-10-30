@@ -225,6 +225,12 @@ export function ImportTaskDetailDialog({
 
   const isTranscript = detail?.is_transcript ?? false;
   const duration = task ? formatDuration(task.started_at, task.finished_at) : null;
+  // 文档 / 音频的分块数和向量数一一对应，重复展示没有信息量；
+  // 只有视频（转写分块 + 画面描述向量）等场景会不同，才需要单独显示。
+  const showVectorCount =
+    !!detail &&
+    detail.vector_count != null &&
+    detail.vector_count !== detail.chunk_count;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -268,7 +274,7 @@ export function ImportTaskDetailDialog({
                 </div>
               )}
 
-              {/* 概览：分块 / 向量 / 耗时 */}
+              {/* 概览：分块 / 向量（仅与分块数不同时展示）/ 耗时 */}
               <StatStrip
                 items={[
                   {
@@ -278,13 +284,17 @@ export function ImportTaskDetailDialog({
                     value: detail.chunk_count ?? "—",
                     hint: detail.chunk_count == null ? "未向量化" : null,
                   },
-                  {
-                    icon: <Binary className="h-3 w-3" />,
-                    tone: "bg-violet-50 text-violet-600 dark:bg-violet-500/15 dark:text-violet-300",
-                    label: "向量数量",
-                    value: detail.vector_count ?? "—",
-                    hint: detail.vector_count == null ? "未向量化" : null,
-                  },
+                  ...(showVectorCount
+                    ? [
+                        {
+                          icon: <Binary className="h-3 w-3" />,
+                          tone: "bg-violet-50 text-violet-600 dark:bg-violet-500/15 dark:text-violet-300",
+                          label: "向量数量",
+                          value: detail.vector_count ?? "—",
+                          hint: "含画面描述向量",
+                        },
+                      ]
+                    : []),
                   {
                     icon: <Clock className="h-3 w-3" />,
                     tone: "bg-sky-50 text-sky-600 dark:bg-sky-500/15 dark:text-sky-300",

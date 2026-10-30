@@ -36,9 +36,15 @@ import type {
   WorkflowAppFeishuTestResult,
   WorkflowAppFeishuUpdate,
   WorkflowAppInputAsset,
+  WorkflowAppKnowledgeSource,
+  WorkflowAppMemory,
   WorkflowAppRunResult,
   WorkflowAppRunSummary,
   WorkflowAppToken,
+  WorkflowAppAsset,
+  WorkflowAppShare,
+  WorkflowAppExecutionStep,
+  SharedConversation,
 } from "@/types/workflow-app";
 import type {
   ChannelTypeOption,
@@ -1036,6 +1042,7 @@ export function deleteModel(id: number): Promise<void> {
 import type {
   CopilotSession,
   GraphDSL,
+  MaxKBMigrationPreview,
   NodeTestResult,
   RunListResponse,
   UpstreamVarSource,
@@ -1078,6 +1085,69 @@ export function createWorkflow(payload: WorkflowCreatePayload): Promise<Workflow
     auth: true,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+  });
+}
+
+export interface MaxKBMigrationOptionsPayload {
+  include_globals?: string[];
+  tool_overrides?: Record<string, unknown>;
+}
+
+export function previewMaxKBMigration(
+  snapshot: Record<string, unknown>,
+  options: MaxKBMigrationOptionsPayload = {},
+): Promise<MaxKBMigrationPreview> {
+  return request<MaxKBMigrationPreview>("/workflows/maxkb/preview", {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ snapshot, options }),
+  });
+}
+
+export interface MaxKBFetchPayload {
+  app_url: string;
+  base_url?: string;
+  token?: string;
+  username?: string;
+  password?: string;
+}
+
+export interface MaxKBFetchResult {
+  app_id: string;
+  name: string;
+  snapshot: Record<string, unknown>;
+}
+
+export function fetchMaxKBSnapshot(payload: MaxKBFetchPayload): Promise<MaxKBFetchResult> {
+  return request<MaxKBFetchResult>("/workflows/maxkb/fetch", {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function importMaxKBMigration(
+  snapshot: Record<string, unknown>,
+  payload: {
+    name?: string;
+    description?: string;
+    icon?: string;
+    options?: MaxKBMigrationOptionsPayload;
+  } = {},
+): Promise<WorkflowDetail> {
+  return request<WorkflowDetail>("/workflows/maxkb/import", {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      snapshot,
+      name: payload.name,
+      description: payload.description,
+      icon: payload.icon,
+      options: payload.options ?? {},
+    }),
   });
 }
 
@@ -1198,6 +1268,36 @@ export function updateWorkflowApp(
     run_as_user_id?: number;
     daily_run_limit?: number;
     refresh_version?: boolean;
+    prologue?: string;
+    theme_color?: string;
+    logo_url?: string;
+    background_url?: string;
+    user_avatar_url?: string;
+    assistant_avatar_url?: string;
+    disclaimer_text?: string;
+    show_source?: boolean;
+    show_history?: boolean;
+    show_reasoning?: boolean;
+    header_text_color?: string;
+    locale?: "zh-CN" | "en-US";
+    show_user_avatar?: boolean;
+    show_assistant_avatar?: boolean;
+    float_icon_url?: string;
+    float_position?: {
+      side: "left" | "right";
+      offsetX: number;
+      vside: "top" | "bottom";
+      offsetY: number;
+    };
+    float_draggable?: boolean;
+    show_execution_detail?: boolean;
+    guide_image_url?: string;
+    show_guide_image?: boolean;
+    allow_share_conversation?: boolean;
+    access_code?: string;
+    whitelist_enabled?: boolean;
+    whitelist?: string[];
+    client_daily_limit?: number;
   },
 ): Promise<WorkflowApp> {
   return request<WorkflowApp>(`/apps/${id}`, {
@@ -1237,6 +1337,46 @@ export function listWorkflowAppRuns(
   );
 }
 
+export function listWorkflowAppMemories(id: number): Promise<WorkflowAppMemory[]> {
+  return request<WorkflowAppMemory[]>(`/apps/${id}/memories`, { auth: true });
+}
+
+export function updateWorkflowAppMemory(
+  id: number,
+  memoryId: string,
+  content: string,
+): Promise<{ msg: string }> {
+  return request<{ msg: string }>(
+    `/apps/${id}/memories/${encodeURIComponent(memoryId)}`,
+    {
+      method: "PATCH",
+      auth: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content }),
+    },
+  );
+}
+
+export function deleteWorkflowAppMemory(
+  id: number,
+  memoryId: string,
+): Promise<{ msg: string }> {
+  return request<{ msg: string }>(
+    `/apps/${id}/memories/${encodeURIComponent(memoryId)}`,
+    { method: "DELETE", auth: true },
+  );
+}
+
+export function resolveWorkflowAppMemoryConflict(
+  id: number,
+  memoryId: string,
+): Promise<{ msg: string }> {
+  return request<{ msg: string }>(
+    `/apps/${id}/memories/${encodeURIComponent(memoryId)}/resolve`,
+    { method: "POST", auth: true },
+  );
+}
+
 export function uploadWorkflowAppInput(
   slug: string,
   kind: "document" | "image",
@@ -1256,8 +1396,7 @@ export function runWorkflowApp(
   slug: string,
   inputs: Record<string, unknown>,
   conversationId?: string,
-): Promise<WorkflowAppRunResult> {
-  return request<WorkflowAppRunResult>(`/apps/${encodeURIComponent(slug)}/run`, {
+): Promise<WorkflowAppRunResult> {  return request<WorkflowAppRunResult>(`/apps/${encodeURIComponent(slug)}/run`, {
     method: "POST",
     auth: true,
     headers: { "Content-Type": "application/json" },
@@ -1266,6 +1405,37 @@ export function runWorkflowApp(
       ...(conversationId ? { conversation_id: conversationId } : {}),
     }),
   });
+}
+
+export function uploadWorkflowAppAsset(
+  id: number,
+  purpose:
+    | "logo"
+    | "background"
+    | "user_avatar"
+    | "assistant_avatar"
+    | "float_icon"
+    | "guide_image",
+  file: File,
+): Promise<WorkflowAppAsset> {
+  const form = new FormData();
+  form.append("purpose", purpose);
+  form.append("file", file);
+  return request<WorkflowAppAsset>(`/apps/${id}/assets`, {
+    method: "POST",
+    auth: true,
+    body: form,
+  });
+}
+
+export function deleteWorkflowAppAsset(
+  id: number,
+  purpose: string,
+): Promise<{ msg: string }> {
+  return request<{ msg: string }>(
+    `/apps/${id}/assets/${encodeURIComponent(purpose)}`,
+    { method: "DELETE", auth: true },
+  );
 }
 
 // ── 工作流应用 · 钉钉机器人接入（仅管理员） ──────────────────────────────────
@@ -1389,12 +1559,179 @@ export function getPublicWorkflowApp(token: string): Promise<WorkflowApp> {
 export interface PublicWorkflowAppInvokeOptions {
   /** 服务端流式输出时的文本增量 */
   onDelta?: (chunk: string, nodeId?: string) => void;
+  /** 模型思考过程增量（reasoning_content） */
+  onReasoning?: (chunk: string, nodeId?: string) => void;
   onStatus?: (status: string) => void;
+  /** run.started 事件里的运行 ID（用于停止运行） */
+  onRunStarted?: (runId: number) => void;
   signal?: AbortSignal;
-  /** 默认 auto：工作流有可流式 LLM 节点就走 SSE，否则返回 JSON */
+  /** 默认 auto：有最终结果节点且开启流式就走 SSE；条件分支自动跟随实际执行分支 */
   mode?: "auto" | "json" | "stream";
   /** 会话 id：用于同一会话的多轮上下文；不传则本次调用无记忆 */
   conversationId?: string;
+  /** 重新生成：带上上一条回答的 record_id，服务端会覆盖该轮 */
+  reChatRecordId?: string;
+  /** 应用设置了访问口令时，先调用 authPublicApp 拿到的授权串 */
+  accessGrant?: string;
+}
+
+export interface PublicChatMessage {
+  role: "user" | "assistant";
+  content: string;
+  reasoning_content?: string;
+  knowledge_sources?: WorkflowAppKnowledgeSource[];
+  execution_steps?: WorkflowAppExecutionStep[];
+  record_id?: string;
+  status?: string;
+  created_at?: string;
+}
+
+/** 分享页/嵌入页读取会话历史（公开令牌，无需登录）。 */
+export async function fetchPublicMessages(
+  token: string,
+  conversationId: string,
+  grant = "",
+  limit = 30,
+): Promise<{ conversation_id: string; messages: PublicChatMessage[] }> {
+  const url = apiUrl(
+    `/public/apps/${encodeURIComponent(token)}/messages?conversation_id=${encodeURIComponent(
+      conversationId,
+    )}&limit=${limit}`,
+  );
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      headers: grant ? { "X-App-Access-Token": grant } : undefined,
+    });
+  } catch {
+    throw new ApiError("网络连接失败，请稍后重试", 0);
+  }
+  if (!response.ok) {
+    let message = `请求失败 (${response.status})`;
+    try {
+      const data = (await response.json()) as { detail?: string };
+      if (typeof data.detail === "string") message = data.detail;
+    } catch {
+      // ignore
+    }
+    throw new ApiError(message, response.status);
+  }
+  return (await response.json()) as {
+    conversation_id: string;
+    messages: PublicChatMessage[];
+  };
+}
+
+/** 校验公开访问口令，换取 12 小时授权串。 */
+export async function authPublicApp(
+  token: string,
+  code: string,
+): Promise<{ grant: string; expires_at: number }> {
+  const response = await fetch(apiUrl(`/public/apps/${encodeURIComponent(token)}/auth`), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code }),
+  });
+  if (!response.ok) {
+    let message = "访问口令不正确";
+    try {
+      const data = (await response.json()) as { detail?: string };
+      if (typeof data.detail === "string") message = data.detail;
+    } catch {
+      // ignore
+    }
+    throw new ApiError(message, response.status);
+  }
+  return (await response.json()) as { grant: string; expires_at: number };
+}
+
+/** 对一条回答点赞/点踩。 */
+export async function votePublicRecord(
+  token: string,
+  recordId: string,
+  vote: "like" | "dislike",
+  grant = "",
+  reason = "",
+): Promise<{ vote: string; counts: Record<string, number> }> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (grant) headers["X-App-Access-Token"] = grant;
+  const response = await fetch(
+    apiUrl(
+      `/public/apps/${encodeURIComponent(token)}/records/${encodeURIComponent(recordId)}/vote`,
+    ),
+    { method: "POST", headers, body: JSON.stringify({ vote, reason }) },
+  );
+  if (!response.ok) {
+    throw new ApiError(`反馈失败 (${response.status})`, response.status);
+  }
+  return (await response.json()) as { vote: string; counts: Record<string, number> };
+}
+
+/** 管理员查看回答反馈。 */
+export async function getWorkflowAppVotes(id: number): Promise<{
+  counts: Record<string, number>;
+  items: { record_id: string; vote: string; reason: string; created_at: string }[];
+}> {
+  return request(`/apps/${id}/votes`, { auth: true });
+}
+
+/** 分享当前对话：返回只读链接（7 天有效，关闭开关后失效）。 */
+export async function createPublicConversationShare(
+  token: string,
+  conversationId: string,
+  grant = "",
+): Promise<WorkflowAppShare> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (grant) headers["X-App-Access-Token"] = grant;
+  const response = await fetch(
+    apiUrl(`/public/apps/${encodeURIComponent(token)}/shares`),
+    { method: "POST", headers, body: JSON.stringify({ conversation_id: conversationId }) },
+  );
+  if (!response.ok) {
+    let message = `分享失败 (${response.status})`;
+    try {
+      const data = (await response.json()) as { detail?: string };
+      if (typeof data.detail === "string") message = data.detail;
+    } catch {
+      // ignore
+    }
+    throw new ApiError(message, response.status);
+  }
+  return (await response.json()) as WorkflowAppShare;
+}
+
+/** 读取只读分享的对话（分享链接本身就是凭据，无需应用令牌）。 */
+export async function fetchSharedConversation(
+  shareToken: string,
+): Promise<SharedConversation> {
+  const response = await fetch(
+    apiUrl(`/public/apps/shares/${encodeURIComponent(shareToken)}`),
+  );
+  if (!response.ok) {
+    throw new ApiError(
+      response.status === 404 ? "分享链接不存在或已失效" : `加载失败 (${response.status})`,
+      response.status,
+    );
+  }
+  return (await response.json()) as SharedConversation;
+}
+
+/** 停止公开应用的一次运行。 */
+export async function stopPublicRun(
+  token: string,
+  runId: number,
+  grant = "",
+): Promise<{ stopped: boolean; status: string }> {
+  const url = apiUrl(
+    `/public/apps/${encodeURIComponent(token)}/runs/${encodeURIComponent(String(runId))}/stop`,
+  );
+  const headers: Record<string, string> = {};
+  if (grant) headers["X-App-Access-Token"] = grant;
+  const response = await fetch(url, { method: "POST", headers });
+  if (!response.ok) {
+    throw new ApiError(`停止失败 (${response.status})`, response.status);
+  }
+  return (await response.json()) as { stopped: boolean; status: string };
 }
 
 interface ParsedSSEBlock {
@@ -1448,8 +1785,18 @@ async function readInvokeEventStream(
               typeof data.node_id === "string" ? data.node_id : undefined,
             );
           }
+        } else if (parsed.event === "reasoning.delta") {
+          const chunk = typeof data.chunk === "string" ? data.chunk : "";
+          if (chunk) {
+            options.onReasoning?.(
+              chunk,
+              typeof data.node_id === "string" ? data.node_id : undefined,
+            );
+          }
         } else if (parsed.event === "run.started") {
           options.onStatus?.("running");
+          const runId = Number(data.run_id);
+          if (Number.isFinite(runId) && runId > 0) options.onRunStarted?.(runId);
         } else if (
           parsed.event === "run.completed" ||
           parsed.event === "run.failed" ||
@@ -1487,6 +1834,7 @@ export async function invokePublicWorkflowApp(
   const headers: Record<string, string> = {
     Accept: "text/event-stream, application/json",
   };
+  if (options.accessGrant) headers["X-App-Access-Token"] = options.accessGrant;
   let body: BodyInit;
   if (hasFiles) {
     const form = new FormData();
@@ -1505,6 +1853,10 @@ export async function invokePublicWorkflowApp(
   if (mode) params.set("mode", mode);
   if (options.conversationId) {
     params.set("conversation_id", options.conversationId);
+  }
+  if (options.reChatRecordId) {
+    params.set("re_chat", "true");
+    params.set("chat_record_id", options.reChatRecordId);
   }
   const query = params.toString() ? `?${params.toString()}` : "";
   const url = apiUrl(

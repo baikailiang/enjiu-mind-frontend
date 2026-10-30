@@ -60,7 +60,7 @@ const navGroups: NavGroup[] = [
         icon: <MessagesSquare className="h-5 w-5" />,
       },
       {
-        label: "智能体",
+        label: "数字员工",
         href: "/agents",
         icon: <Bot className="h-5 w-5" />,
       },
@@ -70,7 +70,7 @@ const navGroups: NavGroup[] = [
         icon: <Workflow className="h-5 w-5" />,
       },
       {
-        label: "应用",
+        label: "智能体",
         href: "/apps",
         icon: <LayoutGrid className="h-5 w-5" />,
       },

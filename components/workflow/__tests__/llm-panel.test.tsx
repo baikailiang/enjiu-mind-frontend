@@ -300,9 +300,8 @@ describe("LLM 面板：提示词与生成参数", () => {
     expect(container.textContent).not.toContain("调试时逐字显示");
   });
 
-  it("「输出给最终用户」：新建节点默认打开，可手动关掉", async () => {
-    // 新建 LLM 节点带的 data 就是 defaultData()（reply_to_user: true）——面板默认应为「开」
-    const patches = await renderPanel({ reply_to_user: true });
+  it("「作为最终结果」：默认关闭，可手动打开", async () => {
+    const patches = await renderPanel({ is_result: false });
 
     /** 开关是带 aria-pressed 的 button，按钮文字就是它的 label */
     const switchOf = (text: string) => {
@@ -314,29 +313,23 @@ describe("LLM 面板：提示词与生成参数", () => {
     };
 
     expect(switchOf("流式输出").getAttribute("aria-pressed")).toBe("true");
-    expect(switchOf("输出给最终用户").getAttribute("aria-pressed")).toBe("true");
+    expect(switchOf("作为最终结果").getAttribute("aria-pressed")).toBe("false");
 
-    await clickEl(switchOf("输出给最终用户"));
-    expect(patches).toContainEqual({ reply_to_user: false });
+    await clickEl(switchOf("作为最终结果"));
+    expect(patches).toContainEqual({ is_result: true });
   });
 
-  it("新建 LLM 节点的 defaultData 里 reply_to_user 是 true（默认打开的真正来源）", () => {
-    const data = NODE_TYPE_MAP["llm"].defaultData() as { reply_to_user?: boolean };
-    expect(data.reply_to_user).toBe(true);
+  it("新建 LLM 节点的默认数据不标记最终结果", () => {
+    const data = NODE_TYPE_MAP["llm"].defaultData() as { is_result?: boolean };
+    expect(data.is_result).toBe(false);
   });
 
-  it("历史节点没有该字段或显式为 false 时，开关是关的（不擅自替用户打开）", async () => {
+  it("历史节点没有该字段时开关是关的（不擅自替用户打开）", async () => {
     await renderPanel({});
     const btn = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
-      (b) => (b.textContent ?? "").trim() === "输出给最终用户"
+      (b) => (b.textContent ?? "").trim() === "作为最终结果"
     );
     expect(btn?.getAttribute("aria-pressed")).toBe("false");
-
-    await renderPanel({ reply_to_user: false });
-    const btn2 = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
-      (b) => (b.textContent ?? "").trim() === "输出给最终用户"
-    );
-    expect(btn2?.getAttribute("aria-pressed")).toBe("false");
   });
 });
 
@@ -422,30 +415,25 @@ describe("LLM 面板：提示收进问号", () => {
     expect(block.className).toContain("pt-3");
   });
 
-  it("流式输出 / 输出给最终用户 的说明都收进标签后的问号，不再平铺在开关下面", async () => {
+  it("流式输出的说明收进标签后的问号，不再平铺在开关下面", async () => {
     await renderPanel({ provider: "qwen", model: "qwen-plus" });
     // SwitchRow 的 tip 是纯图标按钮（TipIcon），与字段标题的 TipLabel 分开
     expect(container.querySelector('[aria-label="流式输出说明"]')).not.toBeNull();
-    expect(container.querySelector('[aria-label="输出给最终用户说明"]')).not.toBeNull();
+    // 「作为最终结果」不再附带说明气泡
+    expect(container.querySelector('[aria-label="作为最终结果说明"]')).toBeNull();
 
     // 旧写法是 <SwitchRow hint="…">，说明平铺在开关下面
     expect(container.textContent).not.toContain("与此开关无关");
-    expect(container.textContent).not.toContain("否则一次性推送整段");
     expect(container.textContent).not.toContain("这个开关不起作用");
     expect(container.textContent).not.toContain("后端要一次性拿完整结果");
   });
 
-  it("两个开关的说明文案原样保留在问号气泡里", async () => {
+  it("流式输出说明文案原样保留在问号气泡里", async () => {
     await renderPanel({ provider: "qwen", model: "qwen-plus" });
 
     await openIconTip("流式输出说明");
     expect(document.body.textContent).toContain(
       "边生成边逐字返回。关闭后一次性返回完整文本；API 阻塞运行始终一次性返回，与此开关无关。"
-    );
-
-    await openIconTip("输出给最终用户说明");
-    expect(document.body.textContent).toContain(
-      "把生成内容实时推给最终用户。与「流式输出」同时开启才逐字，否则一次性推送整段。"
     );
   });
 });

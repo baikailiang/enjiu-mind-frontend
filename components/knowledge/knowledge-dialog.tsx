@@ -4,8 +4,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   BookMarked,
-  Check,
-  Copy,
   FileCode2,
   ListChecks,
   Loader2,
@@ -244,6 +242,42 @@ function KnowledgePointCard({
   );
 }
 
+/**
+ * 知识概览失败原因 → 给用户看的提示。
+ *
+ * 后端 `summary_error` 会带异常类名、HTTP 状态码和厂商原始 JSON（例如余额不足
+ * 时的 402 响应体）。这些细节用于日志排查，不适合直接展示给使用者；这里按
+ * 常见原因收敛成一句可执行的提示，未识别的一律给通用兜底。
+ */
+function formatSummaryError(raw: string | null | undefined): string {
+  const message = (raw ?? "").trim();
+  if (!message) return "知识概览生成失败，请稍后重试或联系管理员处理。";
+
+  // 这两条后端本来就是面向用户的说明，原样保留
+  if (message === "服务端未开启知识概览" || message === "没有可概览的正文") {
+    return message;
+  }
+  if (/insufficient[_ ]?balance|余额不足|\b402\b/i.test(message)) {
+    return "生成知识概览所用模型的账户余额不足，请联系管理员充值或更换模型。";
+  }
+  if (/\b(401|403)\b|unauthorized|forbidden|api[ _-]?key|认证|鉴权/i.test(message)) {
+    return "生成知识概览所用模型认证失败，请联系管理员检查模型配置。";
+  }
+  if (/\b429\b|rate.?limit|too many requests|请求过于频繁/i.test(message)) {
+    return "知识概览生成请求过于频繁，请稍后重试。";
+  }
+  if (/timeout|timed out|connection|econn|network|连接失败|网络/i.test(message)) {
+    return "知识概览生成服务连接失败，请稍后重试或联系管理员。";
+  }
+  if (/未配置|未找到|没有可用.*模型|no.*(model|llm)|model.*not/i.test(message)) {
+    return "尚未配置可用的深度思考模型，请联系管理员配置后再试。";
+  }
+  if (message.startsWith("未生成：")) {
+    return "未生成知识概览：模型服务未就绪，请联系管理员检查模型配置。";
+  }
+  return "知识概览生成失败，请稍后重试或联系管理员处理。";
+}
+
 function OverviewContent({ detail }: { detail: ImportTaskResultDetail }) {
   if (!detail.summary) {
     if (detail.summary_status === "failed") {
@@ -252,14 +286,16 @@ function OverviewContent({ detail }: { detail: ImportTaskResultDetail }) {
           tone="amber"
           title="知识概览生成失败"
           hint="不影响文档导入与检索"
-          detail={detail.summary_error}
+          detail={formatSummaryError(detail.summary_error)}
         />
       );
     }
     return (
       <p className="py-6 text-center text-sm text-slate-400 dark:text-stone-500">
         {detail.summary_status === "skipped"
-          ? detail.summary_error || "未生成知识概览（服务端未开启或正文为空）"
+          ? detail.summary_error
+            ? formatSummaryError(detail.summary_error)
+            : "未生成知识概览（服务端未开启或正文为空）"
           : "该任务没有生成知识概览"}
       </p>
     );
@@ -283,7 +319,7 @@ function OverviewContent({ detail }: { detail: ImportTaskResultDetail }) {
         </p>
         {detail.summary_error && (
           <p className="mt-2 text-xs text-slate-400 dark:text-stone-500">
-            {detail.summary_error}
+            {formatSummaryError(detail.summary_error)}
           </p>
         )}
       </div>
@@ -418,6 +454,8 @@ interface PaneProps {
   finalizing: boolean;
   /** 正文已经收完（闭合标记到了）—— 加载态该收掉了 */
   streamComplete: boolean;
+  /** 当前页签是否可见；思维导图只在可见时初始化 Markmap */
+  active: boolean;
   error: string | null;
   /** 生成前的模型 / 思考深度选择器，由主弹窗注入 */
   options: React.ReactNode;
@@ -564,7 +602,7 @@ function DiagramPane(p: PaneProps) {
         ) : (
           <MermaidView code={body} />
         )
-      ) : p.generating ? null : (
+      ) : p.generating || p.streamComplete || p.finalizing ? null : (
         emptyStateOf(meta, p)
       )}
     </div>
@@ -584,8 +622,8 @@ function MindmapPane(p: PaneProps) {
       {p.error ? (
         errorOf(meta, p, false)
       ) : body ? (
-        <MindmapView markdown={body} />
-      ) : p.generating ? null : (
+        <MindmapView markdown={body} visible={p.active} />
+      ) : p.generating || p.streamComplete || p.finalizing ? null : (
         emptyStateOf(meta, p)
       )}
     </div>
@@ -646,7 +684,6 @@ export function KnowledgeDialog({
    * 用它把加载态提前收掉，别让用户对着已经画好的图继续等。
    */
   const [streamComplete, setStreamComplete] = useState(false);
-  const [copied, setCopied] = useState(false);
 
   /** 内容区的滚动容器：流式生成时要把视口跟着内容往下带 */
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -709,7 +746,6 @@ export function KnowledgeDialog({
       loadedTaskIdRef.current = null;   // 关掉后下次打开要重新拉一次
       setGenError(null);
       setGenerating(null);
-      setCopied(false);
       return;
     }
     let alive = true;
@@ -728,7 +764,6 @@ export function KnowledgeDialog({
     }
     setGenError(null);
     setGenerating(null);
-    setCopied(false);
     setTab("overview");
     setLoading(true);
     // 深度思考模型列表：与模型中心同源，用户在那里加/停用这里跟着变。
@@ -863,22 +898,6 @@ export function KnowledgeDialog({
     }
   }, [kbId, task, modelId, thinking]);
 
-  /** 当前页签可复制的内容：概览取 summary，其余取产物正文 */
-  const copyText = kind
-    ? artifacts[kind]?.content ?? ""
-    : detail?.summary ?? "";
-
-  async function handleCopy() {
-    if (!copyText) return;
-    try {
-      await navigator.clipboard.writeText(copyText);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // 剪贴板权限被拒：静默
-    }
-  }
-
   /** 页签上的小圆点：已经生成过的标一下，用户不用逐个点开找 */
   function tabReady(key: TabKey): boolean {
     const k = ARTIFACT_OF[key];
@@ -978,6 +997,7 @@ export function KnowledgeDialog({
                   streamText: generating === ak ? streamText : "",
                   finalizing: generating === ak && finalizing,
                   streamComplete: generating === ak && streamComplete,
+                  active,
                   error:
                     generating === null && genError?.kind === ak
                       ? genError.message
@@ -1013,21 +1033,7 @@ export function KnowledgeDialog({
           )}
         </div>
 
-        <div className="flex shrink-0 items-center justify-between border-t border-brand-100/70 bg-white/40 px-6 py-3.5 dark:border-white/10 dark:bg-white/5">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={!copyText || copied}
-            onClick={() => void handleCopy()}
-          >
-            {copied ? (
-              <Check className="mr-1.5 h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden />
-            ) : (
-              <Copy className="mr-1.5 h-3.5 w-3.5" aria-hidden />
-            )}
-            {copied ? "已复制" : "复制本页"}
-          </Button>
+        <div className="flex shrink-0 items-center justify-end border-t border-brand-100/70 bg-white/40 px-6 py-3.5 dark:border-white/10 dark:bg-white/5">
           <Button
             type="button"
             variant="outline"

@@ -429,6 +429,11 @@ const NodeWrapper = memo(function WfNodeCard({ id, data, selected }: NodeProps) 
         return (
           <div>
             <Field label="模型" value={String(payload.model || "-")} mono />
+            {payload.is_result ? (
+              <span className="mt-1 inline-flex rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+                最终结果
+              </span>
+            ) : null}
             {payload.prompt ? <Field label="提示词" value={String(payload.prompt).slice(0, 60)} /> : null}
             <StreamingText nodeId={id} />
           </div>

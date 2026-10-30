@@ -7,9 +7,9 @@ export default function Page() {
       <div className="glass-panel p-4 sm:p-5">
         <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-brand-800 dark:text-brand-200">
           <Bot className="h-6 w-6 text-brand-600 dark:text-brand-300" />
-          智能体
+          数字员工
         </h1>
-        <p className="mt-1.5 text-sm text-slate-500 dark:text-stone-400">创建和管理 AI 智能体，配置技能与知识库</p>
+        <p className="mt-1.5 text-sm text-slate-500 dark:text-stone-400">创建和管理数字员工，配置技能与知识库</p>
       </div>
 
       <div className="glass-panel-dashed flex flex-col items-center justify-center px-6 py-20 text-center">

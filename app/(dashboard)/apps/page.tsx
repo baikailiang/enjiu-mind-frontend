@@ -69,7 +69,7 @@ export default function AppsPage() {
       setError("");
       setApps(await listWorkflowApps(canManage));
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "加载应用失败，请刷新重试");
+      setError(err instanceof ApiError ? err.message : "加载智能体失败，请刷新重试");
     }
   }, [canManage]);
 
@@ -80,6 +80,21 @@ export default function AppsPage() {
   const published = useMemo(
     () => (workflows ?? []).filter((wf) => wf.is_published),
     [workflows],
+  );
+
+  // 一个工作流只能创建一个智能体：已创建过的从下拉列表里移除。
+  const usedWorkflowIds = useMemo(
+    () =>
+      new Set(
+        (apps ?? [])
+          .map((app) => app.workflow_id)
+          .filter((id): id is number => typeof id === "number"),
+      ),
+    [apps],
+  );
+  const availablePublished = useMemo(
+    () => published.filter((wf) => !usedWorkflowIds.has(wf.id)),
+    [published, usedWorkflowIds],
   );
 
   // 列表接口在后端旧版本上没有 workflow_name，用工作流列表按 id 兜底；
@@ -131,7 +146,7 @@ export default function AppsPage() {
       await load();
       router.push(`/apps/${app.slug}`);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "创建应用失败");
+      setError(err instanceof ApiError ? err.message : "创建智能体失败");
     } finally {
       setCreating(false);
     }
@@ -155,7 +170,7 @@ export default function AppsPage() {
       await updateWorkflowApp(app.id, { is_enabled: !app.is_enabled });
       await load();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "更新应用状态失败");
+      setError(err instanceof ApiError ? err.message : "更新智能体状态失败");
     } finally {
       setBusyId(null);
     }
@@ -172,13 +187,13 @@ export default function AppsPage() {
               <LayoutGrid className="h-6 w-6" />
             </span>
             <h1 className="text-2xl font-bold leading-tight tracking-tight text-brand-800 dark:text-brand-200">
-              应用
+              智能体
             </h1>
           </div>
           <div className="mt-4">
             <span className="flex w-full items-center justify-center gap-2 rounded-full border border-brand-200/60 bg-white/70 px-4 py-1.5 text-xs font-medium tracking-wide text-slate-500 shadow-sm dark:border-brand-500/30 dark:bg-white/10 dark:text-stone-400">
               <Sparkles className="h-3.5 w-3.5 shrink-0 text-brand-500 dark:text-brand-400" aria-hidden />
-              把已发布的工作流变成独立应用：版本固定、可单独分享
+              把已发布的工作流变成独立智能体：版本固定、可单独分享
             </span>
           </div>
         </div>
@@ -188,7 +203,7 @@ export default function AppsPage() {
             onClick={() => void openCreate()}
             className="h-10 shrink-0 px-4"
           >
-            <Plus className="mr-1.5 h-4 w-4" /> 创建应用
+            <Plus className="mr-1.5 h-4 w-4" /> 创建智能体
           </Button>
         )}
       </div>
@@ -210,11 +225,11 @@ export default function AppsPage() {
             <LayoutGrid className="h-7 w-7 text-brand-600 dark:text-brand-300" />
           </div>
           <p className="text-sm font-medium text-slate-700 dark:text-stone-200">
-            还没有可用的应用。
+            还没有可用的智能体。
           </p>
           {canManage && (
             <p className="mt-1 text-xs text-slate-400 dark:text-stone-500">
-              先发布一个工作流，再创建一个应用。
+              先发布一个工作流，再创建一个智能体。
             </p>
           )}
         </div>
@@ -247,7 +262,7 @@ export default function AppsPage() {
                     }`}
                     title={app.description || undefined}
                   >
-                    {app.description || "未填写应用说明"}
+                    {app.description || "未填写智能体说明"}
                   </span>
                   {workflowNameOf(app) ? (
                     <span
@@ -323,9 +338,9 @@ export default function AppsPage() {
           <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-900/35 backdrop-blur-[2px]" />
           <DialogContent>
             <DialogHeader>
-              <DialogTitle>创建应用</DialogTitle>
+              <DialogTitle>创建智能体</DialogTitle>
               <DialogDescription>
-                应用会固定当前已发布版本，编辑工作流不会影响它；发布新版本后可手动同步。
+                智能体会固定当前已发布版本，编辑工作流不会影响它；发布新版本后可手动同步。
               </DialogDescription>
             </DialogHeader>
             <div className="space-y-3">
@@ -339,7 +354,7 @@ export default function AppsPage() {
                   className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-brand-400 dark:border-white/10 dark:bg-white/5"
                 >
                   <option value="">请选择工作流</option>
-                  {published.map((wf) => (
+                  {availablePublished.map((wf) => (
                     <option key={wf.id} value={String(wf.id)}>
                       {wf.name}（v{wf.version}）
                     </option>
@@ -350,10 +365,17 @@ export default function AppsPage() {
                     还没有已发布的工作流，请先在编辑器中发布。
                   </p>
                 )}
+                {workflows !== null &&
+                  published.length > 0 &&
+                  availablePublished.length === 0 && (
+                    <p className="mt-1 text-xs text-slate-500 dark:text-stone-400">
+                      已发布的工作流都已创建过智能体，每个工作流只能创建一个。
+                    </p>
+                  )}
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-stone-300">
-                  应用名称 <span className="text-slate-400">（可选）</span>
+                  智能体名称 <span className="text-slate-400">（可选）</span>
                 </label>
                 <input
                   value={appName}
@@ -364,14 +386,14 @@ export default function AppsPage() {
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-stone-300">
-                  应用说明 <span className="text-slate-400">（可选）</span>
+                  智能体说明 <span className="text-slate-400">（可选）</span>
                 </label>
                 <textarea
                   rows={3}
                   maxLength={200}
                   value={appDescription}
                   onChange={(e) => setAppDescription(e.target.value)}
-                  placeholder="一句话说明这个应用解决什么问题，例如：把客户反馈整理成工单摘要"
+                  placeholder="一句话说明这个智能体解决什么问题，例如：把客户反馈整理成工单摘要"
                   className="w-full resize-none rounded-xl border border-slate-200 px-3 py-2 text-sm leading-6 outline-none focus:border-brand-400 dark:border-white/10 dark:bg-white/5"
                 />
               </div>
@@ -399,7 +421,10 @@ export default function AppsPage() {
         onOpenChange={(next) => {
           if (!next) setShareApp(null);
         }}
-        onChanged={load}
+        onChanged={(updated?: WorkflowApp) => {
+          if (updated) setShareApp(updated);
+          return load();
+        }}
       />
     </div>
   );

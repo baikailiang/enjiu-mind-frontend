@@ -9,6 +9,13 @@ export interface WorkflowAppInputField {
   description?: string | null;
 }
 
+export interface WorkflowAppFloatPosition {
+  side: "left" | "right";
+  offsetX: number;
+  vside: "top" | "bottom";
+  offsetY: number;
+}
+
 export interface WorkflowApp {
   id: number;
   name: string;
@@ -21,7 +28,7 @@ export interface WorkflowApp {
   is_enabled: boolean;
   access_mode: string;
   inputs: WorkflowAppInputField[];
-  /** 同时开启「输出给最终用户」和「流式输出」的 LLM 节点 */
+  /** 可做真流式输出的最终节点 */
   stream_nodes?: { id: string; title: string }[];
   created_at: string;
   workflow_id?: number;
@@ -36,6 +43,36 @@ export interface WorkflowApp {
   run_as_user_id?: number | null;
   /** 每日运行上限；0 = 不限制 */
   daily_run_limit?: number;
+  /** 分享页/嵌入页展示设置 */
+  prologue?: string;
+  theme_color?: string;
+  logo_url?: string;
+  background_url?: string;
+  user_avatar_url?: string;
+  assistant_avatar_url?: string;
+  disclaimer_text?: string;
+  show_source?: boolean;
+  show_history?: boolean;
+  show_reasoning?: boolean;
+  /** 头部标题字体颜色，空 = 跟随主题 */
+  header_text_color?: string;
+  /** 分享页固定文案语言 */
+  locale?: "zh-CN" | "en-US";
+  show_user_avatar?: boolean;
+  show_assistant_avatar?: boolean;
+  float_icon_url?: string;
+  float_position?: WorkflowAppFloatPosition;
+  float_draggable?: boolean;
+  show_execution_detail?: boolean;
+  guide_image_url?: string;
+  show_guide_image?: boolean;
+  allow_share_conversation?: boolean;
+  requires_access_code?: boolean;
+  client_daily_limit?: number;
+  /** 管理员可见 */
+  access_code?: string | null;
+  whitelist_enabled?: boolean;
+  whitelist?: string[];
 }
 
 export interface WorkflowAppToken {
@@ -60,6 +97,22 @@ export interface WorkflowAppRunSummary {
   created_at: string;
 }
 
+export interface WorkflowAppKnowledgeSource {
+  node_id?: string;
+  title?: string;
+  kb_id?: number | null;
+  filename?: string;
+  score?: number | null;
+  content: string;
+}
+
+export interface WorkflowAppExecutionStep {
+  title: string;
+  node_type: string;
+  status: string;
+  elapsed_ms: number;
+}
+
 export interface WorkflowAppRunResult {
   run_id: number;
   status: string;
@@ -70,6 +123,13 @@ export interface WorkflowAppRunResult {
   error_message?: string | null;
   error_node_id?: string | null;
   created_at: string;
+  /** 公开会话的稳定记录 ID（重新生成时回传） */
+  record_id?: string | null;
+  /** 知识来源与思考过程 */
+  knowledge_sources?: WorkflowAppKnowledgeSource[];
+  reasoning_content?: string;
+  /** 执行详情（应用开启后返回） */
+  execution_steps?: WorkflowAppExecutionStep[];
 }
 
 export interface WorkflowAppInputAsset {
@@ -80,6 +140,27 @@ export interface WorkflowAppInputAsset {
   size: number;
   ref: string;
   expires_at: string;
+}
+
+/** 我在某个应用里的长期记忆（只包含注入提示词时用到的字段）。 */
+export interface WorkflowAppMemory {
+  id: string;
+  content: string;
+  type: string;
+  type_label: string;
+  scope: string;
+  task_id: string;
+  entity: string;
+  confidence: number | null;
+  /** 置信度偏低：下一轮对话里会以「待确认」使用 */
+  uncertain: boolean;
+  /** 生命周期状态；管理页只返回生效中的记忆 */
+  status: string;
+  /** 同槽位知识类记忆并存且尚未确认采用哪条 */
+  conflict: boolean;
+  revision: number;
+  source: string;
+  created_at: string | null;
 }
 
 export interface WorkflowAppDingTalkChannel {
@@ -174,4 +255,45 @@ export interface WorkflowAppChannel {
   enabled: boolean;
   status: string;
   detail: string;
+}
+
+export interface WorkflowAppAsset {
+  purpose: string;
+  url: string;
+  content_type: string;
+  size: number;
+}
+
+export interface WorkflowAppShare {
+  share_url: string;
+  share_token: string;
+  expires_at?: string | null;
+}
+
+/** 只读分享页读取到的会话内容（分享链接本身就是凭据）。 */
+export interface SharedConversation {
+  app: {
+    name: string;
+    description: string;
+    icon: string;
+    logo_url: string;
+    theme_color: string;
+    header_text_color: string;
+    background_url: string;
+    user_avatar_url: string;
+    assistant_avatar_url: string;
+    disclaimer_text: string;
+    locale: string;
+  };
+  messages: {
+    role: "user" | "assistant";
+    content: string;
+    record_id?: string;
+    status?: string;
+    created_at?: string;
+    reasoning_content?: string;
+    knowledge_sources?: WorkflowAppKnowledgeSource[];
+    execution_steps?: WorkflowAppExecutionStep[];
+  }[];
+  expires_at?: string | null;
 }

@@ -7,7 +7,6 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  FileSearch,
   FileText,
   Loader2,
   Network,
@@ -231,7 +230,7 @@ function classifyFailure(message: string): {title: string; hint: string} {
 }
 
 /**
- * 运行中任务的平滑进度显示。
+ * 处理中任务的平滑进度显示。
  *
  * 后端只在阶段边界上报（10→15→35→…跳变），两次上报之间前端做本地插值，
  * 让数字与进度条连续增长：
@@ -239,6 +238,9 @@ function classifyFailure(message: string): {title: string; hint: string} {
  * - 追平后向「目标 +18、封顶 95」的软上限缓慢爬行（每秒约 3% 差距），
  *   服务端长时间不更新就停在软上限等待——绝不虚报到 100；
  * - 服务端目标回退（任务重试）时立即贴回真实值。
+ *
+ * 只对 processing 生效：pending 任务还没被 worker 领取，真实进度就是 0，
+ * 不能给它插值，否则会出现「排队中但百分比自己在涨」。
  */
 function useSmoothProgress(task: ImportTask): number {
   const target = Math.max(0, Math.min(100, task.progress));
@@ -250,7 +252,7 @@ function useSmoothProgress(task: ImportTask): number {
   }, [target]);
 
   useEffect(() => {
-    if (!isImportTaskRunning(task.status)) return;
+    if (task.status !== "processing") return;
     const timer = setInterval(() => {
       setDisplayed((prev) => {
         if (prev < target) {
@@ -266,8 +268,8 @@ function useSmoothProgress(task: ImportTask): number {
     return () => clearInterval(timer);
   }, [target, task.status]);
 
-  // 已结束的任务直接显示真实值
-  return isImportTaskRunning(task.status) ? displayed : target;
+  // 已结束或尚未开始的任务直接显示真实值
+  return task.status === "processing" ? displayed : target;
 }
 
 function StatusCell({ task }: { task: ImportTask }) {
@@ -563,9 +565,8 @@ export function ImportTaskList({
             </span>
 
             {/* 操作列：统一 28px 图标按钮组（icon-only 杜绝窄列折行）。
-                三个动作同一几何语言、各自带语义色软底——知识解读 amber /
-                详情 brand / 删除 red，视觉分量一致；按压有缩放反馈，
-                按钮语义由 aria-label + Tooltip 承载。 */}
+                知识解读 amber / 删除 red，各自带语义色软底；按压有缩放反馈，
+                按钮语义由 aria-label + Tooltip 承载。点击行本身打开解析结果。 */}
             <div className="flex items-center justify-end gap-1">
               <TooltipProvider delayDuration={200}>
                 {/* 只要导入成功就给入口：知识总结 / 图解 / 导图是按需生成的，
@@ -586,24 +587,6 @@ export function ImportTaskList({
                       </button>
                     </TooltipTrigger>
                     <TooltipContent side="top">知识解读</TooltipContent>
-                  </Tooltip>
-                )}
-                {!isImportTaskRunning(task.status) && (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <button
-                        type="button"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          setDetailTask(task);
-                        }}
-                        aria-label={`查看 ${task.filename} 的解析结果`}
-                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-brand-50 text-brand-600 transition-all duration-150 hover:bg-brand-100 active:scale-[0.92] dark:bg-brand-500/15 dark:text-brand-300 dark:hover:bg-brand-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400"
-                      >
-                        <FileSearch className="h-4 w-4" aria-hidden />
-                      </button>
-                    </TooltipTrigger>
-                    <TooltipContent side="top">解析结果</TooltipContent>
                   </Tooltip>
                 )}
                 {/* 删除导入记录：内容写动作，只读成员不显示（后端同样判定，

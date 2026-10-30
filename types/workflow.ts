@@ -163,15 +163,9 @@ export interface LlmData {
   max_tokens?: number;
   timeout?: number;
   stream?: boolean;
-  /** 把生成内容实时推送给最终用户（answer 通道）。只有 LLM 节点做得到真流式：
-   *  answer / end 节点都在上游跑完之后才执行，只能切块「假装」逐字。
-   *  新建节点默认 **true**（见 constants.tsx 的 llm defaultData）；历史节点没这个字段时按 false 处理。 */
-  reply_to_user?: boolean;
-  /** 是否把同一会话的历史注入这个 LLM 节点（默认关闭）。
-   *  只对已发布应用/渠道的会话生效；同一工作流的多个 LLM 节点可分别开关。 */
-  use_conversation_history?: boolean;
-  /** 携带最近多少轮（一轮 = 用户 + 助手），1–20，默认 6。 */
-  history_turns?: number;
+  /** 分支的最终结果节点。条件分支里每个分支标记一个；公开 API 会在运行时
+   *  自动选择实际执行到的那个，调用方无需传 stream_node_id。 */
+  is_result?: boolean;
   /** 图片输入：每项是图片地址，支持 `{{#节点.变量#}}` 引用。
    *  后端统一取字节后以 base64 内联发送（最多 4 张，单张 ≤10MB），
    *  并把 /api/v1 的百炼端点自动改写成 compatible-mode（原生端点不吃 content 数组）。 */
@@ -541,6 +535,33 @@ export interface WorkflowListResponse {
   total: number;
   page: number;
   size: number;
+}
+
+export interface MaxKBMigrationIssue {
+  level: "error" | "warning" | "info";
+  code: string;
+  message: string;
+  node_id?: string;
+}
+
+export interface MaxKBMigrationSummary {
+  source_app_id?: string;
+  source_name?: string;
+  node_count?: number;
+  edge_count?: number;
+  node_types?: Record<string, number>;
+  final_node_count?: number;
+  needs_model?: number;
+  needs_kb?: number;
+}
+
+export interface MaxKBMigrationPreview {
+  name: string;
+  description: string;
+  icon: string;
+  graph_dsl: GraphDSL;
+  issues: MaxKBMigrationIssue[];
+  summary: MaxKBMigrationSummary;
 }
 
 /** 版本快照里的一个节点（列表展示用，不含完整配置） */

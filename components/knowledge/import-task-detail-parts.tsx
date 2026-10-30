@@ -143,6 +143,46 @@ export interface StatItem {
 
 /** 概览指标条：横向三格、竖线分隔，和知识库页顶部的概览区同一套语言 */
 export function StatStrip({ items }: { items: StatItem[] }) {
+  // 只有两项时（文档/音频：分块 + 耗时）不再套三列网格，改成两张等宽横卡，
+  // 避免第三列空着、数字挤在左边。
+  if (items.length === 2) {
+    return (
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        {items.map((item) => (
+          <div
+            key={item.label}
+            className="flex items-center justify-between gap-4 rounded-xl border border-brand-100/70 bg-white/50 px-4 py-3.5 dark:border-brand-500/20 dark:bg-white/5"
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span
+                className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-lg", item.tone)}
+                aria-hidden
+              >
+                {item.icon}
+              </span>
+              <div className="min-w-0">
+                <p className="truncate text-xs text-slate-500 dark:text-stone-400">
+                  {item.label}
+                </p>
+                <p
+                  className={cn(
+                    "mt-0.5 truncate text-[11px]",
+                    item.hint ? "text-slate-400 dark:text-stone-500" : "text-transparent",
+                  )}
+                >
+                  {item.hint ?? "·"}
+                </p>
+              </div>
+            </div>
+            <span className="shrink-0 text-2xl font-semibold leading-none tracking-tight tabular-nums text-brand-800 dark:text-brand-200">
+              {item.value}
+            </span>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
   return (
     <div className="grid grid-cols-1 divide-y divide-brand-100/70 sm:grid-cols-3 sm:divide-x sm:divide-y-0 overflow-hidden rounded-xl border border-brand-100/70 bg-white/50 dark:divide-brand-500/20 dark:border-brand-500/20 dark:bg-white/5">
       {items.map((item) => (

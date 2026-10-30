@@ -199,6 +199,10 @@ export function SvgDiagramView({ code, className }: { code: string; className?: 
   const [copied, setCopied] = useState(false);
   /** 上一次成功的渲染结果：半成品解析失败时留着它，图才不会闪 */
   const lastGoodRef = useRef("");
+  /** 注入后的 SVG 容器：用于逐元素做渐进揭示 */
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  /** 已经揭示过的元素个数；流式更新后只给新增元素做入场动画 */
+  const revealedCountRef = useRef(0);
   /** 首帧之前不渲染——和 MermaidView 一样防抖，增量很密 */
   const timerId = useId().replace(/:/g, "");
 
@@ -227,6 +231,91 @@ export function SvgDiagramView({ code, className }: { code: string; className?: 
     };
   }, [code, timerId]);
 
+  // 渐进式揭示：内容可能一瞬间到齐，视觉上仍按元素顺序逐批出现。
+  // 只给「本次新增」的元素做动画；已经显示过的元素（流式更新/重渲染）
+  // 直接保持可见，避免整张图反复闪。
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    if (!svg) {
+      revealedCountRef.current = 0;
+      return;
+    }
+
+    const elements = Array.from(
+      host.querySelectorAll<SVGElement>(
+        "rect, text, path, line, circle, ellipse, polygon, polyline",
+      ),
+    ).filter((el) => !el.closest("defs, marker, style, title, desc"));
+
+    const revealInstant = (el: SVGElement) => {
+      el.getAnimations().forEach((animation) => animation.cancel());
+      el.style.opacity = "1";
+      el.style.filter = "none";
+      el.style.strokeDashoffset = "0";
+    };
+
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reducedMotion) {
+      elements.forEach(revealInstant);
+      revealedCountRef.current = elements.length;
+      return;
+    }
+
+    const start = Math.min(revealedCountRef.current, elements.length);
+    elements.slice(0, start).forEach(revealInstant);
+    const fresh = elements.slice(start);
+    if (!fresh.length) return;
+
+    // 元素少时慢一点、元素多时压缩间隔；整张图控制在约 1.4 秒内。
+    const stagger = Math.min(110, 1400 / Math.max(1, elements.length));
+    fresh.forEach((el, index) => {
+      if (typeof el.animate !== "function") return;
+      const delay = index * stagger;
+      const tag = el.tagName.toLowerCase();
+      const geometry = el as SVGGeometryElement;
+      const isLine =
+        (tag === "path" || tag === "line" || tag === "polyline" || tag === "polygon") &&
+        typeof geometry.getTotalLength === "function";
+
+      if (isLine) {
+        const length = Math.max(1, geometry.getTotalLength());
+        el.style.strokeDasharray = `${length}`;
+        el.style.strokeDashoffset = `${length}`;
+        el.animate(
+          [
+            { strokeDashoffset: length, opacity: 0.2 },
+            { strokeDashoffset: 0, opacity: 1 },
+          ],
+          {
+            duration: 320,
+            delay,
+            easing: "ease-out",
+            fill: "both",
+          },
+        );
+        return;
+      }
+
+      el.animate(
+        [
+          { opacity: 0, filter: "blur(2px)" },
+          { opacity: 1, filter: "blur(0px)" },
+        ],
+        {
+          duration: 260,
+          delay,
+          easing: "cubic-bezier(0.22, 0.7, 0.3, 1)",
+          fill: "both",
+        },
+      );
+    });
+
+    revealedCountRef.current = elements.length;
+  }, [svg]);
+
   async function handleCopy() {
     try {
       await navigator.clipboard.writeText(code);
@@ -242,7 +331,7 @@ export function SvgDiagramView({ code, className }: { code: string; className?: 
       <div className="svg-diagram-host overflow-x-auto rounded-xl border border-brand-100/70 bg-white/60 p-4 dark:border-white/10 dark:bg-white/5">
         {svg ? (
           // 消毒后的合法 XML（白名单标签+属性），注入是安全的
-          <div dangerouslySetInnerHTML={{ __html: svg }} />
+          <div ref={hostRef} dangerouslySetInnerHTML={{ __html: svg }} />
         ) : error ? (
           <p className="flex items-center justify-center gap-2 py-6 text-sm text-amber-700 dark:text-amber-300">
             <AlertCircle className="h-4 w-4 shrink-0" aria-hidden />

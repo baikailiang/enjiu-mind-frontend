@@ -466,44 +466,16 @@ export function LlmPanel({ data, onChange, sources }: PanelProps) {
           label="流式输出"
           tip="边生成边逐字返回。关闭后一次性返回完整文本；API 阻塞运行始终一次性返回，与此开关无关。"
         />
-        {/* 「输出给最终用户」：把生成内容推到 answer 通道。
-            只有 LLM 节点做得到**真**流式 —— answer / end 节点都在上游跑完之后才执行，
-            手里只有完整文本，只能切块「假装」逐字。 */}
+        {/* 「最终结果」：LLM 是唯一能拿到模型真实 token 流的节点，因此用户可见的
+            流式内容只能从这里出。condition 分支各自标记一个，公开 API 自动跟随分支。 */}
         <SwitchRow
-          checked={d.reply_to_user === true}
-          onChange={(reply_to_user) => onChange({ reply_to_user })}
-          label="输出给最终用户"
-          tip="把生成内容实时推给最终用户。与「流式输出」同时开启才逐字，否则一次性推送整段。"
+          checked={d.is_result === true}
+          onChange={(is_result) => onChange({ is_result })}
+          label="作为最终结果"
         />
-      </div>
-      </Section>
-      <Section title="会话上下文">
-      <div className="space-y-3">
-        <SwitchRow
-          checked={d.use_conversation_history === true}
-          onChange={(use_conversation_history) =>
-            onChange({ use_conversation_history })
-          }
-          label="使用会话上下文"
-          tip="仅对已发布应用的同一会话生效。开启后该节点会携带最近几轮用户/助手消息；同一工作流的多个 LLM 节点可分别设置。"
-        />
-        {d.use_conversation_history === true && (
-          <div>
-            <Label>携带轮数</Label>
-            <TextInput
-              type="number"
-              value={String(d.history_turns ?? 6)}
-              onChange={(v) =>
-                onChange({
-                  history_turns: Math.max(1, Math.min(20, Number(v) || 6)),
-                })
-              }
-            />
-            <p className="mt-1 text-xs text-slate-400 dark:text-stone-500">
-              最近 1–20 轮，默认 6 轮。
-            </p>
-          </div>
-        )}
+        <p className="text-xs leading-5 text-slate-400 dark:text-stone-500">
+          发布为应用或渠道会话时，所有 LLM 节点默认携带最近几轮历史，无需额外配置。
+        </p>
       </div>
       </Section>
       <ContinueOnError data={data} onChange={onChange} />

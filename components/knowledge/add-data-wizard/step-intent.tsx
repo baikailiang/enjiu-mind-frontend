@@ -656,9 +656,6 @@ export function StepIntent({ control, setValue }: StepIntentProps) {
             {chip.count > 1 ? ` × ${chip.count}` : ""}
           </span>
         ))}
-        <span className="ml-auto text-xs text-slate-400 dark:text-stone-500">
-          下方配置项已按上传内容自动匹配
-        </span>
       </div>
 
       <AnimatePresence initial={false}>
@@ -689,7 +686,7 @@ export function StepIntent({ control, setValue }: StepIntentProps) {
                       视觉理解
                     </h3>
                     <span className="rounded-full bg-brand-50 px-2 py-0.5 text-[11px] font-medium text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">
-                      文档 · 图片
+                      图片
                     </span>
                   </div>
                   <p className="mt-0.5 text-xs text-slate-500 dark:text-stone-400">
@@ -706,9 +703,7 @@ export function StepIntent({ control, setValue }: StepIntentProps) {
                     启用深度识图
                   </Label>
                   <TooltipInfo
-                    /* 一行说明，压到 320px 里会折行；放开宽度并禁止换行 */
-                    contentClassName="max-w-none whitespace-nowrap"
-                    text="开启后按量计费：每张配图都会按勾选的方式调一次多模态接口"
+                    text="开启后按量计费：上传内容中有图片时，每张图片都会按勾选的方式调用一次多模态模型；没有图片则不会调用。"
                   />
                   <Switch
                     id="vision-enabled"
@@ -1104,7 +1099,7 @@ export function StepIntent({ control, setValue }: StepIntentProps) {
                   </span>
                 </div>
                 <p className="mt-0.5 text-xs text-slate-500 dark:text-stone-400">
-                  抽取实体与关系，构建可关联的知识网络
+                  抽取实体与关系，构建知识网络
                 </p>
               </div>
               <Switch
@@ -1184,7 +1179,7 @@ export function StepIntent({ control, setValue }: StepIntentProps) {
                   </span>
                 </div>
                 <p className="mt-0.5 text-xs text-slate-500 dark:text-stone-400">
-                  为整份材料生成结构化的内容摘要
+                  为每个文件生成结构化的知识概览
                 </p>
               </div>
               <Switch

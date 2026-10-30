@@ -82,13 +82,9 @@ export const NODE_TYPE_LIST: NodeTypeMeta[] = [
       temperature: 0.7,
       max_tokens: 1024,
       stream: true,
-      // 默认开：这个开关就是把模型生成内容推给「最终用户」的通道（answer / 流式）。
-      // 工作流基本都是给人用的，默认打开更符合预期；不需要的（纯内部处理链）手动关掉即可。
-      reply_to_user: true,
-      // 会话上下文默认关闭：同一工作流可能有多 LLM 节点，自动注入会干扰
-      // 分类/抽取类节点；需要多轮记忆的节点由用户显式开启。
-      use_conversation_history: false,
-      history_turns: 6,
+      // 分支工作流里由用户把每个分支的收尾节点标记为「最终结果」；
+      // 默认关闭，避免同一分支的中间 LLM 和收尾 LLM 都被当成输出节点。
+      is_result: false,
       timeout: 120,
     }),
   },

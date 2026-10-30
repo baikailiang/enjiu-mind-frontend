@@ -139,7 +139,8 @@ export function rejectionReason(name: string): string | null {
 export function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
 export function generateFileId(): string {
@@ -148,8 +149,8 @@ export function generateFileId(): string {
 
 export const MAX_FILE_SIZES: Record<FileType, number> = {
   image: 10 * 1024 * 1024,
-  video: 500 * 1024 * 1024,
-  audio: 100 * 1024 * 1024,
+  video: 1024 * 1024 * 1024,
+  audio: 300 * 1024 * 1024,
   pdf: 100 * 1024 * 1024,
   word: 100 * 1024 * 1024,
   ppt: 100 * 1024 * 1024,

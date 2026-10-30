@@ -93,4 +93,13 @@ describe("step-intent · 知识图谱与知识概览的可见性", () => {
     );
     expect(text).toContain("知识图谱");
   });
+
+  it("解析策略文案：已移除自动匹配提示，图谱/概览使用新表述", async () => {
+    const text = await renderStep([file("image", "a.png")], "");
+    expect(text).not.toContain("下方配置项已按上传内容自动匹配");
+    expect(text).not.toContain("构建可关联的知识网络");
+    expect(text).not.toContain("为整份材料生成结构化的内容摘要");
+    expect(text).toContain("构建知识网络");
+    expect(text).toContain("为每个文件生成结构化的知识概览");
+  });
 });

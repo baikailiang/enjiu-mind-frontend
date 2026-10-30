@@ -117,10 +117,8 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
   const [icon, setIcon] = useState<KnowledgeBaseIcon | null>(null);
   const [embeddingModelId, setEmbeddingModelId] = useState<number | null>(null);
   const [embeddingModels, setEmbeddingModels] = useState<AiModel[]>([]);
-  // 可见范围：以前只有「导入向导」能设，知识库本身没有入口 —— 于是界面上建出来的库
-  // 全是「全校公开」，用户没有任何办法控制"谁能访问这个库"。这里补上库级入口。
-  // 空串 = **还没选**（建库时必选，见 handleSubmit 的校验）；编辑态是只读回显，一定有值。
-  const [visibility, setVisibility] = useState<string>("");
+  // 可见范围：新建时默认「全校公开」，编辑态只读回显库里的当前值。
+  const [visibility, setVisibility] = useState<string>(VISIBILITY_PUBLIC);
   const [visibilityScopeId, setVisibilityScopeId] = useState<number | null>(null);
   const [visibilityScopeType, setVisibilityScopeType] = useState<string | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
@@ -146,8 +144,8 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
     setDescription(kb?.description ?? "");
     setIcon(kb?.icon ?? null);
     // 可见范围回填：编辑态按库里存的值显示（存量数据 visibility 为 null 时按「全校公开」
-    // 显示，与后端判定一致）；**新建态留空 = 未选择**，必须用户自己挑一个再提交。
-    setVisibility(kb ? (kb.visibility ?? VISIBILITY_PUBLIC) : "");
+    // 显示，与后端判定一致）；新建态默认「全校公开」。
+    setVisibility(kb ? (kb.visibility ?? VISIBILITY_PUBLIC) : VISIBILITY_PUBLIC);
     setVisibilityScopeId(kb?.scope_id ?? null);
     setVisibilityScopeType(kb?.scope_type ?? undefined);
     setEmbeddingModelId(null);
@@ -240,9 +238,7 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
       );
       return;
     }
-    // 可见范围**新建和编辑都必选**：没有默认值（以前默认「全校公开」，用户不碰就建出
-    // 一个全校可见的库）。这里挡一道，必须主动挑一个再提交。编辑态虽是只读回显、回填后
-    // 必定有值，但仍统一校验，确保「必选」在两种模式下语义一致。
+    // 可见范围统一校验：新建默认「全校公开」，编辑态是只读回显，回填后必定有值。
     if (!visibility) {
       setError("请选择可见范围");
       return;
@@ -551,10 +547,6 @@ function KbFormDialog({ kb, open, onOpenChange, onSaved }: KbFormDialogProps) {
                 ))}
               </SelectContent>
             </Select>
-            <p className="pt-1.5 text-xs leading-relaxed text-slate-400 dark:text-stone-500">
-              候选为模型中心登记的向量模型，其中标了默认的那个是预选项；标「平台共享」的是
-              全平台共用的模型。
-            </p>
           </div>
 
           {error && <p className="text-xs text-red-500 dark:text-red-400">{error}</p>}

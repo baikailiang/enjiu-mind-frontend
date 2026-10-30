@@ -45,7 +45,7 @@ const LLM_METADATA = {
   model: "qwen-plus",
   provider: "qwen",
   stream: true,
-  reply_to_user: false,
+  is_result: false,
   temperature: 0.7,
 };
 
@@ -131,12 +131,12 @@ describe("执行元数据展示块：其它节点（摘要 + 中文键值 + 原�
     expect(t).toContain("TopK 5");
   });
 
-  it("LLM：摘要说明模型/温度/流式/是否推给用户", () => {
+  it("LLM：摘要说明模型/温度/流式/是否最终结果", () => {
     const t = renderMeta("llm", LLM_METADATA);
     expect(t).toContain("模型 qwen-plus");
     expect(t).toContain("温度 0.7");
     expect(t).toContain("流式 是");
-    expect(t).toContain("推给用户 否");
+    expect(t).toContain("最终结果 否");
   });
 
   it("布尔值显示成「是/否」", () => {

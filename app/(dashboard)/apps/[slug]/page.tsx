@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowLeft, CheckCircle2, Loader2, Play, Upload, XCircle } from "lucide-react";
+import { ArrowLeft, Brain, CheckCircle2, Loader2, Play, Upload, XCircle } from "lucide-react";
 
 import {
   ApiError,
@@ -15,6 +15,7 @@ import {
 } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { IconTile } from "@/components/ui/icon-tile";
+import { MemoryDialog } from "@/components/workflow-app/memory-dialog";
 import type {
   WorkflowApp,
   WorkflowAppInputAsset,
@@ -92,6 +93,7 @@ export default function WorkflowAppPage() {
   const [error, setError] = useState("");
   const [result, setResult] = useState<WorkflowAppRunResult | null>(null);
   const [conversationId, setConversationId] = useState("");
+  const [memoryOpen, setMemoryOpen] = useState(false);
 
   useEffect(() => {
     if (!app?.slug) return;
@@ -119,7 +121,7 @@ export default function WorkflowAppPage() {
       })
       .catch((err) => {
         if (!cancelled) {
-          setError(err instanceof ApiError ? err.message : "应用不存在或加载失败");
+          setError(err instanceof ApiError ? err.message : "智能体不存在或加载失败");
         }
       });
     return () => {
@@ -253,7 +255,7 @@ export default function WorkflowAppPage() {
   if (!app && !error) {
     return (
       <div className="flex h-[70vh] items-center justify-center text-sm text-slate-400 dark:text-stone-500">
-        <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 加载应用…
+        <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 加载智能体…
       </div>
     );
   }
@@ -263,14 +265,14 @@ export default function WorkflowAppPage() {
       {/* 页头：返回 + 图标 + 标题/说明，右侧放状态胶囊 —— 与知识库详情页同一套「返回 + 标题」排法 */}
       <div className="flex flex-wrap items-start gap-3 sm:gap-4">
         <Button asChild variant="outline" size="sm" className="mt-0.5 h-9 w-9 shrink-0 px-0">
-          <Link href="/apps" aria-label="返回应用列表">
+          <Link href="/apps" aria-label="返回智能体列表">
             <ArrowLeft className="h-4 w-4" />
           </Link>
         </Button>
         {app ? <IconTile icon={app.icon} name={app.name} /> : null}
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-xl font-bold text-brand-800 dark:text-brand-200">
-            {app?.name ?? "应用"}
+            {app?.name ?? "智能体"}
           </h1>
           <p className="mt-1 line-clamp-2 text-sm leading-6 text-slate-500 dark:text-stone-400">
             {app?.description || (app ? "填写下方输入后即可运行。" : "")}
@@ -278,6 +280,15 @@ export default function WorkflowAppPage() {
         </div>
         {app && (
           <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setMemoryOpen(true)}
+            >
+              <Brain className="mr-1.5 h-4 w-4" aria-hidden />
+              我的记忆
+            </Button>
             {!app.is_enabled && (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-700 ring-1 ring-inset ring-amber-200/90 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-500/30">
                 <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
@@ -379,7 +390,7 @@ export default function WorkflowAppPage() {
                   </div>
                 ))}
                 {app.inputs.length === 0 && (
-                  <p className="text-sm text-slate-400 dark:text-stone-500">这个应用不需要输入。</p>
+                  <p className="text-sm text-slate-400 dark:text-stone-500">这个智能体不需要输入。</p>
                 )}
               </div>
 
@@ -396,6 +407,7 @@ export default function WorkflowAppPage() {
                     variant="outline"
                     disabled={running || Boolean(uploading)}
                     onClick={startNewConversation}
+                    title="只开启新的短期对话，长期记忆不会清空"
                   >
                     新对话
                   </Button>
@@ -417,7 +429,7 @@ export default function WorkflowAppPage() {
 
             <aside className="lg:sticky lg:top-6 lg:self-start">
               <div className="glass-panel p-4 sm:p-5">
-                <h2 className="text-xs font-semibold text-slate-400 dark:text-stone-500">应用信息</h2>
+                <h2 className="text-xs font-semibold text-slate-400 dark:text-stone-500">智能体信息</h2>
                 <dl className="mt-3 space-y-3">
                   {sourceWorkflow && (
                     <InfoRow label="来源工作流" value={sourceWorkflow} tone="strong" />
@@ -477,6 +489,14 @@ export default function WorkflowAppPage() {
             </section>
           )}
         </>
+      )}
+
+      {app && (
+        <MemoryDialog
+          appId={app.id}
+          open={memoryOpen}
+          onOpenChange={setMemoryOpen}
+        />
       )}
     </div>
   );

@@ -242,7 +242,7 @@ const META_LABELS: Record<string, string> = {
   model: "模型",
   provider: "服务商",
   stream: "流式输出",
-  reply_to_user: "推送给最终用户",
+  is_result: "最终结果",
   temperature: "温度",
   system_prompt: "系统提示词",
   prompt: "提示词",
@@ -426,7 +426,7 @@ function nodeSummary(nodeType: string, flat: Record<string, unknown>): ReactNode
     case "llm":
       return (
         <span>
-          模型 <b>{s("model") || "—"}</b> · 温度 {s("temperature") || "—"} · 流式 {b("stream")} · 推给用户 {b("reply_to_user")}
+          模型 <b>{s("model") || "—"}</b> · 温度 {s("temperature") || "—"} · 流式 {b("stream")} · 最终结果 {b("is_result")}
         </span>
       );
     case "question_classifier":
@@ -657,7 +657,20 @@ function DetailDrawer({ nodeId, onClose }: { nodeId: string; onClose: () => void
         )}
         {tab === "outputs" && (
           state?.outputs && Object.keys(state.outputs).length > 0 ? (
-            <PrettyJson data={state.outputs} />
+            <div className="space-y-3">
+              {typeof state.outputs.reasoning_content === "string" &&
+                state.outputs.reasoning_content.trim() && (
+                  <details className="rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2 dark:border-white/10 dark:bg-white/5">
+                    <summary className="cursor-pointer select-none text-xs font-medium text-slate-600 dark:text-stone-300">
+                      思考过程（{state.outputs.reasoning_content.length} 字）
+                    </summary>
+                    <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap break-words text-xs leading-5 text-slate-600 dark:text-stone-300">
+                      {state.outputs.reasoning_content}
+                    </pre>
+                  </details>
+                )}
+              <PrettyJson data={state.outputs} />
+            </div>
           ) : (
             <p className="py-4 text-center text-slate-400 dark:text-stone-500">暂无输出（节点尚未完成）</p>
           )
@@ -970,7 +983,7 @@ export default function DebugPanel({ onRerun }: DebugPanelProps = {}) {
    * 跑完不清空（`stream_text` 只在下次 `startRun` 时重置），所以运行结束后这段就是
    * 「模型回复」，不用再去 JSON 里翻。
    *
-   * 勾了「输出给最终用户」的节点，同一段文本还会经 `answer` 事件出现在下面的
+   * 标了「最终结果」的节点，同一段文本还会经 `answer` 事件出现在下面的
    * 「最终用户看到的回复」里。两处一模一样时这里让位，避免同一条回答显示两遍。
    */
   const streamingModels = useMemo(() => {
@@ -1162,7 +1175,7 @@ export default function DebugPanel({ onRerun }: DebugPanelProps = {}) {
               </p>
               {/* 名字里带「流式」很容易被当成「直接回复」节点，这里点明来源 */}
               <p className="mb-1.5 text-sm text-slate-500 dark:text-stone-400">
-                模型节点勾选「输出给最终用户」后，生成过程中推送给用户的正文
+                模型节点标记「作为最终结果」后，生成过程中推送给用户的正文
               </p>
               <ResultMarkdown text={answerText} size="base" />
             </section>

@@ -13,6 +13,11 @@ const BACKEND_ORIGIN =
 
 const nextConfig = {
   reactStrictMode: true,
+  // Next rewrite 代理默认 30s 超时，会在长文档/长工作流流式输出结束前切断连接。
+  // 后端公开应用的流式硬顶是 30 分钟，这里留 31 分钟，避免代理先于后端超时。
+  experimental: {
+    proxyTimeout: 31 * 60 * 1000,
+  },
   async rewrites() {
     return [
       {

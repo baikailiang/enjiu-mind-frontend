@@ -85,7 +85,7 @@ const MODALITIES: {
     icon: <FileAudio className="h-5 w-5" />,
     types: ["audio"],
     limitType: "audio",
-    ability: "语音转写 · 说话人识别 · 语义寻帧",
+    ability: "语音识别 · 说话人识别 · 语义寻帧",
     accent: "from-violet-500 to-purple-500",
     chip: "bg-violet-50 dark:bg-violet-500/15 text-violet-700 dark:text-violet-400",
   },

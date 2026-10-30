@@ -71,9 +71,14 @@ function maskedValue(channel: GenericChannel, key: string, fallback: string) {
 export function GenericChannelSection({
   appId,
   onChanged,
+  collapsed: controlledCollapsed,
+  onCollapsedChange,
 }: {
   appId: number;
   onChanged?: () => void;
+  /** 由分享页统一控制时传入；不传则沿用组件内部状态 */
+  collapsed?: boolean;
+  onCollapsedChange?: (collapsed: boolean) => void;
 }) {
   const [types, setTypes] = useState<ChannelTypeOption[]>([]);
   const [channels, setChannels] = useState<GenericChannel[]>([]);
@@ -81,7 +86,14 @@ export function GenericChannelSection({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [collapsed, setCollapsed] = useState(false);
+  const [innerCollapsed, setInnerCollapsed] = useState(false);
+  const collapsed = controlledCollapsed ?? innerCollapsed;
+  const setCollapsed = (next: boolean | ((value: boolean) => boolean)) => {
+    const value =
+      typeof next === "function" ? next(collapsed) : next;
+    if (onCollapsedChange) onCollapsedChange(value);
+    else setInnerCollapsed(value);
+  };
 
   const [botId, setBotId] = useState("");
   const [secret, setSecret] = useState("");
@@ -205,7 +217,7 @@ export function GenericChannelSection({
 
   const meta = statusMeta(channel?.status ?? "not_configured");
   const sectionTitle =
-    types.length === 1 ? types[0].display_name : "企业微信（其他渠道）";
+    types.length === 1 ? types[0].display_name : "企业微信";
 
   return (
     <section

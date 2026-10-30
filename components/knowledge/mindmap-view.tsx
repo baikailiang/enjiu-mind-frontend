@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { Loader2, Maximize2, Minimize2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 /**
@@ -81,6 +82,15 @@ ${s} .markmap-link {
   stroke-linecap: round;
   /* 参考图的连线是实的；0.85 在浅色底上发灰 */
   opacity: 0.95;
+}
+${s} .markmap-node {
+  cursor: pointer;
+}
+${s} .markmap-node:active {
+  cursor: grabbing;
+}
+${s} .markmap-foreign {
+  cursor: pointer;
 }
 ${s} .markmap-node > line {
   stroke-width: 2px;
@@ -205,14 +215,29 @@ function decorateNodes(
   });
 }
 
-export function MindmapView({ markdown, className }: { markdown: string; className?: string }) {
+export function MindmapView({
+  markdown,
+  className,
+  visible = true,
+}: {
+  markdown: string;
+  className?: string;
+  /** 页签是否可见：隐藏容器没有宽高，不能在这里初始化 Markmap */
+  visible?: boolean;
+}) {
   const rawId = useId().replace(/[^a-zA-Z0-9-]/g, "");
   const hostRef = useRef<SVGSVGElement | null>(null);
   /** 当前挂着的 markmap 实例：重建前要先销毁，否则会叠加多层 SVG 内容 */
   const mapRef = useRef<{ destroy: () => void; fit: () => void } | null>(null);
   /** 折叠/展开新挂节点的补挂监听：重建整图前要先断开 */
   const decoObserverRef = useRef<MutationObserver | null>(null);
+  /** 已经揭示过的节点 path：Markmap 重建后只给新增节点做入场动画 */
+  const revealedPathsRef = useRef<Set<string>>(new Set());
   const [ready, setReady] = useState(false);
+  const [renderError, setRenderError] = useState<string | null>(null);
+  /** 容器是否有实际宽高：display:none / 弹窗动画期间为 false */
+  const [hasSize, setHasSize] = useState(false);
+  const [retryKey, setRetryKey] = useState(0);
   const [dark, setDark] = useState(false);
   /**
    * 放大显示。
@@ -234,9 +259,35 @@ export function MindmapView({ markdown, className }: { markdown: string; classNa
     return () => observer.disconnect();
   }, []);
 
+  // 容器尺寸监听：三种产物面板始终挂载，非活跃页签是 display:none（宽高为 0）。
+  // 等切到思维导图页签、或弹窗动画结束拿到真实尺寸后，再触发下面的初始化。
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    const sync = () => {
+      const rect = host.getBoundingClientRect();
+      setHasSize(rect.width > 0 && rect.height > 0);
+    };
+    sync();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(sync);
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, []);
+
   useEffect(() => {
     let alive = true;
     let raf = 0;
+
+    // 页签不可见或容器还没尺寸时先不初始化：display:none 下 markmap 拿不到宽高，
+    // 初始化失败后会一直停在加载态。
+    if (!visible) return;
+    const currentHost = hostRef.current;
+    if (!currentHost) return;
+    const rect = currentHost.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    // 不依赖 ResizeObserver 一定触发：页签从隐藏切回来时，这里直接按当前尺寸放行。
+    if (!hasSize) setHasSize(true);
 
     // 防抖：增量很密，没必要每个 token 都重建整棵树
     const timer = setTimeout(() => {
@@ -246,6 +297,7 @@ export function MindmapView({ markdown, className }: { markdown: string; classNa
 
         const text = markdown.trim();
         if (!text) {
+          revealedPathsRef.current.clear();
           setReady(false);
           return;
         }
@@ -271,8 +323,10 @@ export function MindmapView({ markdown, className }: { markdown: string; classNa
           const map = Markmap.create(
             hostRef.current,
             {
-              // 自动撑开视口：流式期间树在长，跟着调一次
-              autoFit: true,
+              // 首屏由 Markmap.create 在 setData 完成后自动 fit 一次；
+              // 之后折叠/展开会重建节点，autoFit 再触发 fit 会把用户当前的
+              // 缩放和位置重置回初始视图，所以后续一律不自动 fit。
+              autoFit: false,
               duration: 0,
               // 留白：默认 5px 太挤，节点是带底色的胶囊，会粘在一起
               spacingVertical: 16,
@@ -299,7 +353,107 @@ export function MindmapView({ markdown, className }: { markdown: string; classNa
             root,
           );
           mapRef.current = map;
+
+          // 滚轮缩放：d3 默认每格约 13%～20%，鼠标滚轮会显得一下跳很多。
+          // 把每格幅度压到默认的 40%，保留 deltaMode / 触控板增量处理；
+          // 同时只对 wheel 的 transform 做 120ms 过渡，让缩放看起来是连续推近，
+          // 拖拽平移仍然即时，不带延迟。
+          const zoomBehavior = map.zoom;
+          zoomBehavior.wheelDelta((event) => {
+            const unit = event.deltaMode === 1 ? 0.05 : event.deltaMode ? 1 : 0.002;
+            return -event.deltaY * unit * 0.4;
+          });
+          const defaultHandleZoom = map.handleZoom;
+          zoomBehavior.on("zoom", (event) => {
+            if (event.sourceEvent?.type === "wheel") {
+              map.g
+                .transition()
+                .duration(120)
+                .attr("transform", event.transform);
+              return;
+            }
+            map.g.interrupt();
+            defaultHandleZoom(event);
+          });
+
           decorateNodes(hostRef.current, dark, branchOrder);
+
+          // Markmap 给节点和折叠圆点挂了 mousedown stopPropagation，导致从节点上
+          // 按下时事件到不了画布的 d3-zoom，用户只能从空白处拖动。
+          // 这里摘掉这层阻断：节点仍可点击折叠，拖动则会交给画布平移。
+          const enableNodeDrag = () => {
+            map.g.selectAll(".markmap-foreign, circle").on("mousedown", null);
+          };
+          enableNodeDrag();
+
+          // 节点文字区域本身没有点击处理，用户必须精准点中折叠圆点才能展开/收起。
+          // 这里把整个节点都变成可点击区域：点在文字/卡片上也走 Markmap 的折叠逻辑；
+          // 点在折叠圆点、链接或双击时跳过，避免重复触发。
+          const enableNodeClick = () => {
+            map.g.selectAll("g.markmap-node").on("click", (event, node) => {
+              const target = event.target as Element | null;
+              if (!target || event.detail > 1) return;
+              if (target.closest("circle, a, .markmap-hit")) return;
+              map.handleClick(
+                event,
+                node as Parameters<typeof map.handleClick>[1],
+              );
+            });
+          };
+          enableNodeClick();
+
+          // 渐进式揭示：生成很快时，按节点顺序补一段入场动画。
+          // 已出现过的 path 不再重复动画；Markmap 每 200ms 重建时只动新增节点。
+          const revealNodes = () => {
+            const host = hostRef.current;
+            const root = map.g?.node?.();
+            if (!host || !root) return;
+
+            const nodes = Array.from(
+              root.querySelectorAll<SVGGElement>("g.markmap-node"),
+            );
+            const fresh = nodes.filter((node) => {
+              const path = node.getAttribute("data-path") || "";
+              const depth = node.getAttribute("data-depth") || "0";
+              const key = path || `${depth}:${node.textContent || ""}`;
+              if (revealedPathsRef.current.has(key)) return false;
+              revealedPathsRef.current.add(key);
+              return true;
+            });
+            if (!fresh.length) return;
+
+            const reducedMotion =
+              typeof window !== "undefined" &&
+              window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+            if (reducedMotion) {
+              fresh.forEach((node) => {
+                node.getAnimations().forEach((animation) => animation.cancel());
+                node.style.opacity = "1";
+                node.style.filter = "none";
+              });
+              return;
+            }
+
+            // 节点少时慢一点、节点多时压缩间隔；整张图控制在约 1.4 秒内。
+            const stagger = Math.min(110, 1400 / Math.max(1, nodes.length));
+            fresh.forEach((node, index) => {
+              if (typeof node.animate !== "function") return;
+              node.getAnimations().forEach((animation) => animation.cancel());
+              node.animate(
+                [
+                  { opacity: 0, filter: "blur(3px)" },
+                  { opacity: 1, filter: "blur(0px)" },
+                ],
+                {
+                  duration: 240,
+                  delay: index * stagger,
+                  easing: "cubic-bezier(0.22, 0.7, 0.3, 1)",
+                  fill: "both",
+                },
+              );
+            });
+          };
+          revealNodes();
 
           // 折叠/展开会新挂节点：补挂 data 属性，CSS 药丸才选得中
           const layer = map.g?.node?.();
@@ -308,6 +462,9 @@ export function MindmapView({ markdown, className }: { markdown: string; classNa
               cancelAnimationFrame(raf);
               raf = requestAnimationFrame(() => {
                 if (hostRef.current) {
+                  enableNodeDrag();
+                  enableNodeClick();
+                  revealNodes();
                   decorateNodes(hostRef.current, dark, branchOrder);
                 }
               });
@@ -316,10 +473,16 @@ export function MindmapView({ markdown, className }: { markdown: string; classNa
             observer.observe(layer, { childList: true, subtree: true });
             decoObserverRef.current = observer;
           }
-          map.fit();
           setReady(true);
-        } catch {
-          // 大纲本身是 Markdown，几乎不会解析失败；真失败了也静默保持现状
+          setRenderError(null);
+        } catch (err) {
+          // 不再静默：动态导入或 Markmap 初始化失败时，给用户一个能重试的出口，
+          // 而不是永远停在「正在渲染思维导图…」。
+          console.error("[思维导图] 渲染失败", err);
+          if (alive) {
+            setReady(false);
+            setRenderError("思维导图渲染失败，请点击重试");
+          }
         }
       })();
     }, 200);
@@ -329,7 +492,7 @@ export function MindmapView({ markdown, className }: { markdown: string; classNa
       clearTimeout(timer);
       cancelAnimationFrame(raf);
     };
-  }, [markdown, dark]);
+  }, [markdown, dark, visible, hasSize, retryKey]);
 
   // 画布高度变了要重新适配：不 fit 的话图还是按旧框的比例缩着。
   // 延时和上面 height 过渡的 duration-200 对齐 —— 立即 fit 拿到的是**过渡中**的
@@ -369,7 +532,7 @@ export function MindmapView({ markdown, className }: { markdown: string; classNa
           ref={hostRef}
           id={`markmap-${rawId}`}
           className={cn(
-            "block w-full transition-[height] duration-200",
+            "block w-full cursor-grab transition-[height] duration-200 active:cursor-grabbing",
             expanded ? "h-[78vh]" : "h-[40rem]",
           )}
         />
@@ -391,7 +554,28 @@ export function MindmapView({ markdown, className }: { markdown: string; classNa
           {expanded ? "还原" : "放大"}
         </button>
       </div>
-      {!ready && (
+      {renderError ? (
+        <div
+          className={cn(
+            "absolute inset-0 flex flex-col items-center justify-center gap-3 text-sm",
+            dark ? "text-stone-400" : "text-slate-500",
+          )}
+        >
+          <p>{renderError}</p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setRenderError(null);
+              setReady(false);
+              setRetryKey((key) => key + 1);
+            }}
+          >
+            重试
+          </Button>
+        </div>
+      ) : !ready && visible ? (
         <p
           className={cn(
             "absolute inset-0 flex items-center justify-center gap-2 text-sm",
@@ -401,7 +585,7 @@ export function MindmapView({ markdown, className }: { markdown: string; classNa
           <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
           正在渲染思维导图…
         </p>
-      )}
+      ) : null}
     </div>
   );
 }

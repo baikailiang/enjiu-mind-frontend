@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import * as Dialog from "@radix-ui/react-dialog";
-import { ArrowRight, Loader2, Plus, Search, Sparkles, Workflow as WorkflowIcon, Trash2 } from "lucide-react";
+import { ArrowRight, FileJson, Loader2, Plus, Search, Sparkles, Workflow as WorkflowIcon, Trash2 } from "lucide-react";
 
 import { createCopilotSession, createWorkflow, deleteWorkflow, listWorkflows } from "@/lib/api";
 import { ApiError } from "@/lib/api";
@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { IconTile } from "@/components/ui/icon-tile";
 import { DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { emptyGraph } from "@/components/workflow/dsl";
+import { MaxKBMigrationDialog } from "@/components/workflow/maxkb-migration-dialog";
 import type { WorkflowSummary } from "@/types/workflow";
 
 /** 卡片图标的候选池 */
@@ -157,6 +158,7 @@ export default function WorkflowsPage() {
   const [aiPrompt, setAiPrompt] = useState("");
   const [aiCreating, setAiCreating] = useState(false);
   const [aiError, setAiError] = useState("");
+  const [maxkbOpen, setMaxkbOpen] = useState(false);
   /** 待删除的工作流（非 null 即删除确认弹窗打开） */
   const [deleteTarget, setDeleteTarget] = useState<WorkflowSummary | null>(null);
 
@@ -201,7 +203,17 @@ export default function WorkflowsPage() {
     const assigned = new Map<number, string>();
     for (const wf of [...list].sort((a, b) => a.id - b.id)) {
       const stored = (wf.icon ?? "").trim();
-      const icon = stored && stored !== DEFAULT_WORKFLOW_ICON ? stored : leastUsedIcon(used);
+      // MaxKB 迁移过来的应用会把 icon 存成 "./favicon.ico" 之类的路径，
+      // 不能当字符图标渲染，按「没挑过图标」处理，分一个候选池里的 emoji。
+      const looksLikePath =
+        stored.startsWith(".") ||
+        stored.startsWith("/") ||
+        stored.startsWith("http") ||
+        stored.includes("://");
+      const icon =
+        stored && stored !== DEFAULT_WORKFLOW_ICON && !looksLikePath
+          ? stored
+          : leastUsedIcon(used);
       used.set(icon, (used.get(icon) ?? 0) + 1);
       assigned.set(wf.id, icon);
     }
@@ -319,6 +331,14 @@ export default function WorkflowsPage() {
           >
             <Sparkles className="h-4 w-4" />
             AI 生成
+          </button>
+          <button
+            type="button"
+            onClick={() => setMaxkbOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white/70 px-4 py-2 text-sm font-medium text-slate-600 shadow-sm transition hover:border-brand-300 hover:bg-brand-50/60 hover:text-brand-700 dark:border-white/10 dark:bg-white/[0.06] dark:text-stone-300 dark:hover:border-brand-400/40 dark:hover:bg-brand-500/15 dark:hover:text-brand-300"
+          >
+            <FileJson className="h-4 w-4" />
+            从 MaxKB 迁移
           </button>
           <button
             type="button"
@@ -591,6 +611,12 @@ export default function WorkflowsPage() {
       </Dialog.Root>
 
       {/* 删除确认弹窗（应用统一风格，替代原先的浏览器原生 confirm） */}
+      <MaxKBMigrationDialog
+        open={maxkbOpen}
+        onOpenChange={setMaxkbOpen}
+        onImported={(workflowId) => router.push(`/workflows/${workflowId}`)}
+      />
+
       <DeleteWorkflowDialog
         wf={deleteTarget}
         open={deleteTarget !== null}

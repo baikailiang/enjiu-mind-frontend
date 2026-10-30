@@ -11,6 +11,7 @@ import {
   deleteWorkflowAppFeishu,
   getWorkflowAppDingTalk,
   getWorkflowAppFeishu,
+  getWorkflowAppVotes,
   issueWorkflowAppToken,
   listTenantMembers,
   listWorkflowAppChannels,
@@ -29,11 +30,11 @@ import { Switch } from "@/components/ui/switch";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
 import { ConfirmDialog } from "@/components/settings/confirm-dialog";
+import { AppDisplaySettingsDialog } from "@/components/workflow-app/app-display-settings-dialog";
 import { CredentialQrDialog } from "@/components/workflow-app/credential-qr-dialog";
 import {
   GENERIC_STATUS_META,
@@ -52,6 +53,16 @@ import type {
   WorkflowAppFeishuChannel,
   WorkflowAppRunSummary,
 } from "@/types/workflow-app";
+
+function expandHexColor(value?: string): string | null {
+  const text = (value || "").trim();
+  if (/^#[0-9a-f]{6}$/i.test(text)) return text;
+  if (/^#[0-9a-f]{3}$/i.test(text)) {
+    const [, r, g, b] = text;
+    return `#${r}${r}${g}${g}${b}${b}`;
+  }
+  return null;
+}
 
 const TRIGGER_LABEL: Record<string, string> = {
   app: "应用内",
@@ -190,7 +201,7 @@ export function AppShareDialog({
   app: WorkflowApp | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onChanged: () => void | Promise<void>;
+  onChanged: (updated?: WorkflowApp) => void | Promise<void>;
 }) {
   const [origin, setOrigin] = useState("");
   const [accessMode, setAccessMode] = useState("tenant");
@@ -204,6 +215,12 @@ export function AppShareDialog({
   const [savedRunAs, setSavedRunAs] = useState("");
   const [dailyLimit, setDailyLimit] = useState("0");
   const [savedDailyLimit, setSavedDailyLimit] = useState("0");
+  const [apiMode, setApiMode] = useState<"native" | "maxkb">("native");
+  const [displayOpen, setDisplayOpen] = useState(false);
+  const [votes, setVotes] = useState<{
+    counts: Record<string, number>;
+    items: { record_id: string; vote: string; reason: string; created_at: string }[];
+  } | null>(null);
   const [runs, setRuns] = useState<WorkflowAppRunSummary[] | null>(null);
   const [runsLoading, setRunsLoading] = useState(false);
   const [dingtalk, setDingtalk] = useState<WorkflowAppDingTalkChannel | null>(null);
@@ -249,7 +266,10 @@ export function AppShareDialog({
     runSettings: true,
     dingtalk: true,
     feishu: true,
+    generic: true,
     runRecords: true,
+    pageSettings: true,
+    feedback: true,
   });
   const [channels, setChannels] = useState<WorkflowAppChannel[] | null>(null);
   const [channelsLoading, setChannelsLoading] = useState(false);
@@ -373,6 +393,8 @@ export function AppShareDialog({
     setSavedRunAs(initialRunAs);
     setDailyLimit(initialLimit);
     setSavedDailyLimit(initialLimit);
+    setVotes(null);
+    getWorkflowAppVotes(app.id).then(setVotes).catch(() => setVotes(null));
     setDingtalkBusy("");
     setConfirmDingTalk(false);
     setFeishuBusy("");
@@ -410,9 +432,25 @@ export function AppShareDialog({
   const embedCode = embedUrl
     ? `<iframe src="${embedUrl}" title="${app.name}" loading="lazy" style="width:100%;max-width:100%;height:min(720px,90dvh);border:0;border-radius:16px"></iframe>`
     : "";
+  const mobileEmbedCode = embedUrl
+    ? `<iframe src="${embedUrl}" title="${app.name}" loading="lazy" style="width:100%;height:100dvh;border:0"></iframe>`
+    : "";
+  const floatingEmbedCode = embedUrl
+    ? `<script src="${origin}/embed.js" data-token="${token}" data-title="${app.name.replace(/"/g, "&quot;")}" data-position="${app.float_position?.side === "left" ? "left" : "right"}" data-color="${expandHexColor(app.theme_color) || "#2853a2"}"></script>`
+    : "";
   const invokeEndpoint = token
     ? apiUrl(`/public/apps/${encodeURIComponent(token)}/invoke`)
     : "";
+  const maxkbBaseUrl = `https://<后端地址>/chat/api`;
+  const maxkbCurlExample = [
+    `curl -s "${maxkbBaseUrl}/open" \\`,
+    `  -H "Authorization: Bearer <API Key>"`,
+    ``,
+    `curl -N -X POST "${maxkbBaseUrl}/chat_message/<chat_id>" \\`,
+    `  -H "Authorization: Bearer <API Key>" \\`,
+    `  -H "Content-Type: application/json" \\`,
+    `  -d '{"message":"你好","stream":true}'`,
+  ].join("\n");
   const jsonInputs = Object.fromEntries(
     app.inputs
       .filter((field) => field.type !== "document" && field.type !== "image")
@@ -421,9 +459,9 @@ export function AppShareDialog({
   const jsonExample = JSON.stringify({ inputs: jsonInputs }, null, 2);
   const streamNodesKnown = Array.isArray(app.stream_nodes);
   const streamNodes = app.stream_nodes ?? [];
-  const exampleStreamNode = streamNodes[0] ?? null;
-  const modeQuery = exampleStreamNode
-    ? `?mode=stream&stream_node_id=${encodeURIComponent(exampleStreamNode.id)}`
+  const canStream = streamNodes.length > 0;
+  const modeQuery = canStream
+    ? "?mode=stream"
     : streamNodesKnown
       ? "?mode=json"
       : "?mode=auto";
@@ -438,6 +476,17 @@ export function AppShareDialog({
   const fileFields = app.inputs.filter(
     (field) => field.type === "document" || field.type === "image",
   );
+  const fileLimitDocText =
+    fileFields.length > 0
+      ? [
+          "## 文件参数限制",
+          "- 单文件 ≤ 20MB，单次请求 ≤ 22MB；每个文件字段最多 10 个文档或 4 张图片",
+          "- 文档支持 PDF / DOCX / PPTX / XLSX / TXT / MD / CSV / JSON；图片支持 PNG / JPEG / WEBP",
+          "- multipart 只放 inputs 与文件字段；多传其它字段返回 400「未知的表单字段」",
+          "",
+          "",
+        ].join("\n")
+      : "";
   const multipartExample =
     fileFields.length > 0
       ? [
@@ -454,6 +503,54 @@ export function AppShareDialog({
       : "";
   const requestExampleText =
     fileFields.length > 0 ? multipartExample : jsonCurlExample;
+  const responseExampleText = `{
+  "run_id": 123,
+  "status": "succeeded",
+  "outputs": {"answer": "……"},
+  "elapsed_time": 4.49,
+  "total_tokens": 917,
+  "error_code": null,
+  "error_message": null,
+  "error_node_id": null,
+  "created_at": "2026-10-29T14:26:13",
+  "record_id": "0f3c1a7e-8b2d-4c5e-9a61-2d7b8c9e4f10",
+  "knowledge_sources": [
+    {"node_id": "kb_1", "title": "知识库检索", "kb_id": 12, "filename": "招生简章.pdf", "score": 0.83, "content": "……"}
+  ],
+  "reasoning_content": "",
+  "execution_steps": [
+    {"title": "开始", "node_type": "start", "status": "succeeded", "elapsed_ms": 12}
+  ]
+}`;
+  const responseFailedExampleText = `{
+  "run_id": 718,
+  "status": "failed",
+  "outputs": {},
+  "elapsed_time": 0.25,
+  "total_tokens": 0,
+  "error_code": "VARIABLE_NOT_FOUND",
+  "error_message": "节点「AI 对话」执行失败：变量引用不存在：{{#start-node.question#}}",
+  "error_node_id": "0b65899f-e028-409c-8575-f1423c7da97b",
+  "created_at": "2026-10-29T14:26:13",
+  "record_id": null,
+  "knowledge_sources": [],
+  "reasoning_content": "",
+  "execution_steps": []
+}`;
+  const streamExampleText = `event: run.started
+data: {"run_id": 123, "mode": "stream", "stream_target": "auto"}
+
+event: reasoning.delta
+data: {"node_id": "llm_1", "chunk": "用户在问……"}
+
+event: answer.started
+data: {"node_id": "llm_1", "node_title": "AI 对话"}
+
+event: answer.delta
+data: {"node_id": "llm_1", "chunk": "你好"}
+
+event: run.completed
+data: {"run_id": 123, "status": "succeeded", "outputs": {"answer": "你好"}, "elapsed_time": 4.49, "total_tokens": 917, "error_code": null, "error_message": null, "error_node_id": null, "created_at": "2026-10-29T14:26:13", "record_id": "0f3c1a7e-8b2d-4c5e-9a61-2d7b8c9e4f10", "knowledge_sources": [], "reasoning_content": "", "execution_steps": [], "mode": "stream", "stream_target": "auto", "answer_node_id": "llm_1", "answer_node_title": "AI 对话"}`;
   const inputDocText = app.inputs.length
     ? app.inputs
         .map((field) => {
@@ -471,8 +568,10 @@ export function AppShareDialog({
   const streamNodeDocText = !streamNodesKnown
     ? "未能读取流式节点信息（请刷新页面或重启后端）"
     : streamNodes.length > 0
-      ? streamNodes.map((node) => `${node.id}（${node.title}）`).join("、")
-      : "无可流式节点";
+      ? `自动跟随实际执行分支；候选：${streamNodes
+          .map((node) => `${node.id}（${node.title}）`)
+          .join("、")}`
+      : "没有开启流式输出的最终节点";
   const apiDocText = `# 工作流应用 API
 
 接口：POST ${invokeEndpoint}
@@ -481,18 +580,18 @@ URL Query 示例：${exampleQuery}
 
 ## Query 参数
 - mode：auto（默认）/ json / stream
-  - auto：恰好一个可流式节点时返回 SSE，否则返回 JSON
+  - auto：有最终结果节点且开启流式时返回 SSE；多个分支会自动跟随实际执行的分支
   - json：强制返回最终 JSON
-  - stream：强制返回 SSE，没有可流式节点时报 400
-- stream_node_id：可选，多个可流式节点时需要流式输出必须指定一个
-  - 可选值：${streamNodeDocText}
+  - stream：强制返回 SSE，没有开启流式输出的最终节点时报 400
+- stream_node_id：可选，仅用于调试或强制指定某个节点；开启「最终结果」后无需填写
+  - 候选节点：${streamNodeDocText}
 - conversation_id：可选，同一会话的多轮上下文；不传则本次调用无记忆
 
 ## Header
 - 无文件：Content-Type: application/json
 - 有文件：Content-Type: multipart/form-data
 
-## Body
+${fileLimitDocText}## Body
 inputs（工作流开始节点参数）：
 ${inputDocText}
 
@@ -503,13 +602,52 @@ ${requestExampleText}
 
 ## 返回
 - 非流式：application/json
-  字段：run_id、status、outputs、elapsed_time、total_tokens、error_code、error_message、error_node_id、created_at
+  注意：HTTP 200 只代表请求已被受理；运行成败以 status 判定；status 与 error_code 在非流式 JSON 与流式终态事件（run.completed / run.failed / run.stopped）中含义相同
+  status：succeeded 运行成功，结果在 outputs；failed 运行失败，原因见 error_code / error_message / error_node_id；stopped 运行被停止
+  常见 error_code：
+
+| error_code | 含义 |
+| --- | --- |
+| LLM_API_ERROR | 模型接口报错，如余额不足 |
+| SANDBOX_UNAVAILABLE | 代码沙箱不可用 |
+| HTTP_CONNECTION_ERROR | 节点外部请求失败 |
+| VARIABLE_NOT_FOUND | 节点引用的变量不存在 |
+| API_STREAM_TIMEOUT | 流式超时 |
+| 其他 | 错误码会继续扩展，请按字符串处理 |
+
+  字段：run_id、status、outputs（结束节点聚合的工作流输出，答案在 outputs.answer）、elapsed_time、total_tokens、error_code、error_message、error_node_id、created_at
+  record_id：会话记录 ID；请求带 conversation_id 时返回
+  knowledge_sources：本次命中的知识片段（node_id / title / kb_id / filename / score / content）；最多 20 条，每条正文截断 1000 字，未命中时为空数组
+  reasoning_content：节点的思考过程
+  execution_steps：执行详情（title / node_type / status / elapsed_ms）；最多 50 条，应用开启「展示执行详情」时才有内容
+
+  示例：
+~~~json
+${responseExampleText}
+~~~
+
+  失败示例（HTTP 200，status=failed）：
+~~~json
+${responseFailedExampleText}
+~~~
 - 流式：text/event-stream
-  事件：run.started、answer.delta、run.completed、run.failed、run.stopped
+  事件：run.started、answer.started、answer.delta、reasoning.delta、run.completed、run.failed、run.stopped
+  reasoning.delta 是节点的思考过程，与答案分流，条数可能很多
+  answer.started 表示本次实际选中的最终节点
+  run.completed：status=succeeded，字段同非流式 JSON，并额外带 answer_node_id / answer_node_title / mode / stream_target
+  run.failed：status=failed，带 error_code / error_message
+  run.stopped：status=stopped
+
+  流式示例：
+~~~text
+${streamExampleText}
+~~~
 
 ## 错误码
-400 参数错误；404 应用或令牌不存在；409 应用停用；413 文件或请求体过大；
-415 Content-Type 不支持；429 限流或每日配额；503 文件存储不可用。`;
+400 参数错误；401 需要访问口令（应用开启口令时）；403 当前 IP 不在访问白名单内；
+404 应用或令牌不存在；409 应用当前不可运行（已停用 / 执行身份不可用 / 固定发布版本失效）；
+413 文件或请求体过大；415 Content-Type 不支持；429 限流或每日配额；
+500 服务内部错误，可重试；503 文件存储不可用。`;
   const settingsChanged =
     runAs !== savedRunAs ||
     Number(dailyLimit || 0) !== Number(savedDailyLimit || 0);
@@ -627,9 +765,13 @@ ${requestExampleText}
   };
 
   const scrollToSection = (id: string) => {
-    document.getElementById(id)?.scrollIntoView({
-      behavior: "smooth",
-      block: "start",
+    // 等折叠状态先落到 DOM 再滚动：企业微信区块从「收起」切到「展开」时，
+    // 目标元素在下一帧才具备完整高度，立即滚动容易停在旧位置。
+    window.requestAnimationFrame(() => {
+      document.getElementById(id)?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
     });
   };
 
@@ -649,6 +791,7 @@ ${requestExampleText}
       return;
     }
     if (channel.key === "wecom_bot") {
+      setCollapsedSections((prev) => ({ ...prev, generic: false }));
       scrollToSection("generic-channel-section");
       return;
     }
@@ -874,13 +1017,9 @@ ${requestExampleText}
   return (
     <>
       <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
-        <DialogContent className="max-w-2xl">
-          <DialogHeader>
+        <DialogContent className="max-w-2xl" aria-describedby={undefined}>
+          <DialogHeader className="mb-4">
             <DialogTitle>分享与接入 · {app.name}</DialogTitle>
-            <DialogDescription>
-              分享页、嵌入页和 API 都只使用应用固定的发布版本，
-              不会暴露工作流编辑器。
-            </DialogDescription>
           </DialogHeader>
 
           {error && (
@@ -895,9 +1034,6 @@ ${requestExampleText}
                 <h3 className="text-sm font-semibold text-slate-800 dark:text-stone-100">
                   接入渠道
                 </h3>
-                <span className="text-xs text-slate-500 dark:text-stone-400">
-                  统一查看这个应用当前的对外入口
-                </span>
                 {channelsLoading && (
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-400" />
                 )}
@@ -1012,28 +1148,84 @@ ${requestExampleText}
                   </div>
                 </div>
 
-                <div>
-                  <p className="mb-1.5 text-[13px] font-medium text-slate-600 dark:text-stone-300">
-                    嵌入代码
-                  </p>
-                  <div className="flex items-start gap-2">
-                    <textarea
-                      readOnly
-                      rows={3}
-                      value={embedCode}
-                      className="min-w-0 flex-1 resize-none rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 font-mono text-[13px] leading-6 text-slate-700 outline-none dark:border-white/10 dark:bg-white/5 dark:text-stone-200"
-                    />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="h-[42px] w-11 shrink-0 px-0"
-                      onClick={() => void copy("嵌入代码", embedCode)}
-                    >
-                      <Copy className="h-4 w-4" />
-                    </Button>
+                <div className="mt-3 space-y-2">
+                    {(
+                      [
+                        {
+                          key: "fullscreen",
+                          label: "全屏嵌入",
+                          value: embedCode,
+                          toast: "嵌入代码",
+                          rows: 3,
+                          preview: (
+                            <span className="flex h-11 w-16 flex-col justify-between rounded-md border border-slate-300 bg-white p-1.5 dark:border-white/20 dark:bg-[#0f1720]">
+                              <span className="h-1.5 w-full rounded-sm bg-gradient-to-r from-brand-400 to-brand-600" />
+                              <span className="h-1 w-3/4 rounded-sm bg-slate-200 dark:bg-white/20" />
+                              <span className="h-1 w-1/2 rounded-sm bg-slate-200 dark:bg-white/20" />
+                            </span>
+                          ),
+                        },
+                        {
+                          key: "mobile",
+                          label: "移动端嵌入",
+                          value: mobileEmbedCode,
+                          toast: "移动端嵌入代码",
+                          rows: 2,
+                          preview: (
+                            <span className="flex h-16 w-9 flex-col justify-between rounded-lg border border-slate-300 bg-white p-1 dark:border-white/20 dark:bg-[#0f1720]">
+                              <span className="h-1 w-full rounded-sm bg-gradient-to-r from-brand-400 to-brand-600" />
+                              <span className="h-0.5 w-4/5 rounded-sm bg-slate-200 dark:bg-white/20" />
+                              <span className="h-0.5 w-3/5 rounded-sm bg-slate-200 dark:bg-white/20" />
+                            </span>
+                          ),
+                        },
+                        {
+                          key: "float",
+                          label: "浮窗嵌入",
+                          value: floatingEmbedCode,
+                          toast: "浮窗嵌入代码",
+                          rows: 2,
+                          preview: (
+                            <span className="relative flex h-11 w-16 items-center rounded-md border border-slate-300 bg-white p-1.5 dark:border-white/20 dark:bg-[#0f1720]">
+                              <span className="h-1 w-1/2 rounded-sm bg-slate-200 dark:bg-white/20" />
+                              <span className="absolute -bottom-1 -right-1 h-4 w-4 rounded-full bg-gradient-to-br from-brand-400 to-brand-600 ring-1 ring-white dark:ring-[#0f1720]" />
+                            </span>
+                          ),
+                        },
+                      ] as const
+                    ).map((item) => (
+                      <div
+                        key={item.key}
+                        className="flex items-start gap-2.5 rounded-xl border border-slate-200/70 bg-white p-2.5 dark:border-white/10 dark:bg-white/[0.03]"
+                      >
+                        <span className="mt-0.5 flex h-20 w-24 shrink-0 items-center justify-center rounded-lg bg-slate-50 dark:bg-white/5">
+                          {item.preview}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="mb-1 text-xs font-medium text-slate-600 dark:text-stone-300">
+                            {item.label}
+                          </p>
+                          <div className="flex items-start gap-2">
+                            <textarea
+                              readOnly
+                              rows={item.rows}
+                              value={item.value}
+                              className="min-w-0 flex-1 resize-none rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 font-mono text-[12px] leading-5 text-slate-700 outline-none dark:border-white/10 dark:bg-white/5 dark:text-stone-200"
+                            />
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-[38px] w-11 shrink-0 px-0"
+                              onClick={() => void copy(item.toast, item.value)}
+                            >
+                              <Copy className="h-4 w-4" />
+                            </Button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                </div>
 
                 <details className="group rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3 dark:border-white/10 dark:bg-white/[0.03]">
                   <summary className="flex cursor-pointer select-none items-center gap-2 text-[13px] font-semibold text-slate-700 dark:text-stone-200">
@@ -1042,18 +1234,46 @@ ${requestExampleText}
                   </summary>
 
                   <div className="mt-3 space-y-4">
-                    <div className="flex justify-end">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="h-8"
-                        onClick={() => void copy("接口文档", apiDocText)}
-                      >
-                        <Copy className="mr-1.5 h-3.5 w-3.5" />
-                        复制给 AI
-                      </Button>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 dark:border-white/10 dark:bg-white/5">
+                        <button
+                          type="button"
+                          onClick={() => setApiMode("native")}
+                          className={
+                            apiMode === "native"
+                              ? "rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white dark:bg-white dark:text-slate-900"
+                              : "rounded-md px-2.5 py-1 text-[11px] text-slate-500 transition hover:text-slate-700 dark:text-stone-400 dark:hover:text-stone-200"
+                          }
+                        >
+                          原生 API
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setApiMode("maxkb")}
+                          className={
+                            apiMode === "maxkb"
+                              ? "rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white dark:bg-emerald-500 dark:text-emerald-950"
+                              : "rounded-md px-2.5 py-1 text-[11px] text-slate-500 transition hover:text-slate-700 dark:text-stone-400 dark:hover:text-stone-200"
+                          }
+                        >
+                          MaxKB 兼容
+                        </button>
+                      </div>
+                      {apiMode === "native" && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-8"
+                          onClick={() => void copy("接口文档", apiDocText)}
+                        >
+                          <Copy className="mr-1.5 h-3.5 w-3.5" />
+                          复制给 AI
+                        </Button>
+                      )}
                     </div>
+                    {apiMode === "native" && (
+                      <>
                     <section className="rounded-lg border border-slate-200/80 bg-white p-3 dark:border-white/10 dark:bg-white/[0.04]">
                       <h4 className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-sky-600 dark:text-sky-300">
                         <Terminal className="h-3.5 w-3.5" />
@@ -1082,196 +1302,189 @@ ${requestExampleText}
                     </section>
 
                     <section>
-                      <div className="mb-2 flex items-baseline justify-between gap-2">
+                      <div className="mb-2">
                         <h4 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-stone-400">
                           请求结构
                         </h4>
-                        <span className="text-[11px] text-slate-400 dark:text-stone-500">
-                          mode / stream_node_id / conversation_id 不是工作流参数
-                        </span>
                       </div>
-                      <div className="grid gap-2 sm:grid-cols-2">
-                        <div className="rounded-lg border border-slate-200/80 bg-white p-2.5 dark:border-white/10 dark:bg-white/[0.04] sm:col-span-2">
-                          <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-stone-500">
-                            Query · 可选
-                          </p>
-                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] leading-5 text-slate-600 dark:text-stone-300">
-                            <code className="font-mono text-brand-700 dark:text-brand-300">mode</code>
-                            <span className="text-slate-400"> · </span>
-                            <span>auto（默认）/ json / stream</span>
-                            <TooltipProvider delayDuration={150}>
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <button
-                                    type="button"
-                                    aria-label="mode 说明"
-                                    className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-slate-400 outline-none transition hover:bg-slate-100 hover:text-slate-600 focus-visible:ring-2 focus-visible:ring-brand-300/60 dark:text-stone-500 dark:hover:bg-white/10 dark:hover:text-stone-300"
-                                  >
-                                    <HelpCircle className="h-3.5 w-3.5" />
-                                  </button>
-                                </TooltipTrigger>
-                                <TooltipContent
-                                  side="top"
-                                  align="start"
-                                  className="max-w-xs space-y-1 bg-slate-900 text-[11px] leading-5 text-slate-100"
-                                >
-                                  <p>auto：恰好一个可流式节点时返回 SSE，否则 JSON。</p>
-                                  <p>json：强制最终 JSON。</p>
-                                  <p>stream：强制 SSE，没有可流式节点时报 400。</p>
-                                </TooltipContent>
-                              </Tooltip>
-                            </TooltipProvider>
+                      <div className="overflow-hidden rounded-xl border border-slate-200/80 dark:border-white/10">
+                        <div className="grid gap-1.5 p-3 sm:grid-cols-[104px_1fr] sm:gap-3">
+                          <div>
+                            <p className="text-[11px] font-semibold text-slate-600 dark:text-stone-300">Query</p>
+                            <p className="mt-0.5 text-[10px] text-slate-400 dark:text-stone-500">URL 参数 · 可选</p>
                           </div>
-                          <p className="mt-1 text-[11px] leading-5 text-slate-600 dark:text-stone-300">
-                            <code className="font-mono text-brand-700 dark:text-brand-300">stream_node_id</code>
-                            <span className="text-slate-400"> · </span>
-                            指定推送哪个节点的流式内容；不影响最终 outputs。
-                          </p>
-                          <div className="mt-2 border-t border-slate-200/70 pt-2 dark:border-white/10">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <p className="text-[11px] font-medium text-slate-600 dark:text-stone-300">
-                                stream_node_id 可选值
-                              </p>
-                              {!streamNodesKnown ? (
-                                <span className="text-[11px] text-amber-600 dark:text-amber-300">
-                                  未能读取流式节点信息，请刷新页面或重启后端
-                                </span>
-                              ) : streamNodes.length > 0 ? (
-                                streamNodes.map((node) => (
-                                  <span
-                                    key={node.id}
-                                    className="inline-flex items-baseline gap-1 rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 dark:border-white/10 dark:bg-white/5"
+                          <div className="min-w-0 space-y-2">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] leading-5 text-slate-600 dark:text-stone-300">
+                              <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-brand-700 dark:bg-white/10 dark:text-brand-300">
+                                mode
+                              </code>
+                              <span className="rounded border border-slate-200 bg-slate-50 px-1 py-0.5 font-mono text-[10px] leading-4 text-slate-500 dark:border-white/10 dark:bg-white/5 dark:text-stone-400">
+                                string
+                              </span>
+                              <span>auto（默认）/ json / stream</span>
+                              <TooltipProvider delayDuration={150}>
+                                <Tooltip>
+                                  <TooltipTrigger asChild>
+                                    <button
+                                      type="button"
+                                      aria-label="mode 说明"
+                                      className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-slate-400 outline-none transition hover:bg-slate-100 hover:text-slate-600 focus-visible:ring-2 focus-visible:ring-brand-300/60 dark:text-stone-500 dark:hover:bg-white/10 dark:hover:text-stone-300"
+                                    >
+                                      <HelpCircle className="h-3.5 w-3.5" />
+                                    </button>
+                                  </TooltipTrigger>
+                                  <TooltipContent
+                                    side="top"
+                                    align="start"
+                                    className="max-w-xs space-y-1 bg-slate-900 text-[11px] leading-5 text-slate-100"
                                   >
-                                    <code className="font-mono text-[11px] text-brand-700 dark:text-brand-300">
-                                      {node.id}
-                                    </code>
-                                    <span className="text-[11px] text-slate-400 dark:text-stone-500">
-                                      {node.title}
-                                    </span>
-                                  </span>
-                                ))
+                                    <p>auto：有最终结果节点且开启流式时返回 SSE；多个分支自动跟随实际执行的分支。</p>
+                                    <p>json：强制最终 JSON。</p>
+                                    <p>stream：强制 SSE，没有开启流式输出的最终节点时报 400。</p>
+                                  </TooltipContent>
+                                </Tooltip>
+                              </TooltipProvider>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] leading-5 text-slate-600 dark:text-stone-300">
+                              <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-brand-700 dark:bg-white/10 dark:text-brand-300">
+                                conversation_id
+                              </code>
+                              <span className="rounded border border-slate-200 bg-slate-50 px-1 py-0.5 font-mono text-[10px] leading-4 text-slate-500 dark:border-white/10 dark:bg-white/5 dark:text-stone-400">
+                                string
+                              </span>
+                              <TooltipProvider delayDuration={150}>
+                                <Tooltip>
+                                  <TooltipTrigger asChild>
+                                    <button
+                                      type="button"
+                                      aria-label="conversation_id 说明"
+                                      className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-slate-400 outline-none transition hover:bg-slate-100 hover:text-slate-600 focus-visible:ring-2 focus-visible:ring-brand-300/60 dark:text-stone-500 dark:hover:bg-white/10 dark:hover:text-stone-300"
+                                    >
+                                      <HelpCircle className="h-3.5 w-3.5" />
+                                    </button>
+                                  </TooltipTrigger>
+                                  <TooltipContent
+                                    side="top"
+                                    align="start"
+                                    className="max-w-xs bg-slate-900 text-[11px] leading-5 text-slate-100"
+                                  >
+                                    <p>
+                                      可选。同一会话请复用同一个值，系统据此带上多轮上下文；不传则本次调用无记忆。
+                                    </p>
+                                  </TooltipContent>
+                                </Tooltip>
+                              </TooltipProvider>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] leading-5">
+                              <span className="text-slate-400 dark:text-stone-500">示例</span>
+                              <code className="rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-slate-600 dark:border-white/10 dark:bg-white/5 dark:text-stone-300">
+                                ?mode=json
+                              </code>
+                              {canStream && (
+                                <code className="rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-slate-600 dark:border-white/10 dark:bg-white/5 dark:text-stone-300">
+                                  ?mode=stream
+                                </code>
+                              )}
+                              <code className="rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-slate-600 dark:border-white/10 dark:bg-white/5 dark:text-stone-300">
+                                ?conversation_id=my-session-1
+                              </code>
+                            </div>
+                          </div>
+                        </div>
+                        <div className="h-px bg-slate-200/70 dark:bg-white/10" />
+                        <div className="grid gap-1.5 p-3 sm:grid-cols-[104px_1fr] sm:gap-3">
+                          <div>
+                            <p className="text-[11px] font-semibold text-slate-600 dark:text-stone-300">Header</p>
+                            <p className="mt-0.5 text-[10px] text-slate-400 dark:text-stone-500">请求头</p>
+                          </div>
+                          <div className="min-w-0 space-y-1 text-[11px] leading-5">
+                            <div className="flex flex-wrap items-baseline gap-x-2">
+                              <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-brand-700 dark:bg-white/10 dark:text-brand-300">
+                                Content-Type
+                              </code>
+                              <span className="text-slate-600 dark:text-stone-300">application/json</span>
+                            </div>
+                            <p className="text-slate-500 dark:text-stone-400">
+                              有文件参数时，改为{" "}
+                              <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-slate-600 dark:bg-white/10 dark:text-stone-300">
+                                multipart/form-data
+                              </code>
+                            </p>
+                          </div>
+                        </div>
+                        <div className="h-px bg-slate-200/70 dark:bg-white/10" />
+                        <div className="grid gap-1.5 p-3 sm:grid-cols-[104px_1fr] sm:gap-3">
+                          <div>
+                            <p className="text-[11px] font-semibold text-slate-600 dark:text-stone-300">Body</p>
+                            <p className="mt-0.5 text-[10px] text-slate-400 dark:text-stone-500">请求体</p>
+                          </div>
+                          <div className="min-w-0">
+                            <div className="overflow-hidden rounded-lg border border-slate-200/80 dark:border-white/10">
+                              {app.inputs.length > 0 ? (
+                                <table className="w-full table-fixed text-left text-[11px]">
+                                  <thead className="text-slate-500 dark:text-stone-400">
+                                    <tr className="bg-slate-50 dark:bg-white/[0.04]">
+                                      <th
+                                        colSpan={4}
+                                        className="border-b border-slate-200/70 px-2.5 py-2 text-left dark:border-white/10"
+                                      >
+                                        <span className="font-mono text-[11px] font-semibold text-brand-700 dark:text-brand-300">
+                                          inputs
+                                        </span>
+                                        <span className="ml-1.5 text-[10px] font-normal text-slate-400 dark:text-stone-500">
+                                          请求体参数
+                                        </span>
+                                      </th>
+                                    </tr>
+                                    <tr className="bg-slate-50/70 dark:bg-white/[0.02]">
+                                      <th className="w-[24%] px-2.5 py-1.5 font-medium">字段</th>
+                                      <th className="w-[22%] px-2.5 py-1.5 font-medium">类型</th>
+                                      <th className="w-[12%] px-2.5 py-1.5 font-medium">必填</th>
+                                      <th className="px-2.5 py-1.5 font-medium">说明</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-100 text-slate-600 dark:divide-white/5 dark:text-stone-300">
+                                    {app.inputs.map((field) => (
+                                      <tr key={field.name}>
+                                        <td className="break-all px-2.5 py-2 font-mono text-brand-700 dark:text-brand-300">
+                                          {field.name}
+                                        </td>
+                                        <td className="px-2.5 py-2 font-mono">
+                                          {INPUT_TYPE_LABEL[field.type] || field.type}
+                                        </td>
+                                        <td className="px-2.5 py-2">
+                                          {field.required ? (
+                                            <span className="text-rose-600 dark:text-rose-300">是</span>
+                                          ) : (
+                                            <span className="text-slate-400 dark:text-stone-500">否</span>
+                                          )}
+                                        </td>
+                                        <td className="px-2.5 py-2 leading-5">
+                                          {field.description || "—"}
+                                          {field.default !== undefined &&
+                                            field.default !== null && (
+                                              <span className="ml-1 text-slate-400 dark:text-stone-500">
+                                                默认：{JSON.stringify(field.default)}
+                                              </span>
+                                            )}
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
                               ) : (
-                                <span className="text-[11px] text-slate-400 dark:text-stone-500">
-                                  当前工作流没有可流式节点，无需填写
-                                </span>
+                                <p className="px-3 py-3 text-[11px] text-slate-500 dark:text-stone-400">
+                                  inputs 为空：这个应用没有输入参数，请求体传 {"{}"} 即可。
+                                </p>
                               )}
                             </div>
-                            {streamNodesKnown && streamNodes.length > 0 && (
-                              <p className="mt-1 text-[11px] leading-5 text-slate-400 dark:text-stone-500">
-                                {streamNodes.length === 1
-                                  ? "只有一个可流式节点，可省略；填写时使用上面的 id。"
-                                  : "有多个可流式节点，需要流式输出时必须指定一个；填写时使用上面的 id。"}
+                            {fileFields.length > 0 && (
+                              <p className="mt-2 text-[11px] leading-5 text-slate-500 dark:text-stone-400">
+                                有文件参数时，上传文件的表单字段名与上表字段名保持一致。
                               </p>
                             )}
                           </div>
-                          <p className="mt-2 border-t border-slate-200/70 pt-2 text-[11px] leading-5 text-slate-600 dark:border-white/10 dark:text-stone-300">
-                            <code className="font-mono text-brand-700 dark:text-brand-300">conversation_id</code>
-                            <span className="text-slate-400"> · </span>
-                            同一会话的多轮上下文；不传则本次调用无记忆。分享页/嵌入页会自动带上，API 调用方需自行传给后续请求。
-                          </p>
-                          <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] leading-5 text-slate-500 dark:text-stone-400">
-                            <span className="text-slate-400 dark:text-stone-500">示例：</span>
-                            <code className="rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono dark:border-white/10 dark:bg-white/5">
-                              ?mode=auto
-                            </code>
-                            <code className="rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono dark:border-white/10 dark:bg-white/5">
-                              ?mode=json
-                            </code>
-                            <code className="rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono dark:border-white/10 dark:bg-white/5">
-                              ?conversation_id=my-session-1
-                            </code>
-                            <code className="rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono dark:border-white/10 dark:bg-white/5">
-                              ?mode=json&amp;conversation_id=my-session-1
-                            </code>
-                            {streamNodesKnown && streamNodes.length > 0 && (
-                              <code className="rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono dark:border-white/10 dark:bg-white/5">
-                                ?mode=stream&amp;stream_node_id=
-                                {streamNodes[0].id}
-                              </code>
-                            )}
-                          </div>
                         </div>
-                        <div className="rounded-lg border border-slate-200/80 bg-white p-2.5 dark:border-white/10 dark:bg-white/[0.04]">
-                          <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-stone-500">
-                            Header
-                          </p>
-                          <p className="mt-1.5 text-[11px] leading-5 text-slate-600 dark:text-stone-300">
-                            <code className="font-mono text-brand-700 dark:text-brand-300">Content-Type</code>
-                          </p>
-                          <p className="text-[11px] leading-5 text-slate-500 dark:text-stone-400">
-                            application/json
-                            <br />
-                            multipart/form-data（有文件）
-                          </p>
-                        </div>
-                        <div className="rounded-lg border border-slate-200/80 bg-white p-2.5 dark:border-white/10 dark:bg-white/[0.04]">
-                          <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-stone-500">
-                            Body
-                          </p>
-                          <p className="mt-1.5 text-[11px] leading-5 text-slate-600 dark:text-stone-300">
-                            <code className="font-mono text-brand-700 dark:text-brand-300">inputs</code>
-                          </p>
-                          <p className="text-[11px] leading-5 text-slate-500 dark:text-stone-400">
-                            下面的工作流参数
-                          </p>
-                        </div>
-                      </div>
-                    </section>
-
-                    <section>
-                      <div className="mb-2 flex items-baseline justify-between gap-2">
-                        <h4 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-stone-400">
-                          inputs 字段
-                        </h4>
-                        <span className="text-[11px] text-slate-400 dark:text-stone-500">
-                          文件字段使用 multipart part，part 名就是字段名
-                        </span>
-                      </div>
-                      <div className="overflow-hidden rounded-lg border border-slate-200/80 dark:border-white/10">
-                        {app.inputs.length > 0 ? (
-                          <table className="w-full table-fixed text-left text-[11px]">
-                            <thead className="bg-slate-50 text-slate-500 dark:bg-white/[0.04] dark:text-stone-400">
-                              <tr>
-                                <th className="w-[22%] px-2.5 py-2 font-medium">字段</th>
-                                <th className="w-[22%] px-2.5 py-2 font-medium">类型</th>
-                                <th className="w-[12%] px-2.5 py-2 font-medium">必填</th>
-                                <th className="px-2.5 py-2 font-medium">说明</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-100 text-slate-600 dark:divide-white/5 dark:text-stone-300">
-                              {app.inputs.map((field) => (
-                                <tr key={field.name}>
-                                  <td className="break-all px-2.5 py-2 font-mono text-brand-700 dark:text-brand-300">
-                                    {field.name}
-                                  </td>
-                                  <td className="px-2.5 py-2 font-mono">
-                                    {INPUT_TYPE_LABEL[field.type] || field.type}
-                                  </td>
-                                  <td className="px-2.5 py-2">
-                                    {field.required ? (
-                                      <span className="text-rose-600 dark:text-rose-300">是</span>
-                                    ) : (
-                                      <span className="text-slate-400 dark:text-stone-500">否</span>
-                                    )}
-                                  </td>
-                                  <td className="px-2.5 py-2 leading-5">
-                                    {field.description || "—"}
-                                    {field.default !== undefined &&
-                                      field.default !== null && (
-                                        <span className="ml-1 text-slate-400 dark:text-stone-500">
-                                          默认：{JSON.stringify(field.default)}
-                                        </span>
-                                      )}
-                                  </td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        ) : (
-                          <p className="px-3 py-3 text-[11px] text-slate-500 dark:text-stone-400">
-                            这个应用没有输入参数，请求体传 {"{}"} 即可。
-                          </p>
-                        )}
                       </div>
                     </section>
 
@@ -1293,22 +1506,14 @@ ${requestExampleText}
                           复制示例
                         </Button>
                       </div>
-                      <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[11px] leading-5">
-                        <span className="font-medium text-slate-600 dark:text-stone-300">
-                          URL Query
-                        </span>
-                        <code className="rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-brand-700 dark:border-white/10 dark:bg-white/5 dark:text-brand-300">
-                          {exampleQuery}
-                        </code>
-                        <span className="text-slate-400 dark:text-stone-500">
-                          mode / stream_node_id / conversation_id 不放进请求体
-                        </span>
-                      </div>
                       {fileFields.length > 0 ? (
                         <>
                           <p className="mb-2 rounded-md bg-amber-50 px-2.5 py-2 text-[11px] leading-5 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">
                             该应用包含文件参数，必须使用 multipart/form-data；
                             文件字段不能放进 inputs JSON。
+                          </p>
+                          <p className="mb-2 text-[11px] leading-5 text-slate-500 dark:text-stone-400">
+                            单文件不超过 20MB，单次请求不超过 22MB；每个文件字段最多 10 个文档或 4 张图片。文档支持 PDF / DOCX / PPTX / XLSX / TXT / MD / CSV / JSON，图片支持 PNG / JPEG / WEBP。multipart 里只放 inputs 和文件字段，多传其它字段会返回 400「未知的表单字段」。
                           </p>
                           <pre className="overflow-x-auto rounded-lg bg-slate-950 p-3 font-mono text-[11px] leading-5 text-slate-100">
                             {multipartExample}
@@ -1330,7 +1535,61 @@ ${requestExampleText}
                       <h4 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-stone-400">
                         返回参数
                       </h4>
-                      <p className="mb-1.5 text-[11px] font-medium text-slate-500 dark:text-stone-400">
+                      <p className="mb-1.5 text-[11px] leading-5 text-slate-500 dark:text-stone-400">
+                        HTTP 200 只代表请求已被受理；运行成败以 <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-slate-600 dark:bg-white/10 dark:text-stone-300">status</code> 判定。<code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-slate-600 dark:bg-white/10 dark:text-stone-300">status</code> 与 <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-slate-600 dark:bg-white/10 dark:text-stone-300">error_code</code> 在非流式 JSON 与流式终态事件中含义相同。
+                      </p>
+                      <div className="overflow-hidden rounded-lg border border-slate-200/80 dark:border-white/10">
+                        <table className="w-full table-fixed text-left text-[11px]">
+                          <thead className="bg-slate-50 text-slate-500 dark:bg-white/[0.04] dark:text-stone-400">
+                            <tr>
+                              <th className="w-[24%] px-2.5 py-2 font-medium">status</th>
+                              <th className="px-2.5 py-2 font-medium">含义</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 text-slate-600 dark:divide-white/5 dark:text-stone-300">
+                            {[
+                              ["succeeded", "运行成功，结果在 outputs"],
+                              ["failed", "运行失败，原因见 error_code / error_message / error_node_id"],
+                              ["stopped", "运行被停止"],
+                            ].map(([name, desc]) => (
+                              <tr key={name}>
+                                <td className="px-2.5 py-2 font-mono text-brand-700 dark:text-brand-300">{name}</td>
+                                <td className="px-2.5 py-2 leading-5">{desc}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                      <div className="mt-2 overflow-hidden rounded-lg border border-slate-200/80 dark:border-white/10">
+                        <table className="w-full table-fixed text-left text-[11px]">
+                          <thead className="bg-slate-50 text-slate-500 dark:bg-white/[0.04] dark:text-stone-400">
+                            <tr>
+                              <th className="w-[32%] px-2.5 py-2 font-medium">error_code</th>
+                              <th className="px-2.5 py-2 font-medium">含义</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 text-slate-600 dark:divide-white/5 dark:text-stone-300">
+                            {[
+                              ["LLM_API_ERROR", "模型接口报错，如余额不足"],
+                              ["SANDBOX_UNAVAILABLE", "代码沙箱不可用"],
+                              ["HTTP_CONNECTION_ERROR", "节点外部请求失败"],
+                              ["VARIABLE_NOT_FOUND", "节点引用的变量不存在"],
+                              ["API_STREAM_TIMEOUT", "流式超时"],
+                            ].map(([name, desc]) => (
+                              <tr key={name}>
+                                <td className="px-2.5 py-2 font-mono text-brand-700 dark:text-brand-300">{name}</td>
+                                <td className="px-2.5 py-2 leading-5">{desc}</td>
+                              </tr>
+                            ))}
+                            <tr>
+                              <td colSpan={2} className="px-2.5 py-2 leading-5 text-slate-500 dark:text-stone-400">
+                                错误码会继续扩展，请按字符串处理。
+                              </td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </div>
+                      <p className="mb-1.5 mt-3 text-[11px] font-medium text-slate-500 dark:text-stone-400">
                         非流式：application/json
                       </p>
                       <div className="overflow-hidden rounded-lg border border-slate-200/80 dark:border-white/10">
@@ -1346,13 +1605,17 @@ ${requestExampleText}
                             {[
                               ["run_id", "number", "运行记录 ID"],
                               ["status", "string", "succeeded / failed / stopped"],
-                              ["outputs", "object", "结束节点聚合的工作流输出"],
+                              ["outputs", "object", "结束节点聚合的工作流输出；答案在 outputs.answer"],
                               ["elapsed_time", "number", "运行耗时，单位秒"],
                               ["total_tokens", "number", "本次运行消耗的 token 数"],
                               ["error_code", "string | null", "失败时的错误分类"],
                               ["error_message", "string | null", "失败原因"],
                               ["error_node_id", "string | null", "首个失败节点 ID"],
                               ["created_at", "string", "运行创建时间"],
+                              ["record_id", "string | null", "会话记录 ID；请求带 conversation_id 时返回"],
+                              ["knowledge_sources", "array", "本次命中的知识片段：node_id / title / kb_id / filename / score / content；最多 20 条，每条正文截断 1000 字，未命中时为 []"],
+                              ["reasoning_content", "string", "节点的思考过程；没有思考过程时为空串"],
+                              ["execution_steps", "array", "执行详情：title / node_type / status / elapsed_ms；最多 50 条，应用开启「展示执行详情」时才有内容"],
                             ].map(([name, type, desc]) => (
                               <tr key={name}>
                                 <td className="px-2.5 py-2 font-mono text-brand-700 dark:text-brand-300">{name}</td>
@@ -1364,8 +1627,42 @@ ${requestExampleText}
                         </table>
                       </div>
                       <p className="mb-1.5 mt-3 text-[11px] font-medium text-slate-500 dark:text-stone-400">
-                        流式：text/event-stream
+                        返回示例
                       </p>
+                      <pre className="overflow-x-auto rounded-lg bg-slate-950 p-3 font-mono text-[11px] leading-5 text-slate-100">
+                        {responseExampleText}
+                      </pre>
+                      <p className="mb-1.5 mt-3 text-[11px] font-medium text-slate-500 dark:text-stone-400">
+                        失败示例（HTTP 200，status=failed）
+                      </p>
+                      <pre className="overflow-x-auto rounded-lg bg-slate-950 p-3 font-mono text-[11px] leading-5 text-slate-100">
+                        {responseFailedExampleText}
+                      </pre>
+                      <div className="mb-1.5 mt-3 flex items-center gap-1.5">
+                        <p className="text-[11px] font-medium text-slate-500 dark:text-stone-400">
+                          流式：text/event-stream
+                        </p>
+                        <TooltipProvider delayDuration={150}>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <button
+                                type="button"
+                                aria-label="流式事件说明"
+                                className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-slate-400 outline-none transition hover:bg-slate-100 hover:text-slate-600 focus-visible:ring-2 focus-visible:ring-brand-300/60 dark:text-stone-500 dark:hover:bg-white/10 dark:hover:text-stone-300"
+                              >
+                                <HelpCircle className="h-3.5 w-3.5" />
+                              </button>
+                            </TooltipTrigger>
+                            <TooltipContent
+                              side="top"
+                              align="start"
+                              className="max-w-xs bg-slate-900 text-[11px] leading-5 text-slate-100"
+                            >
+                              约 15 秒没有事件时会推一行 : ping 注释保活；未在本表列出的事件与注释行请忽略，不要当作错误。
+                            </TooltipContent>
+                          </Tooltip>
+                        </TooltipProvider>
+                      </div>
                       <div className="overflow-hidden rounded-lg border border-slate-200/80 dark:border-white/10">
                         <table className="w-full table-fixed text-left text-[11px]">
                           <thead className="bg-slate-50 text-slate-500 dark:bg-white/[0.04] dark:text-stone-400">
@@ -1380,30 +1677,78 @@ ${requestExampleText}
                               <td className="px-2.5 py-2 leading-5"><code>{'{"run_id": 123, "mode": "stream"}'}</code></td>
                             </tr>
                             <tr>
+                              <td className="px-2.5 py-2 font-mono text-brand-700 dark:text-brand-300">answer.started</td>
+                              <td className="px-2.5 py-2 leading-5"><code>{'{"node_id": "llm_1", "node_title": "深度思考"}'}</code></td>
+                            </tr>
+                            <tr>
                               <td className="px-2.5 py-2 font-mono text-brand-700 dark:text-brand-300">answer.delta</td>
                               <td className="px-2.5 py-2 leading-5"><code>{'{"node_id": "llm_1", "chunk": "..."}'}</code></td>
                             </tr>
                             <tr>
+                              <td className="px-2.5 py-2 font-mono text-brand-700 dark:text-brand-300">reasoning.delta</td>
+                              <td className="px-2.5 py-2 leading-5">
+                                <code>{'{"node_id": "llm_1", "chunk": "..."}'}</code>
+                                <span className="block">节点的思考过程，与答案分流，条数可能很多</span>
+                              </td>
+                            </tr>
+                            <tr>
                               <td className="px-2.5 py-2 font-mono text-brand-700 dark:text-brand-300">run.completed</td>
-                              <td className="px-2.5 py-2 leading-5">最终结果，字段同非流式 JSON</td>
+                              <td className="px-2.5 py-2 leading-5">
+                                <code>{'{"run_id": 123, "status": "succeeded", "outputs": {"answer": "..."}}'}</code>
+                                <span className="block">最终结果，字段同非流式 JSON，并带 answer_node_id / answer_node_title / mode / stream_target</span>
+                              </td>
                             </tr>
                             <tr>
                               <td className="px-2.5 py-2 font-mono text-brand-700 dark:text-brand-300">run.failed</td>
-                              <td className="px-2.5 py-2 leading-5">运行失败或流式超时，带 error_code / error_message</td>
+                              <td className="px-2.5 py-2 leading-5">
+                                <code>{'{"run_id": 123, "status": "failed", "error_code": "..."}'}</code>
+                                <span className="block">运行失败或流式超时，带 error_code / error_message</span>
+                              </td>
                             </tr>
                             <tr>
                               <td className="px-2.5 py-2 font-mono text-brand-700 dark:text-brand-300">run.stopped</td>
-                              <td className="px-2.5 py-2 leading-5">运行被停止</td>
+                              <td className="px-2.5 py-2 leading-5">
+                                <code>{'{"run_id": 123, "status": "stopped"}'}</code>
+                                <span className="block">运行被停止</span>
+                              </td>
                             </tr>
                           </tbody>
                         </table>
                       </div>
+                      <p className="mb-1.5 mt-3 text-[11px] font-medium text-slate-500 dark:text-stone-400">
+                        流式示例
+                      </p>
+                      <pre className="overflow-x-auto rounded-lg bg-slate-950 p-3 font-mono text-[11px] leading-5 text-slate-100">
+                        {streamExampleText}
+                      </pre>
                     </section>
 
                     <section>
-                      <h4 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-stone-400">
-                        错误码
-                      </h4>
+                      <div className="mb-2 flex items-center gap-1.5">
+                        <h4 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-stone-400">
+                          错误码
+                        </h4>
+                        <TooltipProvider delayDuration={150}>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <button
+                                type="button"
+                                aria-label="错误码说明"
+                                className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-slate-400 outline-none transition hover:bg-slate-100 hover:text-slate-600 focus-visible:ring-2 focus-visible:ring-brand-300/60 dark:text-stone-500 dark:hover:bg-white/10 dark:hover:text-stone-300"
+                              >
+                                <HelpCircle className="h-3.5 w-3.5" />
+                              </button>
+                            </TooltipTrigger>
+                            <TooltipContent
+                              side="top"
+                              align="start"
+                              className="max-w-xs bg-slate-900 text-[11px] leading-5 text-slate-100"
+                            >
+                              业务失败不体现在 HTTP 状态码：HTTP 200 + status=failed 表示请求已受理但运行失败，原因见 error_code / error_message。
+                            </TooltipContent>
+                          </Tooltip>
+                        </TooltipProvider>
+                      </div>
                       <div className="overflow-hidden rounded-lg border border-slate-200/80 dark:border-white/10">
                         <table className="w-full table-fixed text-left text-[11px]">
                           <thead className="bg-slate-50 text-slate-500 dark:bg-white/[0.04] dark:text-stone-400">
@@ -1415,11 +1760,14 @@ ${requestExampleText}
                           <tbody className="divide-y divide-slate-100 text-slate-600 dark:divide-white/5 dark:text-stone-300">
                             {[
                               ["400", "输入参数、文件字段或 mode 不正确"],
+                              ["401", "需要访问口令（应用开启口令时）"],
+                              ["403", "当前 IP 不在应用的访问白名单内"],
                               ["404", "应用不存在或令牌已失效"],
-                              ["409", "应用已停用"],
+                              ["409", "应用当前不可运行：已停用 / 执行身份不可用 / 固定发布版本失效"],
                               ["413", "文件或请求体超过大小限制"],
                               ["415", "Content-Type 不是 JSON 或 multipart"],
                               ["429", "触发频率限制或每日运行上限"],
+                              ["500", "服务内部错误，可重试；持续出现请联系管理员"],
                               ["503", "文件存储暂不可用"],
                             ].map(([code, desc]) => (
                               <tr key={code}>
@@ -1431,6 +1779,111 @@ ${requestExampleText}
                         </table>
                       </div>
                     </section>
+
+                    </>
+                    )}
+                    {apiMode === "maxkb" && (
+                      <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/50 p-4 dark:border-emerald-500/30 dark:bg-emerald-500/10">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h4 className="flex items-center gap-1.5 text-sm font-semibold text-emerald-900 dark:text-emerald-200">
+                            <Terminal className="h-4 w-4" />
+                            MaxKB 兼容
+                          </h4>
+                          <span className="text-[11px] text-emerald-700/80 dark:text-emerald-300/80">
+                            原有 MaxKB 接入：只换 Base URL 和 API Key
+                          </span>
+                        </div>
+                        <div className="mt-3 space-y-2">
+                          <div className="flex items-center gap-2 rounded-lg bg-white/80 px-2.5 py-2 dark:bg-white/5">
+                            <span className="w-16 shrink-0 text-[11px] font-medium text-slate-500 dark:text-stone-400">
+                              Base URL
+                            </span>
+                            <code className="min-w-0 flex-1 break-all font-mono text-[11px] text-slate-700 dark:text-stone-200">
+                              {maxkbBaseUrl}
+                            </code>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-7 shrink-0 px-2"
+                              onClick={() => void copy("Base URL", maxkbBaseUrl)}
+                            >
+                              <Copy className="h-3 w-3" />
+                            </Button>
+                          </div>
+                          <div className="flex items-center gap-2 rounded-lg bg-white/80 px-2.5 py-2 dark:bg-white/5">
+                            <span className="w-16 shrink-0 text-[11px] font-medium text-slate-500 dark:text-stone-400">
+                              API Key
+                            </span>
+                            <code className="min-w-0 flex-1 break-all font-mono text-[11px] text-slate-700 dark:text-stone-200">
+                              {token}
+                            </code>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-7 shrink-0 px-2"
+                              onClick={() => void copy("API Key", token)}
+                            >
+                              <Copy className="h-3 w-3" />
+                            </Button>
+                          </div>
+                        </div>
+                        <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                          <div className="rounded-lg bg-white/80 p-2.5 dark:bg-white/5">
+                            <p className="font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                              1 · GET /chat/api/open
+                            </p>
+                            <p className="mt-1 text-[11px] leading-5 text-slate-500 dark:text-stone-400">
+                              返回的 data 就是 chat_id
+                            </p>
+                          </div>
+                          <div className="rounded-lg bg-white/80 p-2.5 dark:bg-white/5">
+                            <p className="font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                              2 · POST /chat/api/chat_message/&#123;chat_id&#125;
+                            </p>
+                            <p className="mt-1 text-[11px] leading-5 text-slate-500 dark:text-stone-400">
+                              body 传 message、stream；stream=true 返回 SSE
+                            </p>
+                          </div>
+                        </div>
+                        <pre className="mt-3 overflow-x-auto rounded-lg bg-slate-950 p-3 font-mono text-[11px] leading-5 text-slate-100">
+                          {maxkbCurlExample}
+                        </pre>
+                        <details className="mt-3 rounded-lg border border-emerald-200/70 bg-white/70 dark:border-emerald-500/20 dark:bg-white/5">
+                          <summary className="cursor-pointer select-none px-2.5 py-2 text-[11px] font-medium text-emerald-800 dark:text-emerald-200">
+                            更多接口（可选）
+                          </summary>
+                          <div className="space-y-1.5 border-t border-emerald-200/50 px-2.5 py-2 dark:border-emerald-500/20">
+                            {[
+                              ["GET", "/chat/api/application/profile", "应用信息与输入字段"],
+                              ["POST", "/chat/api/chat/completions", "OpenAI 兼容，支持流式"],
+                              ["GET", "/chat/api/historical_conversation/{chat_id}/record/{record_id}", "单条记录、知识来源、思考过程"],
+                              ["GET", "/chat/api/historical_conversation_record/{chat_id}", "记录列表（分页）"],
+                              ["POST", "/chat/api/chat_message/{chat_id}", "带 re_chat=true + chat_record_id 重新生成"],
+                            ].map(([method, path, desc]) => (
+                              <div
+                                key={path + method}
+                                className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[11px] leading-5"
+                              >
+                                <span className="w-9 shrink-0 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                  {method}
+                                </span>
+                                <code className="break-all font-mono text-slate-600 dark:text-stone-300">
+                                  {path}
+                                </code>
+                                <span className="text-slate-400 dark:text-stone-500">{desc}</span>
+                              </div>
+                            ))}
+                            <p className="pt-1 text-[10px] leading-4 text-slate-400 dark:text-stone-500">
+                              兼容 MaxKB 的 Base URL 写法：把 Base URL 设为
+                              <code className="mx-1 font-mono">/chat/api/{"{app_id}"}</code>
+                              也能用（例如 /chat/api/{app.slug}），接口路径不变，鉴权仍按 API Key。
+                            </p>
+                          </div>
+                        </details>
+                      </div>
+                    )}
                   </div>
                 </details>
               </div>
@@ -1546,6 +1999,98 @@ ${requestExampleText}
                 0 表示不限制。应用内运行、分享页、嵌入页和 API 都计入当天次数。
               </p>
             </div>
+            </div>
+          </section>
+
+          <section className="mt-4 rounded-xl border border-slate-200 p-4 dark:border-white/10">
+            <div className="flex items-center gap-2">
+              <Share2 className="h-4 w-4 text-brand-600 dark:text-brand-300" />
+              <h3 className="text-sm font-semibold text-slate-800 dark:text-stone-100">
+                分享页外观与访问控制
+              </h3>
+              <SectionToggle
+                collapsed={collapsedSections.pageSettings}
+                onToggle={() => toggleSection("pageSettings")}
+              />
+            </div>
+            <div className={collapsedSections.pageSettings ? "hidden" : ""}>
+              <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-stone-400">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2 py-0.5 dark:bg-white/5">
+                  <span
+                    className="h-3 w-3 rounded-full border border-black/10"
+                    style={{
+                      backgroundColor: expandHexColor(app.theme_color) || "#2853a2",
+                    }}
+                  />
+                  主题色
+                </span>
+                {(
+                  [
+                    ["LOGO", Boolean(app.logo_url)],
+                    ["知识来源", app.show_source !== false],
+                    ["执行详情", app.show_execution_detail === true],
+                    ["历史对话", app.show_history !== false],
+                    ["分享对话", app.allow_share_conversation === true],
+                    ["访问口令", Boolean(app.access_code)],
+                    ["IP 白名单", app.whitelist_enabled === true],
+                  ] as const
+                ).map(([label, on]) => (
+                  <span
+                    key={label}
+                    className="rounded-full bg-slate-100 px-2 py-0.5 dark:bg-white/5"
+                  >
+                    {label} {on ? "开" : "关"}
+                  </span>
+                ))}
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => setDisplayOpen(true)}
+                >
+                  显示设置
+                </Button>
+              </div>
+            </div>
+          </section>
+
+          <section className="mt-4 rounded-xl border border-slate-200 p-4 dark:border-white/10">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 text-brand-600 dark:text-brand-300" />
+              <h3 className="text-sm font-semibold text-slate-800 dark:text-stone-100">
+                回答反馈
+              </h3>
+              <SectionToggle
+                collapsed={collapsedSections.feedback}
+                onToggle={() => toggleSection("feedback")}
+              />
+            </div>
+            <div className={collapsedSections.feedback ? "hidden" : ""}>
+              <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-stone-400">
+                点赞 {votes?.counts.like ?? 0} · 点踩 {votes?.counts.dislike ?? 0}
+              </p>
+              <div className="mt-2 space-y-1.5">
+                {(votes?.items ?? []).slice(0, 5).map((item, index) => (
+                  <div
+                    key={`${item.record_id}-${index}`}
+                    className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs text-slate-600 dark:bg-white/5 dark:text-stone-300"
+                  >
+                    <span>{item.vote === "like" ? "点赞" : "点踩"}</span>
+                    <span className="min-w-0 flex-1 truncate text-slate-400 dark:text-stone-500">
+                      {item.reason || "—"}
+                    </span>
+                    <span className="shrink-0 text-[11px] text-slate-400 dark:text-stone-500">
+                      {item.created_at.replace("T", " ").slice(0, 16)}
+                    </span>
+                  </div>
+                ))}
+                {(votes?.items ?? []).length === 0 && (
+                  <p className="text-xs text-slate-400 dark:text-stone-500">
+                    还没有反馈。
+                  </p>
+                )}
+              </div>
             </div>
           </section>
 
@@ -2241,6 +2786,10 @@ ${requestExampleText}
           <GenericChannelSection
             appId={app.id}
             onChanged={() => void loadChannels(app.id)}
+            collapsed={collapsedSections.generic}
+            onCollapsedChange={(collapsed) =>
+              setCollapsedSections((prev) => ({ ...prev, generic: collapsed }))
+            }
           />
 
           <section className="mt-4 rounded-xl border border-slate-200 p-4 dark:border-white/10">
@@ -2316,6 +2865,13 @@ ${requestExampleText}
           </section>
         </DialogContent>
       </Dialog>
+
+      <AppDisplaySettingsDialog
+        app={app}
+        open={displayOpen}
+        onOpenChange={setDisplayOpen}
+        onSaved={onChanged}
+      />
 
       <ConfirmDialog
         open={Boolean(confirm)}
