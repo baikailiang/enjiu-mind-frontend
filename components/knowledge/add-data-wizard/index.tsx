@@ -37,7 +37,7 @@ interface AddDataWizardProps {
 const FILE_STEPS = [
   { id: 0, title: "数据录入", description: "上传文件或输入链接" },
   { id: 1, title: "解析策略", description: "配置画面与音视频的解析方式" },
-  { id: 2, title: "索引分块", description: "配置向量化参数" },
+  { id: 2, title: "索引切片", description: "配置向量化参数" },
 ];
 
 // 网页链接没有内容理解与分块可配——后端对抓回的页面按默认策略处理，

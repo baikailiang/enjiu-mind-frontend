@@ -827,7 +827,7 @@ export function StepIntent({ control, setValue }: StepIntentProps) {
                     </span>
                   </div>
                   <p className="mt-0.5 text-xs text-slate-500 dark:text-stone-400">
-                    决定语音转写之外，是否解析画面内容
+                    决定语音识别之外，是否解析画面内容
                   </p>
                 </div>
               </header>
@@ -928,7 +928,7 @@ export function StepIntent({ control, setValue }: StepIntentProps) {
                     </span>
                   </div>
                   <p className="mt-0.5 text-xs text-slate-500 dark:text-stone-400">
-                    语音转写与画面抽帧的细节
+                    语音识别与画面抽帧的细节
                   </p>
                 </div>
               </header>
@@ -944,8 +944,8 @@ export function StepIntent({ control, setValue }: StepIntentProps) {
                         <TooltipInfo
                           text={
                             <div className="space-y-1">
-                              <div>标准模型：速度快</div>
-                              <div>高级模型：速度慢，但对专业术语和方言识别更准确</div>
+                              <div>标准：速度快</div>
+                              <div>高级：速度慢，但对专业术语和方言识别更准确</div>
                             </div>
                           }
                         />
@@ -1182,11 +1182,6 @@ export function StepIntent({ control, setValue }: StepIntentProps) {
                   为每个文件生成结构化的知识概览
                 </p>
               </div>
-              <Switch
-                id="enable-overview"
-                checked={enableOverview}
-                onCheckedChange={(checked) => setValue("enableOverview", checked)}
-              />
             </header>
             <AnimatePresence initial={false}>
               {enableOverview && (

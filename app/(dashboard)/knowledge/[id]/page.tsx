@@ -241,9 +241,6 @@ export default function KnowledgeDetailPage() {
           <h1 className="min-w-0 truncate text-xl font-bold text-brand-800 dark:text-brand-200">{kb.name}</h1>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          {/* 成员管理：后端接口早就有了，这里补上入口。
-              只有库管理权限（owner / 超管）才看得到 —— 与后端
-              can_manage_kb 的判定一致，避免「点进去才发现没权限」 */}
           {/* 整库图谱：把这个库下所有任务抽出的实体与关系画在一张图上。
               只读入口，与任务详情里的单任务预览共用同一套渲染 */}
           <Button
@@ -255,17 +252,9 @@ export default function KnowledgeDetailPage() {
             <Network className="mr-1.5 h-4 w-4" />
             整库图谱
           </Button>
-          {/* 对齐待复核：没对齐上、但有候选的知识点，进这里等人工复核。
-              只读入口，复核动作后期待开发 */}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setReviewOpen(true)}
-          >
-            <ClipboardCheck className="mr-1.5 h-4 w-4" />
-            对齐待复核
-          </Button>
+          {/* 成员管理：后端接口早就有了，这里补上入口。
+              只有库管理权限（owner / 超管）才看得到 —— 与后端
+              can_manage_kb 的判定一致，避免「点进去才发现没权限」 */}
           {kb.can_manage && (
             <Button
               type="button"
@@ -277,6 +266,17 @@ export default function KnowledgeDetailPage() {
               成员管理
             </Button>
           )}
+          {/* 对齐待复核：没对齐上、但有候选的知识点，进这里等人工复核。
+              只读入口，复核动作后期待开发 */}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setReviewOpen(true)}
+          >
+            <ClipboardCheck className="mr-1.5 h-4 w-4" />
+            对齐待复核
+          </Button>
           {/* 重建索引：换过向量模型后用它把存量文档按新模型重算一遍。
               只有库管理权限可见 —— 与后端 can_manage_kb 的判定一致 */}
           {kb.can_manage && (
@@ -445,13 +445,19 @@ export default function KnowledgeDetailPage() {
           <DialogHeader>
             <DialogTitle>重建索引</DialogTitle>
             <DialogDescription>
-              重建会按原文档重新切分并重新生成向量。
+              将按原文档重新切分并重新生成向量，操作不可撤销。
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
-            <p className="rounded-lg border border-amber-200/80 bg-amber-50/70 px-3.5 py-3 text-xs leading-relaxed text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
-              重建索引会覆盖所有手动编辑和手动新增的分块。已禁用的分块也会按原文档重新生成并恢复。
-            </p>
+            <div className="rounded-lg border border-rose-200/80 bg-rose-50/70 px-3.5 py-3 text-xs leading-relaxed text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200">
+              <p className="font-medium">请确认后再操作：</p>
+              <ul className="mt-1.5 list-disc space-y-1 pl-4">
+                <li>通常仅在更换向量模型或向量数据异常时需要重建。</li>
+                <li>会覆盖所有手动编辑和手动新增的切片；已禁用切片会重新生成并恢复启用。</li>
+                <li>重建期间该知识库的检索结果不完整，完成后恢复。</li>
+                <li>音视频资料不在重建范围内，需重新上传。</li>
+              </ul>
+            </div>
             <div className="flex justify-end gap-2">
               <Button
                 type="button"

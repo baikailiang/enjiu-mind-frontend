@@ -140,7 +140,13 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
                   <SelectItem value="monthly">每月</SelectItem>
                 </SelectContent>
               </Select>
-              <TooltipInfo text="系统自动检查网页变动并差量更新知识库" />
+              <TooltipInfo
+                text={
+                  syncFrequency === "manual"
+                    ? "手动模式不会自动同步网页变动"
+                    : "系统会按所选频率检查网页变动并差量更新知识库"
+                }
+              />
             </div>
           )}
         </div>
@@ -343,7 +349,7 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
                   <div>
                     <Label className="text-sm font-medium text-slate-700 dark:text-stone-200">
                       请求间隔 (ms)
-                      <TooltipInfo text="两次请求之间的最小间隔毫秒数，防止被目标网站封禁 IP。抓取是纯静态 HTTP 请求，不会执行 JavaScript，动态渲染的内容可能无法获取" />
+                      <TooltipInfo text="两次请求之间的最小间隔毫秒数，防止被目标网站封禁 IP。" />
                     </Label>
                     <p className="mt-0.5 text-sm text-slate-400 dark:text-stone-500">防止被目标网站封禁 IP</p>
                   </div>

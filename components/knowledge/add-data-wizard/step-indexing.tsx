@@ -46,7 +46,7 @@ const ALL_CHUNK_OPTIONS: {
   {
     value: "timeline",
     label: "按时间轴切分",
-    desc: "适用于音视频课程的章节划分",
+    desc: "用于对音视频内容进行切分",
   },
 ];
 
@@ -284,7 +284,7 @@ export function StepIndexing({ control, setValue }: StepIndexingProps) {
                   而原来的 FileText 表达的是「切什么」，和标题对不上。
                   Layers 的层叠感也更贴近「把正文切成一块块」 */}
               <Layers className="h-4 w-4 text-brand-600 dark:text-brand-300" />
-              <span className="text-sm font-semibold text-slate-700 dark:text-stone-200">分块策略</span>
+              <span className="text-sm font-semibold text-slate-700 dark:text-stone-200">切片策略</span>
             </header>
             <div className="space-y-3 border-l-2 border-brand-200/80 pl-4 dark:border-brand-500/25">
               <div className={cn("grid gap-3", docOptions.length >= 2 && "sm:grid-cols-2")}>
@@ -461,7 +461,6 @@ export function StepIndexing({ control, setValue }: StepIndexingProps) {
                   <motion.div key="timeline" {...panelVariants} className="overflow-hidden">
                     <Card className="p-4">
                       <h4 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-800 dark:text-stone-200">
-                        <Info className="h-4 w-4 text-brand-600 dark:text-brand-400" />
                         音视频时间轴切分参数
                       </h4>
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

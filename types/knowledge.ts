@@ -191,6 +191,8 @@ export interface KgGlobalResultSummary {
   /** built 时的构建方式：冷启动 / 增量分流 */
   mode?: "cold_start" | "incremental";
   texts?: number;
+  /** skipped 时全局聚类至少需要的课程数 */
+  min_texts?: number;
   clusters?: number;
   summarized?: number | null;
   llm_calls?: number | null;

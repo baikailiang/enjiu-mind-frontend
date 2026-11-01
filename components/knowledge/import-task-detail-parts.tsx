@@ -137,78 +137,140 @@ export interface StatItem {
   tone: string;
   label: string;
   value: React.ReactNode;
-  /** 缺数据时的说明；给 null 时占位行仍在，卡片高度不跳 */
+  /** 缺数据时的说明；同组存在提示时，无提示项保留占位行对齐；全组无提示则不渲染占位行 */
   hint?: string | null;
+  /** 整块可点击时传入；用于分块数量这类「点击进入管理」的指标 */
+  onClick?: () => void;
+  /** 可点击块悬停时的说明 */
+  title?: string;
 }
 
 /** 概览指标条：横向三格、竖线分隔，和知识库页顶部的概览区同一套语言 */
 export function StatStrip({ items }: { items: StatItem[] }) {
+  const hasHint = items.some((item) => item.hint != null);
   // 只有两项时（文档/音频：分块 + 耗时）不再套三列网格，改成两张等宽横卡，
   // 避免第三列空着、数字挤在左边。
   if (items.length === 2) {
     return (
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        {items.map((item) => (
-          <div
-            key={item.label}
-            className="flex items-center justify-between gap-4 rounded-xl border border-brand-100/70 bg-white/50 px-4 py-3.5 dark:border-brand-500/20 dark:bg-white/5"
-          >
-            <div className="flex min-w-0 items-center gap-2.5">
-              <span
-                className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-lg", item.tone)}
-                aria-hidden
-              >
-                {item.icon}
-              </span>
-              <div className="min-w-0">
-                <p className="truncate text-xs text-slate-500 dark:text-stone-400">
-                  {item.label}
-                </p>
-                <p
-                  className={cn(
-                    "mt-0.5 truncate text-[11px]",
-                    item.hint ? "text-slate-400 dark:text-stone-500" : "text-transparent",
-                  )}
+        {items.map((item) => {
+          const content = (
+            <>
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span
+                  className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-lg", item.tone)}
+                  aria-hidden
                 >
-                  {item.hint ?? "·"}
-                </p>
+                  {item.icon}
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-xs text-slate-500 dark:text-stone-400">
+                    {item.label}
+                  </p>
+                  {hasHint && (
+                    <p
+                      className={cn(
+                        "mt-0.5 truncate text-[11px]",
+                        item.hint ? "text-slate-400 dark:text-stone-500" : "text-transparent",
+                      )}
+                    >
+                      {item.hint ?? "·"}
+                    </p>
+                  )}
+                </div>
               </div>
+              <span
+                className={cn(
+                  "shrink-0 text-2xl font-semibold leading-none tracking-tight tabular-nums text-brand-800 dark:text-brand-200",
+                  item.onClick &&
+                    "underline decoration-dotted underline-offset-4 group-hover:text-brand-600 dark:group-hover:text-brand-300",
+                )}
+              >
+                {item.value}
+              </span>
+            </>
+          );
+          const className = cn(
+            "flex items-center justify-between gap-4 rounded-xl border border-brand-100/70 bg-white/50 px-4 py-3.5 dark:border-brand-500/20 dark:bg-white/5",
+            item.onClick &&
+              "group w-full cursor-pointer text-left transition-colors hover:border-brand-300 hover:bg-white/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:ring-offset-2 dark:hover:border-brand-400/50 dark:hover:bg-white/10",
+          );
+          return item.onClick ? (
+            <button
+              key={item.label}
+              type="button"
+              onClick={item.onClick}
+              title={item.title}
+              className={className}
+            >
+              {content}
+            </button>
+          ) : (
+            <div key={item.label} className={className}>
+              {content}
             </div>
-            <span className="shrink-0 text-2xl font-semibold leading-none tracking-tight tabular-nums text-brand-800 dark:text-brand-200">
-              {item.value}
-            </span>
-          </div>
-        ))}
+          );
+        })}
       </div>
     );
   }
 
   return (
     <div className="grid grid-cols-1 divide-y divide-brand-100/70 sm:grid-cols-3 sm:divide-x sm:divide-y-0 overflow-hidden rounded-xl border border-brand-100/70 bg-white/50 dark:divide-brand-500/20 dark:border-brand-500/20 dark:bg-white/5">
-      {items.map((item) => (
-        <div key={item.label} className="flex flex-col gap-1 px-3.5 py-3">
-          <span className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-stone-400">
-            <span
-              className={cn("flex h-5 w-5 shrink-0 items-center justify-center rounded-md", item.tone)}
-              aria-hidden
-            >
-              {item.icon}
+      {items.map((item) => {
+        const content = (
+          <>
+            <span className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-stone-400">
+              <span
+                className={cn("flex h-5 w-5 shrink-0 items-center justify-center rounded-md", item.tone)}
+                aria-hidden
+              >
+                {item.icon}
+              </span>
+              <span className="truncate">{item.label}</span>
             </span>
-            <span className="truncate">{item.label}</span>
-          </span>
-          <span className="text-xl font-semibold leading-none tracking-tight tabular-nums text-brand-800 dark:text-brand-200">
-            {item.value}
-          </span>
-          <span
-            className={cn(
-              "text-[11px]",
-              item.hint ? "text-slate-400 dark:text-stone-500" : "text-transparent",
+            <span
+              className={cn(
+                "text-xl font-semibold leading-none tracking-tight tabular-nums text-brand-800 dark:text-brand-200",
+                item.onClick &&
+                  "underline decoration-dotted underline-offset-4 group-hover:text-brand-600 dark:group-hover:text-brand-300",
+              )}
+            >
+              {item.value}
+            </span>
+            {hasHint && (
+              <span
+                className={cn(
+                  "text-[11px]",
+                  item.hint ? "text-slate-400 dark:text-stone-500" : "text-transparent",
+                )}
+              >
+                {item.hint ?? "·"}
+              </span>
             )}
+          </>
+        );
+        const className = cn(
+          "flex flex-col gap-1 px-3.5 py-3",
+          item.onClick &&
+            "group w-full cursor-pointer text-left transition-colors hover:bg-white/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-400 dark:hover:bg-white/10",
+        );
+        return item.onClick ? (
+          <button
+            key={item.label}
+            type="button"
+            onClick={item.onClick}
+            title={item.title}
+            className={className}
           >
-            {item.hint ?? "·"}
-          </span>
-        </div>
-      ))}
+            {content}
+          </button>
+        ) : (
+          <div key={item.label} className={className}>
+            {content}
+          </div>
+        );
+      })}
     </div>
   );
 }

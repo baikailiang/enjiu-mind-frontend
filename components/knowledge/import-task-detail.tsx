@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import {
   AlertCircle,
@@ -68,6 +68,51 @@ function formatDuration(
   return rest > 0 ? `${minutes} 分 ${rest} 秒` : `${minutes} 分钟`;
 }
 
+function extractTranscriptBody(markdown: string): string {
+  const heading = markdown.match(/^##\s*(?:转写正文|语音转写)\s*$/m);
+  let body = "";
+  if (heading && heading.index !== undefined) {
+    const rest = markdown.slice(heading.index + heading[0].length);
+    const nextHeading = rest.search(/^##\s+/m);
+    body = nextHeading >= 0 ? rest.slice(0, nextHeading) : rest;
+  } else {
+    const lines = markdown.split("\n");
+    const start = lines.findIndex((line) => /^\[[0-9:.]+\]/.test(line));
+    const slice = start >= 0 ? lines.slice(start) : lines;
+    const next = slice.findIndex(
+      (line, index) => index > 0 && line.startsWith("## "),
+    );
+    body = (next >= 0 ? slice.slice(0, next) : slice).join("\n");
+  }
+  return body.trim();
+}
+
+function extractVisualDescriptions(markdown: string): string {
+  const heading = markdown.match(/^##\s*画面描述\s*$/m);
+  if (!heading || heading.index === undefined) return "";
+  const rest = markdown.slice(heading.index + heading[0].length);
+  const nextHeading = rest.search(/^##\s+/m);
+  const section = nextHeading >= 0 ? rest.slice(0, nextHeading) : rest;
+  const lines: string[] = [];
+  for (const raw of section.split("\n")) {
+    const line = raw.trim();
+    if (!line.startsWith("|") || !line.endsWith("|")) continue;
+    const cells = line.slice(1, -1).split("|").map((cell) => cell.trim());
+    if (cells.length < 2) continue;
+    const time = cells[0];
+    if (time === "时间点" || /^:?-{2,}:?$/.test(time)) continue;
+    const text = cells.slice(1).join("|").trim();
+    if (text) lines.push(`[${time}] 画面：${text}`);
+  }
+  return lines.join("\n");
+}
+
+function extractVideoBody(markdown: string): string {
+  return [extractTranscriptBody(markdown), extractVisualDescriptions(markdown)]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
 function taskTypeLabel(task: ImportTask): string {
   if (task.task_type === "url_page") return "网页";
   if (task.task_type === "url_attachment") return "网页附件";
@@ -115,11 +160,13 @@ export function ImportTaskDetailDialog({
   /** 打开知识图谱预览的任务；null 表示预览弹窗关闭 */
   const [graphPreviewTask, setGraphPreviewTask] = useState<ImportTask | null>(null);
   const [chunkManagerOpen, setChunkManagerOpen] = useState(false);
+  const taskIdRef = useRef<string | null>(null);
 
   const open = task !== null;
   const failed = task?.status === "failed";
 
   useEffect(() => {
+    taskIdRef.current = task?.task_id ?? null;
     if (!task) {
       setDetail(null);
       setMarkdown(null);
@@ -153,18 +200,20 @@ export function ImportTaskDetailDialog({
             if (alive) setMarkdown(null);
           }
         }
-        const count = Math.min(res.images.length, MAX_IMAGE_THUMBS);
-        const loaded: Thumb[] = [];
-        for (let index = 0; index < count; index += 1) {
-          try {
-            const blob = await fetchImportTaskImage(kbId, task.task_id, index);
-            const url = URL.createObjectURL(blob);
-            createdUrls.push(url);
-            loaded.push({ index, url });
-          } catch {
-            break;
+        if (detectFileType(task.filename) !== "video") {
+          const count = Math.min(res.images.length, MAX_IMAGE_THUMBS);
+          const loaded: Thumb[] = [];
+          for (let index = 0; index < count; index += 1) {
+            try {
+              const blob = await fetchImportTaskImage(kbId, task.task_id, index);
+              const url = URL.createObjectURL(blob);
+              createdUrls.push(url);
+              loaded.push({ index, url });
+            } catch {
+              break;
+            }
+            if (alive) setThumbs([...loaded]);
           }
-          if (alive) setThumbs([...loaded]);
         }
       })
       .catch((err) => {
@@ -179,6 +228,17 @@ export function ImportTaskDetailDialog({
       createdUrls.forEach((url) => URL.revokeObjectURL(url));
     };
   }, [kbId, task]);
+
+  async function refreshDetail() {
+    const taskId = task?.task_id;
+    if (!taskId) return;
+    try {
+      const res = await getImportTaskResult(kbId, taskId);
+      if (taskIdRef.current === taskId) setDetail(res);
+    } catch {
+      // 刷新失败时保留现有详情，重新打开弹窗会再次加载
+    }
+  }
 
   /** 下载原始文件：带鉴权取回 Blob 后交给浏览器的下载行为，保留原文件名 */
   async function downloadSource() {
@@ -229,6 +289,7 @@ export function ImportTaskDetailDialog({
   });
 
   const isTranscript = detail?.is_transcript ?? false;
+  const isVideo = task ? detectFileType(task.filename) === "video" : false;
   const duration = task ? formatDuration(task.started_at, task.finished_at) : null;
   // 文档 / 音频的分块数和向量数一一对应，重复展示没有信息量；
   // 只有视频（转写分块 + 画面描述向量）等场景会不同，才需要单独显示。
@@ -236,6 +297,7 @@ export function ImportTaskDetailDialog({
     !!detail &&
     detail.vector_count != null &&
     detail.vector_count !== detail.chunk_count;
+  const chunkClickable = task?.status === "success" && task.task_type !== "reindex";
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -285,23 +347,20 @@ export function ImportTaskDetailDialog({
                   {
                     icon: <Blocks className="h-3 w-3" />,
                     tone: "bg-brand-100 text-brand-600 dark:bg-brand-500/15 dark:text-brand-300",
-                    label: "分块数量",
+                    label: "切片总数",
                     value: detail.chunk_count ?? "—",
                     hint: detail.chunk_count == null ? "未向量化" : null,
+                    onClick: chunkClickable ? () => setChunkManagerOpen(true) : undefined,
+                    title: chunkClickable ? "查看切片管理" : undefined,
                   },
                   ...(showVectorCount
                     ? [
                         {
                           icon: <Binary className="h-3 w-3" />,
                           tone: "bg-violet-50 text-violet-600 dark:bg-violet-500/15 dark:text-violet-300",
-                          label: "向量数量",
+                          label: isTranscript ? "向量数量" : "生效切片",
                           value: detail.vector_count ?? "—",
-                          hint:
-                            detail.vector_count != null &&
-                            detail.chunk_count != null &&
-                            detail.vector_count < detail.chunk_count
-                              ? "部分分块已禁用"
-                              : "含画面描述向量",
+                          hint: isTranscript ? "含画面描述向量" : null,
                         },
                       ]
                     : []),
@@ -313,20 +372,6 @@ export function ImportTaskDetailDialog({
                   },
                 ]}
               />
-
-              {task.status === "success" && task.task_type !== "reindex" && (
-                <div className="flex justify-end">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setChunkManagerOpen(true)}
-                  >
-                    <Blocks className="mr-1.5 h-3.5 w-3.5" aria-hidden />
-                    查看分块
-                  </Button>
-                </div>
-              )}
 
               {/* 原文件 */}
               <Section
@@ -387,7 +432,15 @@ export function ImportTaskDetailDialog({
               >
                 {detail.has_markdown ? (
                   markdown !== null ? (
-                    <MarkdownViewer text={markdown} />
+                    <MarkdownViewer
+                      text={
+                        isTranscript
+                          ? isVideo
+                            ? extractVideoBody(markdown)
+                            : extractTranscriptBody(markdown)
+                          : markdown
+                      }
+                    />
                   ) : (
                     <LoadingHint text="正文加载中…" />
                   )
@@ -396,25 +449,27 @@ export function ImportTaskDetailDialog({
                 )}
               </Section>
 
-              {/* 提取出的图片 */}
-              <Section
-                icon={<ImageIcon className="h-3.5 w-3.5" />}
-                tone="bg-sky-50 text-sky-600 dark:bg-sky-500/15 dark:text-sky-300"
-                title="提取出的图片"
-                extra={
-                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium tabular-nums text-slate-500 dark:bg-white/10 dark:text-stone-400">
-                    {detail.images.length}
-                  </span>
-                }
-              >
-                {detail.images.length === 0 ? (
-                  <EmptyHint />
-                ) : thumbs.length > 0 ? (
-                  <ImageGrid images={detail.images} thumbs={thumbs} onOpen={openLightbox} />
-                ) : (
-                  <LoadingHint text="图片加载中…" />
-                )}
-              </Section>
+              {/* 提取出的图片：视频里这些是抽帧关键帧，不在结果页展示 */}
+              {!isVideo && (
+                <Section
+                  icon={<ImageIcon className="h-3.5 w-3.5" />}
+                  tone="bg-sky-50 text-sky-600 dark:bg-sky-500/15 dark:text-sky-300"
+                  title="提取出的图片"
+                  extra={
+                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium tabular-nums text-slate-500 dark:bg-white/10 dark:text-stone-400">
+                      {detail.images.length}
+                    </span>
+                  }
+                >
+                  {detail.images.length === 0 ? (
+                    <EmptyHint />
+                  ) : thumbs.length > 0 ? (
+                    <ImageGrid images={detail.images} thumbs={thumbs} onOpen={openLightbox} />
+                  ) : (
+                    <LoadingHint text="图片加载中…" />
+                  )}
+                </Section>
+              )}
 
               {/* 配图文字 */}
               <Section
@@ -696,7 +751,11 @@ export function ImportTaskDetailDialog({
         task={task}
         canWrite={canWrite}
         open={chunkManagerOpen}
-        onOpenChange={setChunkManagerOpen}
+        onChanged={() => void refreshDetail()}
+        onOpenChange={(next) => {
+          setChunkManagerOpen(next);
+          if (!next) void refreshDetail();
+        }}
       />
     </Dialog>
   );
@@ -705,7 +764,7 @@ export function ImportTaskDetailDialog({
 /**
  * 全局宏观图谱那一行的文案。
  *
- * 与微观图谱不同，它有自己的三种结局：跳过（这次课程切片不够）、失败（不影响导入）、
+ * 与微观图谱不同，它有自己的三种结局：跳过（本次课程数不够）、失败（不影响导入）、
  * 构建成功（首次冷启动 / 之后增量）。把 LLM 调用次数也带出来，用户对成本有数。
  */
 function globalGraphHint(g: KgGlobalResultSummary): string {
@@ -713,6 +772,12 @@ function globalGraphHint(g: KgGlobalResultSummary): string {
     return `构建失败：${g.error ?? "未知原因"}（不影响本次导入）`;
   }
   if (g.status === "skipped") {
+    const required = g.min_texts ?? 2;
+    const found = g.texts;
+    // 旧任务只存了「有效课程切片不足」的原始原因；这里统一按课程数重新组织文案。
+    if (typeof found === "number" && found < required) {
+      return `本次只识别到 ${found} 门课程，未达到全局宏观图谱所需的 ${required} 门课程，已跳过。`;
+    }
     return g.reason ?? "本次未参与全局聚类";
   }
   if (g.mode === "cold_start") {

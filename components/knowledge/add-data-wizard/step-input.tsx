@@ -304,7 +304,7 @@ function QaDocGuide() {
       </div>
 
       <p className="text-xs leading-relaxed text-slate-500 dark:text-stone-400">
-        导入后一组问答就是一条检索记录，问题和答案不会被拆开；不用再选分块策略。
+        导入后一组问答就是一条检索记录，问题和答案不会被拆开；不用再选切片策略。
       </p>
     </div>
   );

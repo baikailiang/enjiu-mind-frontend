@@ -34,7 +34,7 @@ import type { ImportTask } from "@/types/knowledge";
  * 要的是看得清结构，不是物理仿真。
  */
 
-/** 新 Schema 各类实体的配色（边框 / 底色 / 文字），与图例一致 */
+/** 新 Schema 各类实体的配色（边框 / 底色 / 文字） */
 const LABEL_STYLES: Record<string, string> = {
   ProgramMajor: "border-slate-300 dark:border-slate-500/50 bg-slate-50 dark:bg-slate-500/15 text-slate-700 dark:text-slate-200",
   CourseInstance: "border-blue-300 dark:border-blue-500/50 bg-blue-50 dark:bg-blue-500/15 text-blue-800 dark:text-blue-200",
@@ -144,7 +144,6 @@ function layoutNodes(graph: { nodes: GraphNodeData[] }): Node[] {
               <p className="truncate text-xs font-medium" title={node.name}>
                 {node.name}
               </p>
-              <p className="text-[10px] opacity-70">{label}</p>
             </div>
           ),
         },
@@ -161,22 +160,6 @@ function layoutNodes(graph: { nodes: GraphNodeData[] }): Node[] {
     usedColumns += subColumns;
   });
   return nodes;
-}
-
-/** 图例：各类实体的配色说明（任务级 / 整库级两个弹窗共用） */
-function GraphLegend() {
-  return (
-    <div className="flex shrink-0 flex-wrap items-center gap-2 px-6 py-2">
-      {LABEL_ORDER.map((label) => (
-        <span
-          key={label}
-          className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${LABEL_STYLES[label]}`}
-        >
-          {label}
-        </span>
-      ))}
-    </div>
-  );
 }
 
 /** 只读画布：加载态 / 错误态 / 空态 / 图，两个图谱弹窗共用一套渲染 */
@@ -322,7 +305,6 @@ export function TaskGraphPreviewDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <GraphLegend />
         <GraphCanvas
           graph={graph}
           loading={loading}
@@ -416,7 +398,6 @@ export function KbGraphPreviewDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <GraphLegend />
         <GraphCanvas
           graph={graph}
           loading={loading}

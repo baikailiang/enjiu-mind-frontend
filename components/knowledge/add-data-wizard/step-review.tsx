@@ -151,7 +151,7 @@ export function StepReview({ control, onComplete, kbId, getValues }: StepReviewP
             <dd className="font-medium text-brand-700 dark:text-brand-300">{preset?.label}</dd>
           </div>
           <div className="flex justify-between">
-            <dt className="text-slate-500 dark:text-stone-400">分块策略</dt>
+            <dt className="text-slate-500 dark:text-stone-400">切片策略</dt>
             <dd className="font-medium text-slate-800 dark:text-stone-200">{chunkLabel}</dd>
           </div>
         </dl>

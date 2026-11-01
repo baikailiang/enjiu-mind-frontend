@@ -357,7 +357,7 @@ export const STRATEGY_PRESETS: StrategyPreset[] = [
     id: "general",
     label: "通用办公",
     description: "适用于日常文档、会议纪要、手册",
-    tags: ["通用解析", "智能分块", "标准OCR"],
+    tags: ["通用解析", "智能切片", "标准OCR"],
     visiblePanels: ["vision", "media"],
     config: {
       imageParse: [],

@@ -123,10 +123,8 @@ export function AlignmentReviewDialog({
         <div className="mx-6 mt-3 flex shrink-0 items-start gap-2.5 rounded-xl border border-amber-200/80 bg-amber-50/70 p-3 dark:border-amber-500/30 dark:bg-amber-500/10">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500 dark:text-amber-400" aria-hidden />
           <p className="text-[12px] leading-relaxed text-amber-800 dark:text-amber-200">
-            这里只做查询：把没对齐到标准概念、但拿到了候选的知识点列出来，
-            免得它们被悄悄丢掉。复核动作（确认对标 / 驳回）后期待开发 ——
-            确认一条候选要往图里补对标关系，涉及「多个候选算哪个、要不要重算技能差距」，
-            需要先把产品口径定下来。
+            这里列出未对齐到标准概念的知识点及其候选概念，方便查看匹配情况。
+            确认对标与驳回功能正在开发中。
           </p>
         </div>
 
