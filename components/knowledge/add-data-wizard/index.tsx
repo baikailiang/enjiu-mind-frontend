@@ -4,12 +4,19 @@ import { useEffect, useRef, useState } from "react";
 import { useForm, type Resolver } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { motion, AnimatePresence } from "framer-motion";
-import { AlertCircle, ChevronRight, ChevronLeft, BookOpen, Loader2 } from "lucide-react";
+import {
+  AlertCircle,
+  Globe,
+  Loader2,
+  MessagesSquare,
+  UploadCloud,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   ApiError,
   getImportCapabilities,
   importKnowledge,
+  listModels,
   type SkippedImportFile,
 } from "@/lib/api";
 import {
@@ -19,26 +26,51 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { StepInput, type InputMode } from "./step-input";
-import { StepIntent } from "./step-intent";
-import { StepIndexing } from "./step-indexing";
 import { CapabilitiesProvider, type CapabilityMap } from "./capabilities";
 import { wizardSchema, defaultValues } from "./schema";
 import { buildImportConfig } from "./utils";
+import { cn } from "@/lib/utils";
 import type { WizardFormData } from "./types";
 
 interface AddDataWizardProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   kbId: number;
+  /** 打开时落在哪种录入方式：文件 / 问答对 / 网页 */
+  initialMode?: InputMode;
+  /** 从具体上传入口打开时锁定录入方式，只展示对应表单 */
+  hideModeSwitch?: boolean;
   /** 导入任务提交成功后触发，供外部刷新任务列表 */
   onImported?: () => void;
 }
 
-const FILE_STEPS = [
-  { id: 0, title: "数据录入", description: "上传文件或输入链接" },
-  { id: 1, title: "解析策略", description: "配置画面与音视频的解析方式" },
-  { id: 2, title: "索引切片", description: "配置向量化参数" },
-];
+const FILE_STEPS = [{ id: 0, title: "数据录入", description: "上传文件" }];
+
+/** 三种单步导入的标题区：让弹窗有明确的起点，而不是一进来就是一块表单 */
+const MODE_META: Record<
+  InputMode,
+  {
+    title: string;
+    icon: React.ReactNode;
+    accent: string;
+  }
+> = {
+  file: {
+    title: "上传文件",
+    icon: <UploadCloud className="h-5 w-5" />,
+    accent: "from-brand-500 to-brand-600",
+  },
+  qa: {
+    title: "上传问答对文档",
+    icon: <MessagesSquare className="h-5 w-5" />,
+    accent: "from-violet-500 to-indigo-500",
+  },
+  url: {
+    title: "上传网页",
+    icon: <Globe className="h-5 w-5" />,
+    accent: "from-sky-500 to-cyan-500",
+  },
+};
 
 // 网页链接没有内容理解与分块可配——后端对抓回的页面按默认策略处理，
 // config 也只收抓取参数。单步直达，避免展示文件导入才有的后续步骤
@@ -67,7 +99,14 @@ function collectErrorMessages(node: unknown, fallbackKey = ""): string[] {
   return messages;
 }
 
-export function AddDataWizard({ open, onOpenChange, kbId, onImported }: AddDataWizardProps) {
+export function AddDataWizard({
+  open,
+  onOpenChange,
+  kbId,
+  initialMode = "file",
+  hideModeSwitch = false,
+  onImported,
+}: AddDataWizardProps) {
   const [step, setStep] = useState(0);
   const [direction, setDirection] = useState(0);
   const [submitState, setSubmitState] = useState<"idle" | "submitting" | "error">("idle");
@@ -77,8 +116,14 @@ export function AddDataWizard({ open, onOpenChange, kbId, onImported }: AddDataW
   /** 提交成功但没能登记成任务的文件（格式不支持 / 落盘失败），逐个带原因展示 */
   const [skippedFiles, setSkippedFiles] = useState<SkippedImportFile[]>([]);
   const [confirmOpen, setConfirmOpen] = useState(false);
-  // 上传文件 / 网页链接的切换状态放在向导层：步骤数量随它变化
+  // 文件上传 / 网页链接的切换状态放在向导层：步骤数量随它变化
   const [mode, setMode] = useState<InputMode>("file");
+  /** 自动增强能力被跳过时的说明（缺默认模型等） */
+  const [autoNotes, setAutoNotes] = useState<string[]>([]);
+  const defaultsPromiseRef = useRef<Promise<void> | null>(null);
+  const openRef = useRef(open);
+  openRef.current = open;
+
   /**
    * 「下一步」是否正在处理中。
    *
@@ -105,7 +150,69 @@ export function AddDataWizard({ open, onOpenChange, kbId, onImported }: AddDataW
     mode: "onChange",
   });
 
-  // 步骤数量随上传形态变化：文件三条链路里只有「常规文档」需要配置后续两步
+  // 每次打开：重置为自动增强配置，并解析模型中心的默认模型。
+  // 只认默认模型；没有默认模型就关闭对应增强能力，绝不影响主入库链路。
+  useEffect(() => {
+    if (!open) return;
+    setMode(initialMode);
+    setStep(0);
+    setDirection(0);
+    setSubmitState("idle");
+    setSubmitError("");
+    setSkippedFiles([]);
+    setAutoNotes([]);
+    reset(defaultValues);
+
+    defaultsPromiseRef.current = (async () => {
+      const notes: string[] = [];
+      if (initialMode !== "url") {
+        try {
+          const [vlmRes, llmRes] = await Promise.all([
+            listModels("vlm"),
+            listModels("llm"),
+          ]);
+          if (!openRef.current) return;
+
+          if (initialMode === "file") {
+            const defaultVlm = vlmRes.items.find(
+              (model) => model.enabled && model.is_default
+            );
+            if (defaultVlm) {
+              setValue("advanced.vlmVendor", defaultVlm.vendor);
+              setValue("advanced.vlmModel", defaultVlm.model_name);
+            } else {
+              setValue("advanced.imageParse", []);
+              setValue("advanced.videoMode", "fast");
+              notes.push("未配置默认视觉模型，图片/视频画面理解将跳过");
+            }
+          }
+
+          const defaultLlm = llmRes.items.find(
+            (model) => model.enabled && model.is_default
+          );
+          if (defaultLlm) {
+            setValue("kgModelId", defaultLlm.id);
+            setValue("overviewModelId", defaultLlm.id);
+          } else {
+            setValue("enableKg", false);
+            setValue("enableOverview", false);
+            notes.push("未配置默认深度思考模型，知识图谱与知识概览将跳过");
+          }
+        } catch {
+          // 模型中心不可用：增强能力全部跳过，导入本身继续
+          if (initialMode === "file") {
+            setValue("advanced.imageParse", []);
+            setValue("advanced.videoMode", "fast");
+          }
+          setValue("enableKg", false);
+          setValue("enableOverview", false);
+          notes.push("模型中心不可用，增强能力将跳过");
+        }
+      }
+      if (openRef.current) setAutoNotes(notes);
+    })();
+  }, [open, initialMode, reset, setValue]);
+
   const steps = mode === "url" ? URL_STEPS : mode === "qa" ? QA_STEPS : FILE_STEPS;
   const errorMessages = collectErrorMessages(errors);
 
@@ -135,19 +242,11 @@ export function AddDataWizard({ open, onOpenChange, kbId, onImported }: AddDataW
       setUploadPercent(null);
       setSkippedFiles([]);
       setConfirmOpen(false);
-      setMode("file");
       reset(defaultValues);
     }, 300);
   }
 
-  const stepFields: (keyof WizardFormData)[][] = [
-    ["files", "url"],
-    // advanced 一起校验：开关开着却没选视觉模型的错误挂在 advanced.vlmModel 上
-    // kgModelId / overviewModelId 同理：知识图谱 / 知识概览开着却没选深度思考模型时，
-    // 错误挂在两个模型 id 字段上（规则见 schema.ts 的 superRefine）
-    ["intent", "advanced", "kgModelId", "overviewModelId"],
-    ["chunkStrategy"],
-  ];
+  const stepFields: (keyof WizardFormData)[][] = [["files", "url"]];
 
   async function submitImport() {
     // 已经提交过、只是有文件被跳过：再点一次就是重复导入，直接挡掉
@@ -201,6 +300,32 @@ export function AddDataWizard({ open, onOpenChange, kbId, onImported }: AddDataW
     }
   }
 
+  /** 上传文件 / 问答对选中后直接提交，不再弹确认框 */
+  async function handleAutoSubmit() {
+    if (mode === "url" || submitState === "submitting" || skippedFiles.length > 0) {
+      return;
+    }
+    if (advancingRef.current) return;
+    advancingRef.current = true;
+    try {
+      // 等默认模型解析完成：视觉/图谱/概览的开关要等默认模型结果才能定下来
+      await defaultsPromiseRef.current;
+      if (!openRef.current) return;
+      clearErrors();
+      setSubmitError("");
+      const valid = await trigger(["files"]);
+      if (!valid) {
+        if (mode === "qa" && !getValues("files").length) {
+          setError("files", { message: "请上传问答对文档（txt / Excel / CSV）" });
+        }
+        return;
+      }
+      await submitImport();
+    } finally {
+      advancingRef.current = false;
+    }
+  }
+
   async function handleNext() {
     // 上一次点击还在校验/切换中，忽略这一次（原因见 advancingRef 的注释）
     if (advancingRef.current) return;
@@ -238,17 +363,6 @@ export function AddDataWizard({ open, onOpenChange, kbId, onImported }: AddDataW
     }
   }
 
-  function handleBack() {
-    if (submitState === "submitting") return;
-    clearErrors();
-    setSubmitError("");
-    if (step > 0) {
-      setDirection(-1);
-      // 夹住下界：连点两下会一次退两步，退到 -1 的时候内容区同样是空白
-      setStep((s) => Math.max(s - 1, 0));
-    }
-  }
-
   async function handleConfirmedSubmit() {
     setConfirmOpen(false);
     await submitImport();
@@ -278,79 +392,45 @@ export function AddDataWizard({ open, onOpenChange, kbId, onImported }: AddDataW
   return (
     <Dialog open={open} onOpenChange={handleClose}>
       <DialogContent
-        className="flex h-[92vh] max-h-[900px] max-w-5xl flex-col overflow-hidden p-0"
+        aria-describedby={undefined}
+        className={cn(
+          // 三种入口都是单步表单：高度跟着内容走，只有内容过长时才滚。
+          // 文件 / 问答对内容更宽，用 7xl 让上传区铺得更开；网页表单窄一些，用 3xl。
+          "flex max-h-[92dvh] flex-col overflow-hidden p-0",
+          mode === "url" ? "max-w-3xl" : "max-w-7xl",
+        )}
         onPointerDownOutside={(event) => event.preventDefault()}
         onEscapeKeyDown={(event) => event.preventDefault()}
       >
-        <div className="relative border-b border-brand-100/80 dark:border-brand-500/30 px-8 py-5">
-          <div className="absolute left-0 top-0 h-full w-1.5 rounded-l-2xl bg-brand-600 dark:bg-brand-500" />
-          <div className="flex items-center gap-3 pl-2">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-brand-100 dark:bg-brand-500/15 text-brand-700 dark:text-brand-300">
-              <BookOpen className="h-5 w-5" />
-            </div>
-            <DialogTitle className="text-lg font-semibold text-brand-800 dark:text-brand-200">
-              导入知识向导
-            </DialogTitle>
-          </div>
-        </div>
+        {/* 标题区：单步弹窗也需要一个明确的起点，读屏标题与视觉标题共用 */}
+        <header className="flex shrink-0 items-center gap-3 border-b border-brand-100/70 px-9 py-6 pr-16 dark:border-white/10">
+          <span
+            className={cn(
+              "flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br text-white shadow-sm ring-1 ring-inset ring-white/25",
+              MODE_META[mode].accent,
+            )}
+            aria-hidden
+          >
+            {MODE_META[mode].icon}
+          </span>
+          <DialogTitle className="text-xl font-semibold leading-tight text-slate-900 dark:text-stone-100">
+            {MODE_META[mode].title}
+          </DialogTitle>
+        </header>
 
-        {/* 步骤指示器 */}
-        <div className="shrink-0 border-b border-brand-100/60 dark:border-brand-500/30 bg-white/40 dark:bg-white/5 px-8 py-5">
-          <div className={`grid items-center gap-4 ${steps.length > 1 ? "grid-cols-3" : "grid-cols-1"}`}>
-            {steps.map((s, idx) => {
-              const active = idx === step;
-              const completed = idx < step;
-              return (
-                <div key={s.id} className="relative flex items-center justify-center">
-                  <div className="relative z-10 flex flex-col items-center bg-transparent px-2">
-                    <div
-                      className={`flex h-9 w-9 items-center justify-center rounded-full text-sm font-semibold transition-colors ${
-                        active
-                          ? "bg-brand-600 dark:bg-brand-700 text-white shadow-sm"
-                          : completed
-                          ? "bg-brand-100 dark:bg-brand-500/15 text-brand-700 dark:text-brand-300"
-                          : "border border-brand-200/70 dark:border-brand-500/30 bg-white/70 dark:bg-white/10 text-slate-400 dark:text-stone-500"
-                      }`}
-                    >
-                      {completed ? (
-                        <svg className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
-                          <path
-                            fillRule="evenodd"
-                            d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z"
-                            clipRule="evenodd"
-                          />
-                        </svg>
-                      ) : (
-                        idx + 1
-                      )}
-                    </div>
-                    <span
-                      className={`mt-2 text-sm font-medium ${
-                        active ? "text-brand-700 dark:text-brand-300" : "text-slate-500 dark:text-stone-400"
-                      }`}
-                    >
-                      {s.title}
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* 步骤内容 */}
-        <div className="relative min-h-0 flex-1 overflow-y-auto px-8 py-6">
+        {/* 单步内容：正常文档流参与高度计算，内容过长时在这里滚动 */}
+        <div className="min-h-0 flex-1 overflow-y-auto px-9 py-7">
           <CapabilitiesProvider capabilities={capabilities}>
             <AnimatePresence initial={false} custom={direction} mode="wait">
               <motion.div
-                key={step}
+                key={`${mode}-${step}`}
                 custom={direction}
                 variants={variants}
                 initial="enter"
                 animate="center"
                 exit="exit"
                 transition={{ duration: 0.25, ease: "easeInOut" }}
-                className="absolute inset-x-6 top-4"
+                className="w-full"
               >
                 {step === 0 && (
                   <StepInput
@@ -364,10 +444,11 @@ export function AddDataWizard({ open, onOpenChange, kbId, onImported }: AddDataW
                       clearErrors();
                       setMode(next);
                     }}
+                    hideModeSwitch={hideModeSwitch}
+                    singleFile={mode !== "url"}
+                    onFileSelected={() => void handleAutoSubmit()}
                   />
                 )}
-                {step === 1 && <StepIntent control={control} setValue={setValue} />}
-                {step === 2 && <StepIndexing control={control} setValue={setValue} />}
               </motion.div>
             </AnimatePresence>
           </CapabilitiesProvider>
@@ -375,9 +456,9 @@ export function AddDataWizard({ open, onOpenChange, kbId, onImported }: AddDataW
 
         {/* 错误提示 */}
         {errorMessages.length > 0 && (
-          <div className="px-8">
+          <div className="shrink-0 space-y-1 px-7 pb-1">
             {errorMessages.map((message, index) => (
-              <p key={`${message}-${index}`} className="text-sm text-red-500 dark:text-red-400">
+              <p key={`${message}-${index}`} className="text-xs text-red-500 dark:text-red-400">
                 {message}
               </p>
             ))}
@@ -386,7 +467,7 @@ export function AddDataWizard({ open, onOpenChange, kbId, onImported }: AddDataW
 
         {skippedFiles.length > 0 && (
           <div
-            className="mx-8 mb-2 flex items-start gap-2 rounded-xl border border-amber-200/80 dark:border-amber-500/30 bg-amber-50/70 dark:bg-amber-500/15 p-3"
+            className="mx-7 mb-2 flex shrink-0 items-start gap-2 rounded-xl border border-amber-200/80 bg-amber-50/70 p-3 dark:border-amber-500/30 dark:bg-amber-500/15"
             role="alert"
           >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500 dark:text-amber-400" />
@@ -408,59 +489,78 @@ export function AddDataWizard({ open, onOpenChange, kbId, onImported }: AddDataW
           </div>
         )}
 
+        {autoNotes.length > 0 && (
+          <div className="mx-7 mb-2 shrink-0 space-y-1 rounded-xl border border-amber-200/80 bg-amber-50/70 p-3 text-xs leading-relaxed text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-200">
+            {autoNotes.map((note, index) => (
+              <p key={`${note}-${index}`}>{note}</p>
+            ))}
+          </div>
+        )}
+
         {submitError && (
-          <div className="mx-8 mb-2 flex items-start gap-2 rounded-xl border border-red-200/80 dark:border-red-500/30 bg-red-50/70 dark:bg-red-500/15 p-3" role="alert">
+          <div
+            className="mx-7 mb-2 flex shrink-0 items-start gap-2 rounded-xl border border-red-200/80 bg-red-50/70 p-3 dark:border-red-500/30 dark:bg-red-500/15"
+            role="alert"
+          >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-500 dark:text-red-400" />
             <p className="text-sm text-red-600 dark:text-red-300">{submitError}</p>
           </div>
         )}
 
-        {/* 底部操作 */}
-        <div className="flex shrink-0 items-center justify-between border-t border-brand-100/80 dark:border-brand-500/30 px-8 py-4">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={handleClose}
-            disabled={submitState === "submitting"}
-          >
-            {skippedFiles.length > 0 ? "关闭" : "取消"}
-          </Button>
-          <div className="flex items-center gap-2">
-            {step > 0 ? (
+        {/* 底部操作：文件 / 问答对是「选完即导入」，只保留关闭与状态；
+            网页是显式提交，保留取消 / 确认执行 */}
+        <div
+          className={cn(
+            "flex shrink-0 items-center gap-3 border-t border-brand-100/80 px-7 py-4 dark:border-white/10",
+            mode === "url" ? "justify-between" : "justify-end",
+          )}
+        >
+          {mode === "url" ? (
+            <>
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 size="sm"
-                onClick={handleBack}
-                disabled={submitState === "submitting" || skippedFiles.length > 0}
+                onClick={handleClose}
+                disabled={submitState === "submitting"}
               >
-                <ChevronLeft className="mr-1 h-4 w-4" />
-                上一步
+                取消
               </Button>
-            ) : null}
-            {step < steps.length - 1 ? (
               <Button
                 type="button"
                 size="sm"
                 onClick={handleNext}
-                disabled={submitState === "submitting" || skippedFiles.length > 0}
+                disabled={submitState === "submitting"}
               >
-                下一步
-                <ChevronRight className="ml-1 h-4 w-4" />
-              </Button>
-            ) : (
-              <Button
-                type="button"
-                size="sm"
-                onClick={handleNext}
-                disabled={submitState === "submitting" || skippedFiles.length > 0}
-              >
-                {submitState === "submitting" && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}
+                {submitState === "submitting" && (
+                  <Loader2 className="mr-1 h-4 w-4 animate-spin" />
+                )}
                 {submitState === "submitting" ? "提交中…" : "确认执行"}
               </Button>
-            )}
-          </div>
+            </>
+          ) : (
+            <>
+              {submitState === "submitting" ? (
+                <span className="flex items-center gap-2 text-sm text-slate-500 dark:text-stone-400">
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                  {uploadPercent !== null ? `正在上传 ${uploadPercent}%` : "正在提交…"}
+                </span>
+              ) : submitState === "error" ? (
+                <Button type="button" size="sm" onClick={() => void handleAutoSubmit()}>
+                  重试
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleClose}
+                >
+                  关闭
+                </Button>
+              )}
+            </>
+          )}
         </div>
       </DialogContent>
       <Dialog open={confirmOpen} onOpenChange={handleConfirmOpenChange}>

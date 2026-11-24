@@ -157,6 +157,28 @@
     --dg-accent: #2853a2;
   }
 
+  /* 知识图解卡片轮换色调：蓝 / 青 / 紫 / 橙 / 玫红 */
+  .svg-diagram-host rect.dg-tone-1 {
+    fill: #eef4fb;
+    stroke: #91b8e2;
+  }
+  .svg-diagram-host rect.dg-tone-2 {
+    fill: #e8f6ef;
+    stroke: #6cc3a9;
+  }
+  .svg-diagram-host rect.dg-tone-3 {
+    fill: #f1edfb;
+    stroke: #b19cf5;
+  }
+  .svg-diagram-host rect.dg-tone-4 {
+    fill: #fff1e6;
+    stroke: #e8a55a;
+  }
+  .svg-diagram-host rect.dg-tone-5 {
+    fill: #fdeef2;
+    stroke: #e58aa3;
+  }
+
   .dark .svg-diagram-host {
     --dg-panel: rgba(255, 255, 255, 0.04);
     --dg-card: #151e2a;
@@ -165,6 +187,27 @@
     --dg-border: rgba(255, 255, 255, 0.12);
     --dg-line: #7f93ad;
     --dg-accent: #7fb0e0;
+  }
+
+  .dark .svg-diagram-host rect.dg-tone-1 {
+    fill: #1b2b45;
+    stroke: #7fb0e0;
+  }
+  .dark .svg-diagram-host rect.dg-tone-2 {
+    fill: #16302a;
+    stroke: #5db8a6;
+  }
+  .dark .svg-diagram-host rect.dg-tone-3 {
+    fill: #271f3a;
+    stroke: #b693fd;
+  }
+  .dark .svg-diagram-host rect.dg-tone-4 {
+    fill: #35261a;
+    stroke: #e8a55a;
+  }
+  .dark .svg-diagram-host rect.dg-tone-5 {
+    fill: #3a1f28;
+    stroke: #e58aa3;
   }
 
   /* ---- 深色模式下的 glass 系列：换成半透明墨蓝玻璃，浮在暗色 mesh 渐变上 ---- */

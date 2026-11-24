@@ -7,6 +7,7 @@ import { Menu } from "lucide-react";
 
 import { Sidebar } from "@/components/layout/sidebar";
 import { APP_NAME } from "@/lib/brand";
+import { cn } from "@/lib/utils";
 
 /**
  * 应用外壳：左侧导航 + 内容区。
@@ -21,6 +22,10 @@ import { APP_NAME } from "@/lib/brand";
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  /** 知识库详情是三栏工作台：外层不留页面边距 */
+  const isKnowledgeDetail = /^\/knowledge\/[^/]+\/?$/.test(pathname);
+  /** 聊天是贴边双栏工作台：左侧会话列表要贴齐页面最左侧 */
+  const isTaskCenter = pathname === "/tasks";
 
   // 路由一变就收起抽屉。挂在这里而不是各链接的 onClick 上：
   // 浏览器前进/后退、程序化跳转也能覆盖到
@@ -90,7 +95,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        <main className="flex-1 overflow-y-auto p-4 sm:p-6">{children}</main>
+        <main
+          className={cn(
+            "flex-1",
+            isKnowledgeDetail
+              ? "overflow-y-auto"
+              : isTaskCenter
+                ? "overflow-hidden"
+                : "overflow-y-auto p-4 sm:p-6"
+          )}
+        >
+          {children}
+        </main>
       </div>
     </div>
   );

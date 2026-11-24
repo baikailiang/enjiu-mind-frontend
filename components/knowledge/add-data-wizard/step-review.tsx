@@ -42,7 +42,6 @@ export function StepReview({ control, onComplete, kbId, getValues }: StepReviewP
   const files = useWatch({ control, name: "files" });
   const url = useWatch({ control, name: "url" });
   const intent = useWatch({ control, name: "intent" });
-  const chunkStrategy = useWatch({ control, name: "chunkStrategy" });
 
   const [uploadState, setUploadState] = useState<"idle" | "uploading" | "error">("idle");
   const [errorMessage, setErrorMessage] = useState("");
@@ -50,15 +49,14 @@ export function StepReview({ control, onComplete, kbId, getValues }: StepReviewP
   const preset = STRATEGY_PRESETS.find((p) => p.id === intent);
 
   const chunkLabel = useMemo(() => {
-    switch (chunkStrategy) {
-      case "semantic":
-        return "智能语义切分";
-      case "timeline":
-        return "按时间轴切分";
-      case "fixed":
-        return "固定长度切分";
-    }
-  }, [chunkStrategy]);
+    const hasMedia = files.some((file) => file.type === "audio" || file.type === "video");
+    const hasDocuments = files.some(
+      (file) => file.type !== "audio" && file.type !== "video"
+    );
+    if (hasMedia && hasDocuments) return "文档/图片自动切分；音视频按时间轴";
+    if (hasMedia) return "按时间轴切分";
+    return "文档/图片自动切分";
+  }, [files]);
 
   async function startProcessing() {
     setUploadState("uploading");

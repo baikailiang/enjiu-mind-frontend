@@ -58,7 +58,7 @@ export type VideoImportMode = "fast" | "deep";
  * 后端加一家前端抄的那份就对不上——之前就是这么少了五家的。
  */
 export type VlmVendor = string;
-export type ChunkStrategy = "semantic" | "timeline" | "fixed";
+export type ChunkStrategy = "auto" | "semantic" | "structure" | "timeline";
 export type SemanticSensitivity = "high" | "medium" | "low";
 export type SyncFrequency = "manual" | "daily" | "weekly" | "monthly";
 export type AttachmentFormat = "pdf" | "ppt" | "word" | "excel" | "image";
@@ -132,10 +132,10 @@ export interface WizardFormData {
   chunkStrategy: ChunkStrategy;
   semanticSensitivity: SemanticSensitivity;
   maxChunkSize: number;
+  /** 表格块最大字数；表头过宽时后端会自动改用「列名：值」的行自描述 */
+  tableChunkSize: number;
   timeInterval: number;
   overlapTime: number;
-  segmentLength: number;
-  overlapChars: number;
   /**
    * 构建知识图谱：向量化完成后用大模型抽取产教融合实体与关系。
    * 默认关闭；开启后提交的 config 带上 enable_kg: true（键名与后端能力清单一致）。

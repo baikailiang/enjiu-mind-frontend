@@ -34,14 +34,38 @@ function useThemeMode(): ThemeMode {
  *
  * 展开时是三段式切换；折叠成 64px 导轨时放不下三段，退化为「点一下换一个」的单按钮。
  *
+ * `compact` 是给侧栏底部工具行用的：只留那枚「点一下换一个」的图标按钮（30px 方块），
+ * 三个模式仍可依次循环到，完整的三段式选择在「设置 → 外观」里。
+ *
  * ⚠️ 折叠**只对桌面生效** —— 窄屏下侧栏是抽屉、恒为展开态，
  * 所以这里两个形态都用响应式类控制显隐（`lg:`），而不是用 `if (collapsed)` 二选一，
  * 否则在桌面折叠过之后再缩窄窗口，抽屉里会只剩一个图标按钮。
  */
-export function SidebarThemeToggle({ collapsed }: { collapsed: boolean }) {
+export function SidebarThemeToggle({
+  collapsed,
+  compact = false,
+}: {
+  collapsed: boolean;
+  /** 只渲染单图标循环按钮，供侧栏底部工具行使用 */
+  compact?: boolean;
+}) {
   const mode = useThemeMode();
   const current = OPTIONS.find((option) => option.value === mode) ?? OPTIONS[2];
   const next = OPTIONS[(OPTIONS.indexOf(current) + 1) % OPTIONS.length];
+
+  if (compact) {
+    return (
+      <button
+        type="button"
+        onClick={() => setThemeMode(next.value)}
+        title={`主题：${current.label}（点击切换到${next.label}）`}
+        aria-label={`主题：${current.label}，点击切换到${next.label}`}
+        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-white/70 hover:text-slate-700 dark:text-stone-500 dark:hover:bg-white/10 dark:hover:text-stone-300"
+      >
+        <current.Icon className="h-[18px] w-[18px] shrink-0" />
+      </button>
+    );
+  }
 
   return (
     <>
@@ -92,6 +116,47 @@ export function SidebarThemeToggle({ collapsed }: { collapsed: boolean }) {
         })}
       </div>
     </>
+  );
+}
+
+/** 紧凑三态主题控件：账号弹框和需要内联切换主题的场景使用。 */
+export function ThemeModeSegmented({ className }: { className?: string }) {
+  const mode = useThemeMode();
+  // 弹框里把「跟随系统」放第一位：它是默认值，也最不需要用户做决定。
+  const ordered = [OPTIONS[2], OPTIONS[0], OPTIONS[1]];
+
+  return (
+    <div
+      role="radiogroup"
+      aria-label="主题"
+      className={cn(
+        "flex items-center gap-1 rounded-xl border border-white/60 bg-white/50 p-1 dark:border-white/10 dark:bg-white/5",
+        className,
+      )}
+    >
+      {ordered.map(({ value, label, Icon }) => {
+        const active = value === mode;
+        return (
+          <button
+            key={value}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            title={label}
+            onClick={() => setThemeMode(value)}
+            className={cn(
+              "flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs transition-colors",
+              active
+                ? "bg-brand-100 font-medium text-brand-800 shadow-sm dark:bg-brand-500/15 dark:text-brand-200"
+                : "text-slate-500 hover:bg-white/70 hover:text-brand-800 dark:text-stone-400 dark:hover:bg-white/10 dark:hover:text-brand-200",
+            )}
+          >
+            <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            {label}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 

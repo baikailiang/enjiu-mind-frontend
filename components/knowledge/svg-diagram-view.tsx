@@ -95,6 +95,7 @@ export function sanitizeSvg(code: string): string | null {
   };
   walk(root);
   autoCenterTexts(root);
+  tintCards(root);
 
   // 序列化：XMLSerializer 输出合法 XML，xmlns 保留，注入安全
   return new XMLSerializer().serializeToString(root);
@@ -113,6 +114,16 @@ export function sanitizeSvg(code: string): string | null {
 /** 视为「卡片」的 rect：协议里卡片最小 220×56，过滤掉装饰性小块 */
 function isCardRect(w: number, h: number): boolean {
   return w >= 80 && h >= 36;
+}
+
+/** 给卡片轮换一组柔和的色相，避免整张图只有单色边框 */
+function tintCards(root: Element): void {
+  const cards = Array.from(root.querySelectorAll("rect.dg-card"));
+  cards.forEach((rect, index) => {
+    const tone = (index % 5) + 1;
+    const existing = rect.getAttribute("class") ?? "";
+    rect.setAttribute("class", `${existing} dg-tone-${tone}`.trim());
+  });
 }
 
 function autoCenterTexts(root: Element): void {
@@ -328,7 +339,7 @@ export function SvgDiagramView({ code, className }: { code: string; className?: 
 
   return (
     <div className={cn("space-y-2", className)}>
-      <div className="svg-diagram-host overflow-x-auto rounded-xl border border-brand-100/70 bg-white/60 p-4 dark:border-white/10 dark:bg-white/5">
+      <div className="svg-diagram-host overflow-x-auto rounded-xl border border-indigo-100/80 bg-gradient-to-br from-indigo-50/60 via-white/70 to-sky-50/50 p-4 dark:border-indigo-500/20 dark:from-indigo-500/10 dark:via-white/5 dark:to-sky-500/10">
         {svg ? (
           // 消毒后的合法 XML（白名单标签+属性），注入是安全的
           <div ref={hostRef} dangerouslySetInnerHTML={{ __html: svg }} />

@@ -1,18 +1,19 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useParams, useRouter } from "next/navigation";
 import {
   ArrowLeft,
   BookOpen,
-  CalendarDays,
-  Clock,
-  FileText,
   ClipboardCheck,
+  FileText,
+  Globe,
+  History,
   Network,
-  Plus,
   RefreshCw,
   Users,
+  Wrench,
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import { Button } from "@/components/ui/button";
@@ -28,54 +29,48 @@ import { KbMemberDialog } from "@/components/knowledge/kb-member-dialog";
 import { KbGraphPreviewDialog } from "@/components/knowledge/task-graph-preview";
 import { AlignmentReviewDialog } from "@/components/knowledge/alignment-review-dialog";
 import { UrlSourcePanel } from "@/components/knowledge/url-source-panel";
-import { formatFileSize } from "@/components/knowledge/add-data-wizard/utils";
+import { KnowledgeWorkspace } from "@/components/knowledge/knowledge-workspace";
 import {
   ApiError,
   getKnowledgeBase,
-  getKnowledgeBaseDocStats,
   getReindexStatus,
   reindexKnowledgeBase,
 } from "@/lib/api";
 import { getCachedKnowledgeBase, setCachedKnowledgeBase } from "@/lib/kb-cache";
-import type {
-  KnowledgeBase,
-  KnowledgeBaseDocStats,
-  ReindexStatus,
-} from "@/types/knowledge";
+import { cn } from "@/lib/utils";
+import type { KnowledgeBase, ReindexStatus } from "@/types/knowledge";
 
 const AddDataWizard = dynamic(
   () => import("@/components/knowledge/add-data-wizard").then((mod) => mod.AddDataWizard),
-  { ssr: false, loading: () => null }
+  { ssr: false, loading: () => null },
 );
 
-/** 有任务在途时的统计轮询间隔（毫秒） */
-const STATS_POLL_INTERVAL = 3000;
-
-/** 精确到分钟：只给年月日看不出「刚才那次导入有没有生效」 */
-function formatDateTime(iso: string | null): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(
-    d.getMinutes()
-  )}`;
-}
+const REINDEX_POLL_INTERVAL = 3000;
 
 export default function KnowledgeDetailPage() {
   const params = useParams();
   const router = useRouter();
   const [kb, setKb] = useState<KnowledgeBase | null>(null);
-  const [docStats, setDocStats] = useState<KnowledgeBaseDocStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [wizardOpen, setWizardOpen] = useState(false);
-  /** 成员管理弹窗 */
+  const [wizardMode, setWizardMode] = useState<"file" | "qa" | "url">("file");
   const [memberOpen, setMemberOpen] = useState(false);
+  const [graphOpen, setGraphOpen] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [recordsOpen, setRecordsOpen] = useState(false);
+  const [urlOpen, setUrlOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [toolsMounted, setToolsMounted] = useState(false);
+  const [toolsPosition, setToolsPosition] = useState({
+    top: 0,
+    left: 0,
+    width: 320,
+  });
+  const toolsTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const toolsMenuRef = useRef<HTMLDivElement | null>(null);
+  const toolsCloseTimer = useRef<number | null>(null);
   const [taskRefreshKey, setTaskRefreshKey] = useState(0);
-  /** 在途任务存在时自增，驱动统计轮询 */
-  const [statsTick, setStatsTick] = useState(0);
-  /** 本次重建批次（发起后才有，用于轮询进度） */
   const [reindex, setReindex] = useState<{
     batchId: string;
     total: number;
@@ -85,10 +80,6 @@ export default function KnowledgeDetailPage() {
   const [reindexError, setReindexError] = useState<string | null>(null);
   const [reindexStarting, setReindexStarting] = useState(false);
   const [reindexConfirmOpen, setReindexConfirmOpen] = useState(false);
-  // 整库图谱弹窗：只读入口，数据来自 GET /knowledge/{kb}/graph
-  const [graphOpen, setGraphOpen] = useState(false);
-  // 对齐待复核队列弹窗：只读，复核动作后期待开发
-  const [reviewOpen, setReviewOpen] = useState(false);
 
   const id = Number(params.id);
 
@@ -98,66 +89,37 @@ export default function KnowledgeDetailPage() {
       setLoading(false);
       return;
     }
-
     const cached = getCachedKnowledgeBase(id);
     if (cached) {
       setKb(cached);
       setLoading(false);
       return;
     }
-
     setLoading(true);
     getKnowledgeBase(id)
       .then((data) => {
         setCachedKnowledgeBase(id, data);
         setKb(data);
       })
-      .catch(() => {
-        setError("未找到该知识库");
-      })
+      .catch(() => setError("未找到该知识库"))
       .finally(() => setLoading(false));
   }, [id]);
 
-  // 统计随导入进度变化：提交后立刻拉一次，之后由 statsTick 轮询直到没有在途任务。
-  // 不能只依赖 taskRefreshKey——那只在提交的瞬间触发，解析完成是 worker 那边的事，
-  // 页面收不到通知，数字就会一直停在提交时的样子。
-  useEffect(() => {
-    if (Number.isNaN(id)) return;
-    let stale = false;
-    getKnowledgeBaseDocStats(id)
-      .then((data) => {
-        if (!stale) setDocStats(data);
-      })
-      .catch(() => {});
-    return () => {
-      stale = true;
-    };
-  }, [id, taskRefreshKey, statsTick]);
-
-  // 只在有任务没跑完时轮询，全部结束后自动停下
-  const hasPendingImport = (docStats?.importing ?? 0) > 0;
-  useEffect(() => {
-    if (!hasPendingImport) return;
-    const timer = setInterval(() => setStatsTick((t) => t + 1), STATS_POLL_INTERVAL);
-    return () => clearInterval(timer);
-  }, [hasPendingImport]);
-
-  // 重建批次：轮询到终态为止。重建期间该库检索结果不完整，
-  // 界面上必须一直挂着进度，别让用户以为「点了没反应」。
+  // 重建批次：轮询到终态为止
   useEffect(() => {
     if (!reindex) return;
     let stale = false;
     const poll = () => {
       getReindexStatus(id, reindex.batchId)
-        .then((s) => {
-          if (!stale) setReindexStatus(s);
+        .then((status) => {
+          if (!stale) setReindexStatus(status);
         })
         .catch(() => {
-          /* 轮询失败不打扰用户，下一轮继续 */
+          /* 下一轮继续 */
         });
     };
     poll();
-    const timer = setInterval(poll, STATS_POLL_INTERVAL);
+    const timer = setInterval(poll, REINDEX_POLL_INTERVAL);
     return () => {
       stale = true;
       clearInterval(timer);
@@ -169,12 +131,58 @@ export default function KnowledgeDetailPage() {
     reindexStatus !== null &&
     (reindexStatus.status === "pending" || reindexStatus.status === "processing");
 
-  // 跑完刷新一次任务列表：重建任务与导入任务在同一张表里，列表要能立刻反映结果
+  // 重建结束刷新一次目录树与文档内容
   useEffect(() => {
     if (reindex && reindexStatus && !reindexRunning) {
-      setTaskRefreshKey((k) => k + 1);
+      setTaskRefreshKey((key) => key + 1);
     }
   }, [reindex, reindexStatus, reindexRunning]);
+
+  // 工具浮层打开时处理 Esc / 点击外部 / 滚动；关闭后清掉全局监听
+  useEffect(() => {
+    if (!toolsOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setToolsOpen(false);
+        toolsTriggerRef.current?.focus();
+      }
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (
+        toolsTriggerRef.current?.contains(target) ||
+        toolsMenuRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setToolsOpen(false);
+    };
+    const closeOnViewportChange = () => setToolsOpen(false);
+    const onScroll = (event: Event) => {
+      // 菜单内部滚动不算页面滚动，否则滚工具列表会把自己关掉
+      if (toolsMenuRef.current?.contains(event.target as Node)) return;
+      setToolsOpen(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", closeOnViewportChange);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", closeOnViewportChange);
+    };
+  }, [toolsOpen]);
+
+  useEffect(
+    () => () => {
+      if (toolsCloseTimer.current !== null) {
+        window.clearTimeout(toolsCloseTimer.current);
+      }
+    },
+    []
+  );
 
   async function handleStartReindex() {
     setReindexStarting(true);
@@ -188,16 +196,14 @@ export default function KnowledgeDetailPage() {
       });
       setReindexStatus(null);
     } catch (err) {
-      setReindexError(
-        err instanceof ApiError ? err.message : "发起重建失败，请稍后重试"
-      );
+      setReindexError(err instanceof ApiError ? err.message : "发起重建失败，请稍后重试");
     } finally {
       setReindexStarting(false);
     }
   }
 
   if (loading) {
-    return <DetailSkeleton />;
+    return <WorkspaceSkeleton />;
   }
 
   if (error || !kb) {
@@ -207,7 +213,7 @@ export default function KnowledgeDetailPage() {
           variant="ghost"
           size="sm"
           onClick={() => router.push("/knowledge")}
-          className="mb-4 w-fit -ml-2 text-slate-600 dark:text-stone-300"
+          className="mb-4 -ml-2 w-fit text-slate-600 dark:text-stone-300"
         >
           <ArrowLeft className="mr-1.5 h-4 w-4" />
           返回知识库
@@ -217,95 +223,102 @@ export default function KnowledgeDetailPage() {
             <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-brand-50 dark:bg-brand-500/15">
               <BookOpen className="h-7 w-7 text-brand-400 dark:text-brand-300" />
             </div>
-            <p className="text-sm font-medium text-slate-700 dark:text-stone-200">{error ?? "加载失败"}</p>
-            <p className="mt-1 text-xs text-slate-400 dark:text-stone-500">请检查知识库是否存在，或稍后重试</p>
+            <p className="text-sm font-medium text-slate-700 dark:text-stone-200">
+              {error ?? "加载失败"}
+            </p>
+            <p className="mt-1 text-xs text-slate-400 dark:text-stone-500">
+              请检查知识库是否存在，或稍后重试
+            </p>
           </div>
         </div>
       </div>
     );
   }
 
-  return (
-    <div className="flex h-full flex-col">
-      {/* 页头收进玻璃卡片，和列表页的工具栏、参考稿里的筛选面板保持同一种壳 */}
-      <div className="glass-panel mb-6 flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
-        <div className="flex min-w-0 items-center gap-3">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => router.push("/knowledge")}
-            className="h-8 w-8 shrink-0 rounded-full p-0 text-slate-400 dark:text-stone-500 hover:bg-white/70 dark:hover:bg-white/15 hover:text-brand-700 dark:hover:text-brand-300"
-          >
-            <ArrowLeft className="h-4 w-4" />
-          </Button>
-          <h1 className="min-w-0 truncate text-xl font-bold text-brand-800 dark:text-brand-200">{kb.name}</h1>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {/* 整库图谱：把这个库下所有任务抽出的实体与关系画在一张图上。
-              只读入口，与任务详情里的单任务预览共用同一套渲染 */}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setGraphOpen(true)}
-          >
-            <Network className="mr-1.5 h-4 w-4" />
-            整库图谱
-          </Button>
-          {/* 成员管理：后端接口早就有了，这里补上入口。
-              只有库管理权限（owner / 超管）才看得到 —— 与后端
-              can_manage_kb 的判定一致，避免「点进去才发现没权限」 */}
-          {kb.can_manage && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setMemberOpen(true)}
-            >
-              <Users className="mr-1.5 h-4 w-4" />
-              成员管理
-            </Button>
-          )}
-          {/* 对齐待复核：没对齐上、但有候选的知识点，进这里等人工复核。
-              只读入口，复核动作后期待开发 */}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setReviewOpen(true)}
-          >
-            <ClipboardCheck className="mr-1.5 h-4 w-4" />
-            对齐待复核
-          </Button>
-          {/* 重建索引：换过向量模型后用它把存量文档按新模型重算一遍。
-              只有库管理权限可见 —— 与后端 can_manage_kb 的判定一致 */}
-          {kb.can_manage && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={reindexStarting || reindexRunning}
-              onClick={() => setReindexConfirmOpen(true)}
-            >
-              <RefreshCw className="mr-1.5 h-4 w-4" />
-              {reindexRunning ? "重建中…" : "重建索引"}
-            </Button>
-          )}
-          {/* 导入知识：内容写入口，看 can_write 而不是 can_manage ——
-              editor 成员能上传但不管库，只看 can_manage 会把他的入口也藏掉；
-              而没有内容写权限的成员，入口必须隐藏（否则点进去、填完表单才 403）。 */}
-          {kb.can_write && (
-            <Button type="button" size="sm" onClick={() => setWizardOpen(true)}>
-              <Plus className="mr-1.5 h-4 w-4" />
-              导入知识
-            </Button>
-          )}
-        </div>
-      </div>
+  const canWrite = Boolean(kb.can_write);
+  const canManage = Boolean(kb.can_manage);
 
-      {/* 重建索引进度：重建期间该库的检索结果不完整，必须让用户看得见 */}
+  function clearToolsCloseTimer() {
+    if (toolsCloseTimer.current !== null) {
+      window.clearTimeout(toolsCloseTimer.current);
+      toolsCloseTimer.current = null;
+    }
+  }
+
+  function openTools() {
+    clearToolsCloseTimer();
+    const trigger = toolsTriggerRef.current;
+    if (!trigger) return;
+    const rect = trigger.getBoundingClientRect();
+    const width = Math.min(320, window.innerWidth - 24);
+    setToolsPosition({
+      top: rect.bottom + 8,
+      left: Math.max(12, Math.min(rect.left, window.innerWidth - width - 12)),
+      width,
+    });
+    if (!toolsMenuRef.current) {
+      // 第一次挂载先渲染隐藏态，下一帧再打开，进场动效才会生效
+      setToolsMounted(true);
+      requestAnimationFrame(() => setToolsOpen(true));
+      return;
+    }
+    setToolsOpen(true);
+  }
+
+  function scheduleCloseTools() {
+    clearToolsCloseTimer();
+    toolsCloseTimer.current = window.setTimeout(() => {
+      setToolsOpen(false);
+      toolsCloseTimer.current = null;
+    }, 140);
+  }
+
+  function selectTool(open: () => void) {
+    setToolsOpen(false);
+    open();
+  }
+
+  // 左栏顶部：名称、返回与工具入口都收进目录栏，页面不再单独占一行
+  const sidebarHeader = (
+    <div className="flex items-center gap-2">
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={() => router.push("/knowledge")}
+        className="h-8 w-8 shrink-0 rounded-full p-0 text-slate-400 opacity-0 transition-opacity duration-150 hover:bg-white/70 hover:text-brand-700 hover:opacity-100 focus-visible:opacity-100 max-lg:opacity-100 dark:text-stone-500 dark:hover:bg-white/15 dark:hover:text-brand-300"
+        aria-label="返回知识库"
+      >
+        <ArrowLeft className="h-4 w-4" />
+      </Button>
+      <h1
+        className="min-w-0 flex-1 truncate text-card-title font-semibold leading-tight text-brand-800 dark:text-brand-200"
+        title={kb.name}
+      >
+        {kb.name}
+      </h1>
+      <Button
+        ref={toolsTriggerRef}
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="h-8 w-8 shrink-0 rounded-lg p-0 text-slate-400 hover:bg-white/70 hover:text-brand-700 dark:text-stone-500 dark:hover:bg-white/15 dark:hover:text-brand-300"
+        onClick={openTools}
+        onMouseEnter={openTools}
+        onMouseLeave={scheduleCloseTools}
+        aria-label="知识库工具"
+        title="知识库工具"
+        aria-haspopup="menu"
+        aria-expanded={toolsOpen}
+      >
+        <Wrench className="h-4 w-4" aria-hidden />
+      </Button>
+    </div>
+  );
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
       {reindex && (
-        <div className="mb-6 space-y-1.5 rounded-xl border border-amber-300/70 bg-amber-50/70 p-4 text-xs leading-relaxed text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+        <div className="mb-3 shrink-0 space-y-1 rounded-xl border border-amber-300/70 bg-amber-50/70 p-3 text-xs leading-relaxed text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
           <p className="text-sm font-medium">
             {reindexRunning
               ? `正在重建索引…${reindexStatus ? ` ${reindexStatus.progress}%` : ""}`
@@ -317,26 +330,17 @@ export default function KnowledgeDetailPage() {
             <p>
               进度 {reindexStatus.success_tasks} / {reindexStatus.total_tasks}
               {reindexStatus.failed_tasks > 0
-                ? `，失败 ${reindexStatus.failed_tasks} 个（可在下方任务列表查看原因）`
+                ? `，失败 ${reindexStatus.failed_tasks} 个（可在处理记录中查看原因）`
                 : ""}
             </p>
           )}
-          {reindexRunning && (
-            <p>重建期间该知识库的检索结果不完整，全部完成后自动恢复。</p>
-          )}
           {reindex.skippedMedia > 0 && (
-            <p>
-              有 {reindex.skippedMedia} 个音视频文件未纳入重建：音视频资料需重新上传或等待二期支持。
-            </p>
+            <p>有 {reindex.skippedMedia} 个音视频文件未纳入重建：需重新上传或等待二期支持。</p>
           )}
           {reindexStatus?.error_message && (
-            <p className="text-red-600 dark:text-red-400">
-              {reindexStatus.error_message}
-            </p>
+            <p className="text-red-600 dark:text-red-400">{reindexStatus.error_message}</p>
           )}
-          {reindexError && (
-            <p className="text-red-600 dark:text-red-400">{reindexError}</p>
-          )}
+          {reindexError && <p className="text-red-600 dark:text-red-400">{reindexError}</p>}
           {!reindexRunning && (
             <button
               type="button"
@@ -353,68 +357,136 @@ export default function KnowledgeDetailPage() {
         </div>
       )}
 
-      {/* 统计卡片。四列要到 xl 才铺开：日期时间值比原来的纯年月日长得多，
-          过早挤成四列会把标签压成一字一行。 */}
-      <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard
-          icon={<FileText className="h-5 w-5" />}
-          iconBg="bg-brand-100 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300"
-          label="文档数量"
-          value={docStats?.doc_total ?? kb.doc_count}
-          hint={docCountHint(docStats)}
-          hintTone={
-            (docStats?.importing ?? 0) > 0
-              ? "busy"
-              : (docStats?.failed ?? 0) > 0
-                ? "bad"
-                : "muted"
-          }
-        />
-        <StatCard
-          icon={<CalendarDays className="h-5 w-5" />}
-          iconBg="bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400"
-          label="今日新增文档数"
-          value={docStats?.doc_today ?? "—"}
-        />
-        <StatCard
-          icon={<Clock className="h-5 w-5" />}
-          iconBg="bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400"
-          label="最近更新"
-          value={formatDateTime(docStats?.last_activity_at ?? kb.updated_at ?? null)}
-        />
-        <StatCard
-          icon={<CalendarDays className="h-5 w-5" />}
-          iconBg="bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-400"
-          label="创建时间"
-          value={formatDateTime(docStats?.created_at ?? kb.created_at ?? null)}
-        />
-      </div>
-
-      {/* 网页来源：同步状态、溯源快照开关与页面级快照查看/下载入口。
-          快照开关会 PATCH 抓取配置，所以把内容写权限透传下去 —— 只读成员
-          能看列表与快照，但改不了配置 */}
-      <UrlSourcePanel kbId={id} canWrite={Boolean(kb.can_write)} />
-
-      <div className="glass-panel flex-1 p-4 sm:p-6">
-        <ImportTaskList
+      <div className="min-h-0 flex-1">
+        <KnowledgeWorkspace
           kbId={id}
+          canWrite={canWrite}
           refreshKey={taskRefreshKey}
-          canWrite={Boolean(kb.can_write)}
-          emptyState={
-            <EmptyDataState
-              onImport={() => setWizardOpen(true)}
-              canImport={Boolean(kb.can_write)}
-            />
-          }
-          onTasksChanged={() => setStatsTick((t) => t + 1)}
+          onImport={(mode = "file") => {
+            setWizardMode(mode);
+            setWizardOpen(true);
+          }}
+          onOpenRecords={() => setRecordsOpen(true)}
+          sidebarHeader={sidebarHeader}
         />
       </div>
+
+      {toolsMounted &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={toolsMenuRef}
+            role="menu"
+            aria-label="知识库工具"
+            onMouseEnter={clearToolsCloseTimer}
+            onMouseLeave={scheduleCloseTools}
+            style={{
+              top: toolsPosition.top,
+              left: toolsPosition.left,
+              width: toolsPosition.width,
+            }}
+            className={cn(
+              "fixed z-[60] max-h-[70vh] origin-top-left overflow-y-auto rounded-2xl border border-brand-100/80 bg-white p-2 shadow-warm-lg backdrop-blur-xl transition-all duration-150 ease-out dark:border-white/10 dark:bg-[#1b2735]",
+              toolsOpen
+                ? "pointer-events-auto translate-y-0 scale-100 opacity-100"
+                : "pointer-events-none -translate-y-1.5 scale-95 opacity-0"
+            )}
+          >
+            <p
+              role="presentation"
+              className="px-3 pb-1 pt-2 text-[11px] font-medium uppercase tracking-wider text-slate-400 dark:text-stone-500"
+            >
+              内容
+            </p>
+            <ToolRow
+              icon={<Globe className="h-4 w-4" aria-hidden />}
+              title="网页来源"
+              description="查看网页抓取来源、同步状态与页面快照"
+              onClick={() => selectTool(() => setUrlOpen(true))}
+            />
+            <ToolRow
+              icon={<History className="h-4 w-4" aria-hidden />}
+              title="处理记录"
+              description="查看导入任务、处理状态与失败原因"
+              onClick={() => selectTool(() => setRecordsOpen(true))}
+            />
+            <div className="mx-2 my-1 border-t border-brand-100/70 dark:border-white/10" />
+            <p
+              role="presentation"
+              className="px-3 pb-1 pt-2 text-[11px] font-medium uppercase tracking-wider text-slate-400 dark:text-stone-500"
+            >
+              知识图谱
+            </p>
+            <ToolRow
+              icon={<Network className="h-4 w-4" aria-hidden />}
+              title="整库图谱"
+              description="预览整个知识库的跨文档知识图谱"
+              onClick={() => selectTool(() => setGraphOpen(true))}
+            />
+            <ToolRow
+              icon={<ClipboardCheck className="h-4 w-4" aria-hidden />}
+              title="对齐待复核"
+              description="处理本库知识点与标准概念未对齐的候选"
+              onClick={() => selectTool(() => setReviewOpen(true))}
+            />
+            {/* 开发测试入口：验收解析效果用，页面与这一项后续一起删除 */}
+            <div className="mx-2 my-1 border-t border-brand-100/70 dark:border-white/10" />
+            <p
+              role="presentation"
+              className="px-3 pb-1 pt-2 text-[11px] font-medium uppercase tracking-wider text-slate-400 dark:text-stone-500"
+            >
+              开发测试
+            </p>
+            <ToolRow
+              icon={<FileText className="h-4 w-4" aria-hidden />}
+              title="解析 Markdown"
+              description="查看导入任务解析后的 Markdown（验收用，后续删除）"
+              onClick={() =>
+                selectTool(() =>
+                  window.open(
+                    `/preview-markdown?kb=${id}`,
+                    "_blank",
+                    "noopener,noreferrer",
+                  ),
+                )
+              }
+            />
+            {canManage && (
+              <>
+                <div className="mx-2 my-1 border-t border-brand-100/70 dark:border-white/10" />
+                <p
+                  role="presentation"
+                  className="px-3 pb-1 pt-2 text-[11px] font-medium uppercase tracking-wider text-slate-400 dark:text-stone-500"
+                >
+                  管理
+                </p>
+                <ToolRow
+                  icon={<Users className="h-4 w-4" aria-hidden />}
+                  title="成员管理"
+                  description="管理知识库成员与权限"
+                  onClick={() => selectTool(() => setMemberOpen(true))}
+                />
+                <ToolRow
+                  icon={<RefreshCw className="h-4 w-4" aria-hidden />}
+                  title={reindexRunning ? "重建索引（进行中）" : "重建索引"}
+                  description="按原文档重新切分并生成向量，操作不可撤销"
+                  danger
+                  disabled={reindexStarting || reindexRunning}
+                  onClick={() => selectTool(() => setReindexConfirmOpen(true))}
+                />
+              </>
+            )}
+          </div>,
+          document.body
+        )}
 
       <AddDataWizard
         open={wizardOpen}
         onOpenChange={setWizardOpen}
         kbId={id}
-        onImported={() => setTaskRefreshKey((k) => k + 1)}
+        initialMode={wizardMode}
+        hideModeSwitch
+        onImported={() => setTaskRefreshKey((key) => key + 1)}
       />
 
       <KbMemberDialog
@@ -423,7 +495,7 @@ export default function KnowledgeDetailPage() {
         ownerId={kb.owner_id}
         open={memberOpen}
         onOpenChange={setMemberOpen}
-        canManage={Boolean(kb.can_manage)}
+        canManage={canManage}
       />
 
       <KbGraphPreviewDialog
@@ -439,6 +511,34 @@ export default function KnowledgeDetailPage() {
         open={reviewOpen}
         onOpenChange={setReviewOpen}
       />
+
+      <Dialog open={recordsOpen} onOpenChange={setRecordsOpen}>
+        <DialogContent className="max-h-[85vh] max-w-5xl overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>处理记录</DialogTitle>
+            <DialogDescription>
+              查看该知识库的导入任务、处理状态与失败原因。
+            </DialogDescription>
+          </DialogHeader>
+          <ImportTaskList
+            kbId={id}
+            refreshKey={taskRefreshKey}
+            emptyState={<p className="py-10 text-center text-sm text-slate-400">暂无处理记录</p>}
+          />
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={urlOpen} onOpenChange={setUrlOpen}>
+        <DialogContent className="max-h-[85vh] max-w-4xl overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>网页来源</DialogTitle>
+            <DialogDescription>
+              查看网页抓取来源、同步状态与页面快照。
+            </DialogDescription>
+          </DialogHeader>
+          <UrlSourcePanel kbId={id} canWrite={canWrite} />
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={reindexConfirmOpen} onOpenChange={setReindexConfirmOpen}>
         <DialogContent className="max-w-md">
@@ -487,116 +587,58 @@ export default function KnowledgeDetailPage() {
   );
 }
 
-/**
- * 文档数量卡片的副行。
- * 「已入库」只算解析成功的文档，所以刚提交导入时主数字不会动——在途和失败数放在这里，
- * 否则用户点了导入会觉得整页毫无反应。
- */
-function docCountHint(stats: KnowledgeBaseDocStats | null): string | null {
-  if (!stats) return null;
-  if (stats.importing > 0) return `${stats.importing} 个导入中`;
-  if (stats.failed > 0) return `${stats.failed} 个导入失败`;
-  if (stats.doc_total > 0) return `共 ${formatFileSize(stats.total_size)}`;
-  return null;
-}
-
-function StatCard({
+/** 工具菜单的一行：图标 + 名称 + 一句说明，点击后关闭菜单并打开对应弹窗 */
+function ToolRow({
   icon,
-  iconBg,
-  label,
-  value,
-  hint,
-  hintTone = "muted",
+  title,
+  description,
+  onClick,
+  danger = false,
+  disabled = false,
 }: {
-  icon: React.ReactNode;
-  iconBg: string;
-  label: string;
-  value: React.ReactNode;
-  hint?: string | null;
-  hintTone?: "muted" | "busy" | "bad";
+  icon: ReactNode;
+  title: string;
+  description: string;
+  onClick: () => void;
+  /** 重建索引这类有破坏性的操作使用警示色 */
+  danger?: boolean;
+  disabled?: boolean;
 }) {
   return (
-    <div className="glass-panel glass-panel-hover flex items-center gap-3 p-4">
-      <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${iconBg}`}>
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className="flex w-full items-start gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-brand-50 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/10"
+    >
+      <span
+        className={
+          danger
+            ? "mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-300"
+            : "mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-brand-300"
+        }
+        aria-hidden
+      >
         {icon}
-      </div>
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-sm text-slate-500 dark:text-stone-400">{label}</p>
-        <p
-          className="truncate text-lg font-semibold text-brand-800 dark:text-brand-200"
-          title={typeof value === "string" ? value : undefined}
-        >
-          {value}
-        </p>
-        {/* 高度固定，有没有副行都不改变卡片高度 */}
-        <p
-          className={
-            "h-4 truncate text-xs " +
-            (hintTone === "busy"
-              ? "text-brand-600 dark:text-brand-300"
-              : hintTone === "bad"
-                ? "text-rose-500 dark:text-rose-400"
-                : "text-slate-400 dark:text-stone-500")
-          }
-        >
-          {hint ?? ""}
-        </p>
-      </div>
-    </div>
+      </span>
+      <span className="min-w-0">
+        <span className="block text-sm font-medium text-slate-700 dark:text-stone-200">
+          {title}
+        </span>
+        <span className="mt-0.5 block text-xs leading-relaxed text-slate-400 dark:text-stone-500">
+          {description}
+        </span>
+      </span>
+    </button>
   );
 }
 
-function EmptyDataState({
-  onImport,
-  canImport,
-}: {
-  onImport: () => void;
-  /**
-   * 有没有内容写权限（后端的 `can_write`）。为假时不摆导入按钮，改为说明原因。
-   *
-   * 注意这个分支**不只对"成员"生效**：可见范围内但没被授成员角色的同租户用户、
-   * 只带 `kb.read` 的自定义角色、被移除写权限的老成员，都会走到这里 ——
-   * 所以文案不能说"你是本库的成员"，那样会让人以为自己在成员名单里。
-   */
-  canImport: boolean;
-}) {
+function WorkspaceSkeleton() {
   return (
-    <div className="flex h-full flex-col items-center justify-center py-16 text-center">
-      <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-200 to-brand-50 shadow-sm">
-        <BookOpen className="h-8 w-8 text-brand-600 dark:text-brand-300" />
-      </div>
-      <h3 className="text-base font-semibold text-slate-800 dark:text-stone-200">开始构建知识库</h3>
-      <p className="mt-1 w-full text-center text-sm text-slate-500 dark:text-stone-400">
-        支持多种格式文档和音视频数据导入，让 AI 基于真实资料回答问题。
-      </p>
-      {canImport ? (
-        <div className="mt-6">
-          <Button type="button" onClick={onImport}>
-            <Plus className="mr-1.5 h-4 w-4" />
-            导入知识
-          </Button>
-        </div>
-      ) : (
-        <>
-          <p className="mt-6 text-xs text-slate-400 dark:text-stone-500">
-            你在本库没有编辑权限，导入知识需要被授予「可编辑」角色
-          </p>
-        </>
-      )}
-    </div>
-  );
-}
-
-function DetailSkeleton() {
-  return (
-    <div className="flex h-full flex-col">
-      <div className="skeleton-block mb-6 h-32" />
-      <div className="mb-6 grid grid-cols-2 gap-4 sm:grid-cols-4">
-        {Array.from({ length: 4 }).map((_, i) => (
-          <div key={i} className="skeleton-block h-20 rounded-xl" />
-        ))}
-      </div>
-      <div className="skeleton-block flex-1" />
+    <div className="flex h-full min-h-0 gap-3">
+      <div className="skeleton-block hidden w-64 shrink-0 rounded-none xl:block" />
+      <div className="skeleton-block min-h-0 flex-1 rounded-none" />
+      <div className="skeleton-block hidden w-80 shrink-0 rounded-none xl:block" />
     </div>
   );
 }

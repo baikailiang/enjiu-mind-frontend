@@ -37,6 +37,9 @@ export function clearAuth(): void {
   //   —— 不清就是"换账号后继续用别人的令牌读文件"，所以这一处尤其必须清。
   void import("@/lib/kb-cache").then((m) => m.resetKbCache());
   void import("@/lib/api").then((m) => m.resetMediaTokenCache());
+  // 模型列表按租户可见范围返回，缓存里是上一个账号能看到的模型；
+  // 不清的话同一浏览器换账号后会先展示别人的模型列表
+  void import("@/lib/llm-model-cache").then((m) => m.resetLlmModelCache());
   // RAG 会话的「最后打开」键与旧版消息缓存都带用户内容/身份线索，
   // 换账号前必须清掉，否则同一浏览器会恢复上一个账号的会话入口
   try {

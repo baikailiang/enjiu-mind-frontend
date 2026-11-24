@@ -32,8 +32,8 @@ export const VISIBILITY_PRIVATE = "PRIVATE";
  * 编辑时只把当前值念出来，两处文案必须一致。
  */
 export const VISIBILITY_LABELS: Record<string, string> = {
-  [VISIBILITY_PUBLIC]: "全校公开",
-  [VISIBILITY_SCOPE]: "指定组织（部门 / 班级）",
+  [VISIBILITY_PUBLIC]: "公开",
+  [VISIBILITY_SCOPE]: "指定组织",
   [VISIBILITY_PRIVATE]: "仅自己",
 };
 

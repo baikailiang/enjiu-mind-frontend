@@ -1,14 +1,6 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import {
-  Background,
-  Controls,
-  ReactFlow,
-  type Edge,
-  type Node,
-} from "@xyflow/react";
-import "@xyflow/react/dist/style.css";
 import { AlertCircle, Loader2, Network } from "lucide-react";
 import {
   Dialog,
@@ -26,28 +18,62 @@ import {
   type KbGraphResponse,
   type TaskGraphResponse,
 } from "@/lib/api";
+import {
+  buildGraphView,
+  type GraphViewMode,
+} from "@/components/knowledge/graph-layout";
+import { KgG6Canvas } from "@/components/knowledge/kg-g6-canvas";
 import type { ImportTask } from "@/types/knowledge";
+import { cn } from "@/lib/utils";
 
 /**
- * 任务知识图谱预览：只读画布，展示该文档抽取出的实体与关系。
- * 布局是确定性的「按实体类别分列」，不引入力导向等布局依赖——预览场景
- * 要的是看得清结构，不是物理仿真。
+ * 知识图谱预览：只读画布，展示抽取出的实体与关系。
+ *
+ * 四种画法（`graph-layout.ts` 出坐标，这里只管样式），默认「关联」：
+ * - focus 关联：彩色圆节点按类别排成扇区；点某个实体只留它和一跳邻居，
+ *   围成一圈、中心带虚线光晕。看「这个实体和谁有关」用它；
+ * - cluster 聚合：分层的坐标 + 一层类别折叠，点簇展开该类，整库大图用它；
+ * - layered 分层：按关系方向分层，箭头表方向；
+ * - column 按类别平铺：历史实现，保留成可选视图。
+ *
+ * 顶部两行胶囊是筛选（实体类别 / 关系类型），四种画法共用同一套过滤。
+ *
+ * 刻意不做力导向仿真：预览要的是「结构稳定、每次都长一个样」，
+ * 力导会让同一份数据每次打开都不一样，反而更难核对抽取质量。
  */
 
-/** 新 Schema 各类实体的配色（边框 / 底色 / 文字） */
-const LABEL_STYLES: Record<string, string> = {
-  ProgramMajor: "border-slate-300 dark:border-slate-500/50 bg-slate-50 dark:bg-slate-500/15 text-slate-700 dark:text-slate-200",
-  CourseInstance: "border-blue-300 dark:border-blue-500/50 bg-blue-50 dark:bg-blue-500/15 text-blue-800 dark:text-blue-200",
-  KnowledgePoint: "border-violet-300 dark:border-violet-500/50 bg-violet-50 dark:bg-violet-500/15 text-violet-800 dark:text-violet-200",
-  PracticumProject: "border-amber-300 dark:border-amber-500/50 bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-200",
-  ToolTechnology: "border-cyan-300 dark:border-cyan-500/50 bg-cyan-50 dark:bg-cyan-500/15 text-cyan-800 dark:text-cyan-200",
-  IndustrySkillConcept: "border-emerald-300 dark:border-emerald-500/50 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-200",
-  IndustryStandard: "border-rose-300 dark:border-rose-500/50 bg-rose-50 dark:bg-rose-500/15 text-rose-800 dark:text-rose-200",
-  RequiredSkill: "border-orange-300 dark:border-orange-500/50 bg-orange-50 dark:bg-orange-500/15 text-orange-800 dark:text-orange-200",
-  JobRole: "border-pink-300 dark:border-pink-500/50 bg-pink-50 dark:bg-pink-500/15 text-pink-800 dark:text-pink-200",
-  Student: "border-teal-300 dark:border-teal-500/50 bg-teal-50 dark:bg-teal-500/15 text-teal-800 dark:text-teal-200",
-  CompetencyBaseline: "border-lime-300 dark:border-lime-500/50 bg-lime-50 dark:bg-lime-500/15 text-lime-800 dark:text-lime-200",
+/** 实体类别的中文名（图例、层带、簇都靠它，接口只回英文标签） */
+const LABEL_NAMES: Record<string, string> = {
+  ProgramMajor: "专业",
+  CourseInstance: "课程",
+  KnowledgePoint: "知识点",
+  PracticumProject: "实训项目",
+  ToolTechnology: "工具技术",
+  IndustrySkillConcept: "行业技能概念",
+  IndustryStandard: "行业标准",
+  RequiredSkill: "岗位技能",
+  JobRole: "岗位",
+  Student: "学生",
+  CompetencyBaseline: "能力基线",
 };
+
+/** 筛选条上的颜色圆点：取类别的实色，和画布上的节点同源 */
+const CATEGORY_DOT: Record<string, string> = {
+  ProgramMajor: "border-[#1f6fb2] bg-[#1f6fb2]",
+  CourseInstance: "border-[#0e9488] bg-[#0e9488]",
+  KnowledgePoint: "border-[#7c5cd6] bg-[#7c5cd6]",
+  PracticumProject: "border-[#e08a1e] bg-[#e08a1e]",
+  ToolTechnology: "border-[#d64570] bg-[#d64570]",
+  IndustrySkillConcept: "border-[#3fa34d] bg-[#3fa34d]",
+  IndustryStandard: "border-[#8d6e63] bg-[#8d6e63]",
+  RequiredSkill: "border-[#4f46e5] bg-[#4f46e5]",
+  JobRole: "border-[#0284c7] bg-[#0284c7]",
+  Student: "border-[#65a30d] bg-[#65a30d]",
+  CompetencyBaseline: "border-[#a21caf] bg-[#a21caf]",
+};
+
+/** 兜底：后端加了新标签时不能画成没样式 */
+const FALLBACK_TONE = "border-brand-300 bg-brand-50 dark:border-brand-400/40 dark:bg-brand-400/20";
 
 const LABEL_ORDER = [
   "ProgramMajor",
@@ -94,73 +120,60 @@ const RELATION_LABELS: Record<string, string> = {
 };
 
 /**
- * 分列布局的几何参数。
+ * 关系编码：**每种关系一个颜色**，线型（对标虚线 / 先修点线）作为辅助区分。
  *
- * 一列最多排 {@link MAX_ROWS_PER_COLUMN} 个，超了就折到右侧的子列 —— 这是必须的：
- * 一份课程大纲动辄抽出几十个知识点，全堆在一列里会把整图拉成又高又窄的细条
- * （实测 56 个知识点 → 单列高约 4700px），`fitView` 缩到 minZoom 仍然看不清，
- * 用户打开只看到一条竖线。折成子列后宽高比回到正常区间，`fitView` 的缩放
- * 从「被 minZoom 截断」变成「真的装得下」。
- *
- * 列宽 / 行高同时收紧了一点：节点越多，同样的画布下缩放越小，
- * 尺寸小一些能换来更多可读字号。
+ * 之前「包含」和「开设课程」同属结构线、颜色一样，筛选条上根本分不出来；
+ * 现在 11 种关系各自取色，筛选条的线段样本与画布连线同源。
  */
-const MAX_ROWS_PER_COLUMN = 14;
-const COLUMN_WIDTH = 180;
-const ROW_HEIGHT = 54;
-const NODE_WIDTH = 168;
-
-/** 分列布局：一列一个实体类别，列内按出现顺序排；列太长则折成子列 */
-function layoutNodes(graph: { nodes: GraphNodeData[] }): Node[] {
-  const columns = new Map<string, GraphNodeData[]>();
-  for (const node of graph.nodes) {
-    const list = columns.get(node.label) ?? [];
-    list.push(node);
-    columns.set(node.label, list);
-  }
-  const orderedLabels = [
-    ...LABEL_ORDER.filter((label) => columns.has(label)),
-    ...[...columns.keys()].filter((label) => !LABEL_ORDER.includes(label)),
-  ];
-
-  const nodes: Node[] = [];
-  // 已经用掉的列数：每个类别占用 ceil(节点数 / 每列上限) 个子列，依次向右排
-  let usedColumns = 0;
-  orderedLabels.forEach((label) => {
-    const list = columns.get(label) ?? [];
-    const subColumns = Math.max(1, Math.ceil(list.length / MAX_ROWS_PER_COLUMN));
-    list.forEach((node, index) => {
-      const subColumn = Math.floor(index / MAX_ROWS_PER_COLUMN);
-      const row = index % MAX_ROWS_PER_COLUMN;
-      nodes.push({
-        id: node.uid,
-        position: {
-          x: (usedColumns + subColumn) * COLUMN_WIDTH,
-          y: row * ROW_HEIGHT,
-        },
-        data: {
-          label: (
-            <div className="px-1 py-0.5 text-left" style={{ maxWidth: NODE_WIDTH - 20 }}>
-              <p className="truncate text-xs font-medium" title={node.name}>
-                {node.name}
-              </p>
-            </div>
-          ),
-        },
-        style: {
-          width: NODE_WIDTH,
-          borderRadius: 10,
-          border: "1.5px solid",
-          padding: "6px 8px",
-          fontSize: 12,
-        },
-        className: LABEL_STYLES[label] ?? LABEL_STYLES.KnowledgePoint,
-      });
-    });
-    usedColumns += subColumns;
-  });
-  return nodes;
+type RelationKind = "struct" | "assoc" | "align" | "back";
+const RELATION_KINDS: Record<RelationKind, { dash?: string; cn: string }> = {
+  struct: { cn: "结构：开设 / 包含" },
+  assoc: { cn: "配套：实训 / 工具" },
+  align: { dash: "6 4", cn: "对标：概念 / 标准" },
+  back: { dash: "2 3", cn: "先修：课程之间" },
+};
+const RELATION_COLORS: Record<string, string> = {
+  HAS_COURSE: "#2563eb",
+  CONTAINS: "#7c3aed",
+  PRACTICED_BY: "#ea580c",
+  USES: "#0891b2",
+  PREREQUISITE_OF: "#ca8a04",
+  RESOLVED_TO: "#059669",
+  ALIGNS_WITH: "#db2777",
+  MANDATES: "#9333ea",
+  QUALIFIES: "#0d9488",
+  HAS_ENROLLMENT: "#65a30d",
+  CURRENT_COMPETENCY: "#b45309",
+};
+function relationColor(type: string): string {
+  return RELATION_COLORS[type] ?? "#64748b";
 }
+const RELATION_OF: Record<string, RelationKind> = {
+  HAS_COURSE: "struct",
+  CONTAINS: "struct",
+  PRACTICED_BY: "assoc",
+  USES: "assoc",
+  RESOLVED_TO: "align",
+  ALIGNS_WITH: "align",
+  MANDATES: "align",
+  QUALIFIES: "align",
+  PREREQUISITE_OF: "back",
+  HAS_ENROLLMENT: "struct",
+  CURRENT_COMPETENCY: "back",
+};
+function relationKind(type: string): RelationKind {
+  return RELATION_OF[type] ?? "assoc";
+}
+
+const MODE_LABELS: Record<GraphViewMode, string> = {
+  focus: "关联",
+  cluster: "聚合",
+  layered: "分层",
+  column: "按类别平铺",
+};
+
+/** 缩放到这个级别才铺开关系标签：标签是次要信息，缩小时它只会糊成一片 */
+const LABEL_ZOOM = 0.75;
 
 /** 只读画布：加载态 / 错误态 / 空态 / 图，两个图谱弹窗共用一套渲染 */
 function GraphCanvas({
@@ -168,63 +181,288 @@ function GraphCanvas({
   loading,
   error,
   emptyHint,
+  modes,
 }: {
   graph: { nodes: GraphNodeData[]; edges: GraphEdgeData[] } | null;
   loading: boolean;
   error: string | null;
   emptyHint: ReactNode;
+  /** 可选画法，第一个是默认 */
+  modes: GraphViewMode[];
 }) {
-  const nodes = useMemo(() => (graph ? layoutNodes(graph) : []), [graph]);
-  const edges = useMemo<Edge[]>(
+  const [mode, setMode] = useState<GraphViewMode>(modes[0]);
+  /** 聚合视图里已展开的类别；收起即从集合里去掉 */
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const [zoom, setZoom] = useState(1);
+  const [hovered, setHovered] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  /** 被关掉的类别 / 关系：顶部筛选条，默认全开 */
+  const [hiddenCats, setHiddenCats] = useState<ReadonlySet<string>>(new Set());
+  const [hiddenRels, setHiddenRels] = useState<ReadonlySet<string>>(new Set());
+
+  const view = useMemo(
     () =>
-      (graph?.edges ?? []).map((edge, index) => ({
-        id: `${edge.source}-${edge.type}-${edge.target}-${index}`,
-        source: edge.source,
-        target: edge.target,
-        label: RELATION_LABELS[edge.type] ?? edge.type,
-        type: "smoothstep",
-        style: { strokeWidth: 1.5 },
-        labelStyle: { fontSize: 10 },
-        labelBgPadding: [4, 1],
-      })),
-    [graph]
+      graph
+        ? buildGraphView({
+            mode,
+            nodes: graph.nodes,
+            edges: graph.edges,
+            categoryOrder: LABEL_ORDER,
+            categoryLabel: (label) => LABEL_NAMES[label] ?? label,
+            expanded,
+            // 先修是「课程 → 课程」，参与定层会把同类摊到好几层
+            rankedBy: (e) => relationKind(e.type) !== "back",
+            // 关联视图：点中的实体只留它和一跳邻居
+            focusId: mode === "focus" ? selected : null,
+            hiddenCategories: hiddenCats,
+            hiddenRelations: hiddenRels,
+          })
+        : null,
+    [graph, mode, expanded, selected, hiddenCats, hiddenRels]
   );
 
+  /** 邻接表：悬停/选中时只点亮相连的点和线 */
+  const adjacency = useMemo(() => {
+    const map = new Map<string, { refs: Set<string>; edges: Set<string> }>();
+    if (!view) return map;
+    view.items.forEach((it) => map.set(it.id, { refs: new Set([it.id]), edges: new Set() }));
+    view.edges.forEach((e) => {
+      map.get(e.source)?.refs.add(e.target);
+      map.get(e.target)?.refs.add(e.source);
+      map.get(e.source)?.edges.add(e.id);
+      map.get(e.target)?.edges.add(e.id);
+    });
+    return map;
+  }, [view]);
+
+  /**
+   * 悬停时做邻接淡出。
+   *
+   * 关联视图里 `selected` 是「当前聚焦的实体」，它决定的是布局而不是高亮，
+   * 所以那种画法只认悬停；其它画法保留「点一下钉住」的行为。
+   */
+  const dimFocusId = mode === "focus" ? hovered : (hovered ?? selected);
+
+  const counts = useMemo(() => {
+    const cats = new Map<string, number>();
+    const rels = new Map<string, number>();
+    graph?.nodes.forEach((n) => cats.set(n.label, (cats.get(n.label) ?? 0) + 1));
+    graph?.edges.forEach((e) => rels.set(e.type, (rels.get(e.type) ?? 0) + 1));
+    return { cats, rels };
+  }, [graph]);
+
+  function toggleCat(label: string) {
+    setHiddenCats((prev) => {
+      const next = new Set(prev);
+      if (next.has(label)) next.delete(label);
+      else next.add(label);
+      return next;
+    });
+  }
+  function toggleRel(type: string) {
+    setHiddenRels((prev) => {
+      const next = new Set(prev);
+      if (next.has(type)) next.delete(type);
+      else next.add(type);
+      return next;
+    });
+  }
+  function resetFilters() {
+    setHiddenCats(new Set());
+    setHiddenRels(new Set());
+  }
+
+  const focusNode = mode === "focus" && selected ? graph?.nodes.find((n) => n.uid === selected) : undefined;
+  const visibleCount = view?.items.filter((it) => it.kind === "entity").length ?? 0;
+  /** 换画法或换聚焦对象时重新取景；筛选、展开不打断当前视口 */
+  const fitKey =
+    mode === "focus"
+      ? `focus-${selected ?? "all"}-${visibleCount}`
+      : `${graph?.nodes.length ?? 0}-${graph?.edges.length ?? 0}-${mode}`;
+
   return (
-    <div className="relative min-h-0 flex-1 bg-white/60 dark:bg-white/5">
-      {loading && (
-        <p className="absolute inset-0 z-10 flex items-center justify-center gap-2 text-sm text-slate-500 dark:text-stone-400">
-          <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-          正在加载知识图谱…
-        </p>
-      )}
-      {error && (
-        <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 px-6 text-center">
-          <AlertCircle className="h-6 w-6 text-rose-400" aria-hidden />
-          <p className="text-sm text-slate-600 dark:text-stone-300">{error}</p>
+    <div className="flex min-h-0 flex-1 flex-col">
+      {graph && graph.nodes.length > 0 && (
+        <div className="shrink-0 border-b border-slate-100 px-4 py-2 dark:border-white/10">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 text-[11px] text-slate-400 dark:text-stone-500">实体</span>
+            {LABEL_ORDER.filter((label) => counts.cats.has(label)).map((label) => (
+              <FilterChip
+                key={label}
+                active={!hiddenCats.has(label)}
+                onClick={() => toggleCat(label)}
+                dot={CATEGORY_DOT[label] ?? FALLBACK_TONE}
+              >
+                {LABEL_NAMES[label] ?? label} {counts.cats.get(label)}
+              </FilterChip>
+            ))}
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 text-[11px] text-slate-400 dark:text-stone-500">关系</span>
+            {[...counts.rels.entries()]
+              .sort((a, b) => b[1] - a[1])
+              .map(([type, count]) => (
+                <FilterChip
+                  key={type}
+                  active={!hiddenRels.has(type)}
+                  onClick={() => toggleRel(type)}
+                  line={{
+                    stroke: relationColor(type),
+                    dash: RELATION_KINDS[relationKind(type)].dash,
+                  }}
+                >
+                  {RELATION_LABELS[type] ?? type} {count}
+                </FilterChip>
+              ))}
+          </div>
         </div>
       )}
-      {!loading && !error && graph && graph.nodes.length === 0 && (
-        <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-1 text-center">
-          <Network className="h-6 w-6 text-slate-300 dark:text-stone-600" aria-hidden />
-          {emptyHint}
-        </div>
-      )}
-      {!loading && !error && graph && graph.nodes.length > 0 && (
-        <ReactFlow
-          nodes={nodes}
-          edges={edges}
-          fitView
-          minZoom={0.15}
-          nodesDraggable
-          nodesConnectable={false}
-          elementsSelectable
-        >
-          <Background gap={20} size={1} />
-          <Controls showInteractive={false} />
-        </ReactFlow>
-      )}
+
+      <div className="relative min-h-0 flex-1 bg-white/60 dark:bg-white/5">
+        {loading && (
+          <p className="absolute inset-0 z-10 flex items-center justify-center gap-2 text-sm text-slate-500 dark:text-stone-400">
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+            正在加载知识图谱…
+          </p>
+        )}
+        {error && (
+          <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 px-6 text-center">
+            <AlertCircle className="h-6 w-6 text-rose-400" aria-hidden />
+            <p className="text-sm text-slate-600 dark:text-stone-300">{error}</p>
+          </div>
+        )}
+        {!loading && !error && graph && graph.nodes.length === 0 && (
+          <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-1 text-center">
+            <Network className="h-6 w-6 text-slate-300 dark:text-stone-600" aria-hidden />
+            {emptyHint}
+          </div>
+        )}
+        {!loading && !error && graph && graph.nodes.length > 0 && view && view.items.length === 0 && (
+          <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 text-center">
+            <p className="text-sm text-slate-500 dark:text-stone-400">当前筛选下没有实体</p>
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="text-xs text-brand-600 hover:underline dark:text-brand-300"
+            >
+              重置筛选
+            </button>
+          </div>
+        )}
+        {!loading && !error && graph && graph.nodes.length > 0 && view && view.items.length > 0 && (
+          <>
+            <KgG6Canvas
+              view={view}
+              fitKey={fitKey}
+              zoom={zoom}
+              showEdgeLabels={zoom >= LABEL_ZOOM}
+              hovered={hovered}
+              selected={selected}
+              dimFocusId={dimFocusId}
+              adjacency={adjacency}
+              categoryLabel={(label) => LABEL_NAMES[label] ?? label}
+              relationLabel={(type) => RELATION_LABELS[type] ?? type}
+              relationColor={relationColor}
+              relationDash={(type) => RELATION_KINDS[relationKind(type)].dash}
+              onHoverChange={setHovered}
+              onNodeClick={(id) => {
+                if (id.startsWith("cluster:")) {
+                  const label = id.slice("cluster:".length);
+                  setExpanded((prev) => {
+                    const next = new Set(prev);
+                    if (next.has(label)) next.delete(label);
+                    else next.add(label);
+                    return next;
+                  });
+                  return;
+                }
+                // 关联视图：点实体 = 只留它和一跳邻居；再点一次或点空白回到全图
+                setSelected((prev) => (prev === id ? null : id));
+              }}
+              onCanvasClick={() => setSelected(null)}
+              onZoomChange={setZoom}
+            />
+
+            <div className="absolute right-3 top-3 z-20 flex items-center gap-1 rounded-lg border border-brand-100/80 bg-white/85 p-1 backdrop-blur dark:border-white/10 dark:bg-stone-900/80">
+              {modes.map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  onClick={() => setMode(item)}
+                  aria-pressed={item === mode}
+                  className={cn(
+                    "rounded-md px-2 py-1 text-[11px] transition-colors",
+                    item === mode
+                      ? "bg-brand-600 text-white dark:bg-brand-500"
+                      : "text-slate-500 hover:bg-brand-50 dark:text-stone-400 dark:hover:bg-white/10"
+                  )}
+                >
+                  {MODE_LABELS[item]}
+                </button>
+              ))}
+            </div>
+
+            {focusNode && (
+              <div className="absolute left-3 top-3 z-20 flex items-center gap-2 rounded-lg border border-brand-100/80 bg-white/90 px-2.5 py-1 text-[11px] text-slate-600 backdrop-blur dark:border-white/10 dark:bg-stone-900/85 dark:text-stone-300">
+                <span className="max-w-[220px] truncate">聚焦：{focusNode.name}</span>
+                <button
+                  type="button"
+                  onClick={() => setSelected(null)}
+                  className="text-brand-600 hover:underline dark:text-brand-300"
+                >
+                  返回全图
+                </button>
+              </div>
+            )}
+          </>
+        )}
+      </div>
     </div>
+  );
+}
+
+/** 顶部筛选胶囊：彩色圆点 / 线型样本 + 名称 + 数量，点一下开关 */
+function FilterChip({
+  active,
+  onClick,
+  dot,
+  line,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  dot?: string;
+  line?: { stroke: string; dash?: string };
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className={cn(
+        "inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 text-[11px] leading-none transition-opacity",
+        active
+          ? "text-slate-600 hover:opacity-70 dark:text-stone-300"
+          : "text-slate-400 line-through decoration-slate-300 opacity-70 dark:text-stone-500"
+      )}
+    >
+      {dot ? <span className={cn("h-2 w-2 rounded-full border", dot)} aria-hidden /> : null}
+      {line ? (
+        <svg width="16" height="6" aria-hidden>
+          <line
+            x1="0"
+            y1="3"
+            x2="13"
+            y2="3"
+            stroke={line.stroke}
+            strokeWidth="1.6"
+            strokeDasharray={line.dash}
+          />
+        </svg>
+      ) : null}
+      {children}
+    </button>
   );
 }
 
@@ -309,6 +547,7 @@ export function TaskGraphPreviewDialog({
           graph={graph}
           loading={loading}
           error={error}
+          modes={["focus", "layered", "column"]}
           emptyHint={
             <>
               <p className="text-sm text-slate-500 dark:text-stone-400">
@@ -326,10 +565,11 @@ export function TaskGraphPreviewDialog({
 }
 
 /**
- * 整库图谱预览：把一个知识库下所有任务抽取出的实体与关系画在一张图上。
+ * 整库图谱预览：默认给关联视图，并保留聚合视图。
  *
- * 与任务级弹窗共用同一套渲染，区别只在数据源（`GET /knowledge/{kb}/graph`）
- * 与标题 —— 任务级看的是「这一份资料抽出了什么」，这里看的是「整个库的知识结构」。
+ * 整库的噪声主要来自「一次看太多」：关联视图先按类别排开、点某个实体
+ * 只留它的一跳邻居；需要总量感时切「聚合」，按类别折叠成簇（圆大小 =
+ * 实体数，线粗细 = 关系数），点簇展开该类且坐标不跳位。
  */
 export function KbGraphPreviewDialog({
   kbId,
@@ -402,6 +642,7 @@ export function KbGraphPreviewDialog({
           graph={graph}
           loading={loading}
           error={error}
+          modes={["focus", "cluster", "layered", "column"]}
           emptyHint={
             <>
               <p className="text-sm text-slate-500 dark:text-stone-400">

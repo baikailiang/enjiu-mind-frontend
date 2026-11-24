@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   BookMarked,
+  Download,
   FileCode2,
   ListChecks,
   Loader2,
@@ -37,7 +38,8 @@ import {
   isSvgDiagram,
 } from "@/components/knowledge/artifact-protocol";
 import { streamSSE } from "@/components/workflow/sse";
-import { apiUrl, authToken, getImportTaskResult, listModels } from "@/lib/api";
+import { useLlmModels } from "@/components/knowledge/use-llm-models";
+import { apiUrl, authToken, getImportTaskResult } from "@/lib/api";
 import type { AiModel } from "@/types/model";
 import type {
   ImportTask,
@@ -57,7 +59,9 @@ import { cn } from "@/lib/utils";
  *   生成一次后落库缓存，之后打开直接读缓存、不再消耗 Token
  */
 
-type TabKey = "overview" | "summary" | "diagram" | "mindmap";
+export type KnowledgeDialogTab = "overview" | "summary" | "diagram" | "mindmap";
+
+type TabKey = KnowledgeDialogTab;
 
 const TABS: { key: TabKey; label: string }[] = [
   { key: "overview", label: "知识概览" },
@@ -65,6 +69,14 @@ const TABS: { key: TabKey; label: string }[] = [
   { key: "diagram", label: "知识图解" },
   { key: "mindmap", label: "思维导图" },
 ];
+
+/** 四个知识产物各用一个色相，页签标题一眼能区分 */
+const TAB_TEXT_TONE: Record<TabKey, string> = {
+  overview: "text-amber-700 dark:text-amber-300",
+  summary: "text-emerald-700 dark:text-emerald-300",
+  diagram: "text-indigo-700 dark:text-indigo-300",
+  mindmap: "text-rose-700 dark:text-rose-300",
+};
 
 /** 需要按需生成的三页签 → 后端产物类型。知识概览不在其中（导入时已生成） */
 const ARTIFACT_OF: Partial<Record<TabKey, ImportTaskArtifactKind>> = {
@@ -346,12 +358,18 @@ function OverviewContent({ detail }: { detail: ImportTaskResultDetail }) {
  *  生成完再改这两个值也不会生效，摆在那里只会让人以为能改。 */
 function GenerationOptions({
   models,
+  modelsLoading,
+  modelsError,
+  onRetryModels,
   modelId,
   onModelChange,
   thinking,
   onThinkingChange,
 }: {
   models: AiModel[];
+  modelsLoading: boolean;
+  modelsError: string | null;
+  onRetryModels: () => void;
   modelId: string;
   onModelChange: (v: string) => void;
   thinking: ThinkingValue;
@@ -363,6 +381,9 @@ function GenerationOptions({
   const selected = models.find((m) => String(m.id) === modelId);
   const capability = selected?.thinking;
   const locked = capability?.adjustable === false;
+  // 只有「一条都没有且正在加载」才禁用：缓存里已有旧列表时后台刷新不挡操作
+  const loadingEmpty = modelsLoading && models.length === 0;
+  const failedEmpty = !modelsLoading && models.length === 0 && modelsError != null;
 
   return (
     <div className="w-full max-w-md space-y-3 text-left">
@@ -370,14 +391,32 @@ function GenerationOptions({
         <span className="w-16 shrink-0 text-[13px] text-slate-500 dark:text-stone-400">
           模型
         </span>
-        <Select value={modelId} onValueChange={onModelChange}>
+        <Select value={modelId} onValueChange={onModelChange} disabled={loadingEmpty}>
           <SelectTrigger className="h-9 flex-1 text-[13px]">
-            <SelectValue placeholder="默认深度思考模型" />
+            <SelectValue
+              placeholder={
+                loadingEmpty
+                  ? "正在加载模型…"
+                  : failedEmpty
+                    ? "模型列表加载失败"
+                    : "默认深度思考模型"
+              }
+            />
           </SelectTrigger>
           <SelectContent>
-            {models.length === 0 && (
+            {loadingEmpty && (
+              <p className="px-2 py-1.5 text-xs text-slate-400 dark:text-stone-500">
+                正在加载深度思考模型…
+              </p>
+            )}
+            {!modelsLoading && models.length === 0 && !modelsError && (
               <p className="px-2 py-1.5 text-xs text-slate-400 dark:text-stone-500">
                 模型中心暂无深度思考模型
+              </p>
+            )}
+            {failedEmpty && (
+              <p className="px-2 py-1.5 text-xs text-red-500 dark:text-red-400">
+                模型列表加载失败
               </p>
             )}
             {models.map((m) => (
@@ -388,6 +427,20 @@ function GenerationOptions({
           </SelectContent>
         </Select>
       </div>
+      {failedEmpty && (
+        <div className="flex items-center gap-2 pl-[76px] text-[11px] text-slate-500 dark:text-stone-400">
+          <span className="min-w-0 truncate" title={modelsError ?? undefined}>
+            {modelsError}
+          </span>
+          <button
+            type="button"
+            onClick={onRetryModels}
+            className="shrink-0 font-medium text-brand-600 hover:underline dark:text-brand-300"
+          >
+            重试
+          </button>
+        </div>
+      )}
 
       <div className="flex items-center gap-3">
         <span className="w-16 shrink-0 text-[13px] text-slate-500 dark:text-stone-400">
@@ -460,6 +513,8 @@ interface PaneProps {
   /** 生成前的模型 / 思考深度选择器，由主弹窗注入 */
   options: React.ReactNode;
   onGenerate: () => void;
+  /** 当前文档文件名，下载图解/导图时用来生成文件名 */
+  fileName: string;
   /**
    * 是否有该库的内容写权限（后端的 can_write）。
    *
@@ -555,8 +610,12 @@ function errorOf(
 /** 知识总结：Markdown，边收边渲染（Markdown 对半截内容容错） */
 function SummaryPane(p: PaneProps) {
   const meta = TAB_META.summary;
-  // 生成中直接用流式原文（Markdown 没有闭合标记，内容一直在长）
-  const body = p.generating ? p.streamText : p.artifact?.content ?? "";
+  const persisted = p.artifact?.content ?? "";
+  // 生成中直接用流式原文（Markdown 没有闭合标记，内容一直在长）。
+  // done 之后若产物状态还没落到本帧，继续用刚收到的流式原文兜底，
+  // 避免空表单和正文之间闪一帧。
+  const body = p.generating ? p.streamText : persisted || p.streamText;
+  const working = p.generating || p.finalizing || p.streamComplete;
 
   return (
     <div className="space-y-3">
@@ -575,21 +634,63 @@ function SummaryPane(p: PaneProps) {
         >
           <ReactMarkdown remarkPlugins={[remarkGfm]}>{body}</ReactMarkdown>
         </div>
-      ) : p.generating ? null : (
+      ) : working ? null : (
         emptyStateOf(meta, p)
       )}
     </div>
   );
 }
 
-/** 知识图解：新协议直出 SVG，历史存量走 Mermaid */
+function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+}
+
+function downloadSvgIn(container: HTMLElement | null, filename: string): boolean {
+  const svg = container?.querySelector("svg");
+  if (!svg) return false;
+  const clone = svg.cloneNode(true) as SVGSVGElement;
+  clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+  downloadBlob(
+    new Blob([new XMLSerializer().serializeToString(clone)], {
+      type: "image/svg+xml;charset=utf-8",
+    }),
+    filename
+  );
+  return true;
+}
+
+function artifactBaseName(fileName: string): string {
+  return fileName.replace(/\.[^.]+$/, "") || "document";
+}
+
+/** 知识图解：优先导出渲染后的 SVG；渲染尚未完成时退回源码 */
 function DiagramPane(p: PaneProps) {
   const meta = TAB_META.diagram;
+  const viewRef = useRef<HTMLDivElement>(null);
   // 生成中从流式增量里抽 ```svg 块（```mermaid 是历史协议，闭合标记可能还没到）；
   // 生成完直接用 artifact.content —— 后端清洗过，是纯 SVG / Mermaid 源码
   const body = p.generating
     ? extractSvg(p.streamText) || extractMermaid(p.streamText)
     : p.artifact?.content ?? "";
+
+  function handleDownload() {
+    const base = `${artifactBaseName(p.fileName)}-知识图解`;
+    if (downloadSvgIn(viewRef.current, `${base}.svg`)) return;
+    const svg = isSvgDiagram(body);
+    downloadBlob(
+      new Blob([body], {
+        type: svg ? "image/svg+xml;charset=utf-8" : "text/plain;charset=utf-8",
+      }),
+      `${base}.${svg ? "svg" : "mmd"}`
+    );
+  }
 
   return (
     <div className="space-y-3">
@@ -597,11 +698,24 @@ function DiagramPane(p: PaneProps) {
       {p.error ? (
         errorOf(meta, p, false)
       ) : body ? (
-        isSvgDiagram(body) ? (
-          <SvgDiagramView code={body} />
-        ) : (
-          <MermaidView code={body} />
-        )
+        <div ref={viewRef} className="relative">
+          {!p.generating && (
+            <button
+              type="button"
+              onClick={handleDownload}
+              aria-label="下载知识图解"
+              title="下载图解"
+              className="absolute right-3 top-3 z-20 inline-flex h-8 w-8 items-center justify-center rounded-full border border-indigo-200/70 bg-white/90 text-indigo-600 shadow-sm backdrop-blur-sm transition-colors hover:bg-white hover:text-indigo-700 dark:border-indigo-500/30 dark:bg-[#1b2735]/90 dark:text-indigo-300 dark:hover:bg-[#1b2735]"
+            >
+              <Download className="h-4 w-4" aria-hidden />
+            </button>
+          )}
+          {isSvgDiagram(body) ? (
+            <SvgDiagramView code={body} />
+          ) : (
+            <MermaidView code={body} />
+          )}
+        </div>
       ) : p.generating || p.streamComplete || p.finalizing ? null : (
         emptyStateOf(meta, p)
       )}
@@ -612,9 +726,19 @@ function DiagramPane(p: PaneProps) {
 /** 思维导图：Markmap（Markdown 大纲，D3 架构） */
 function MindmapPane(p: PaneProps) {
   const meta = TAB_META.mindmap;
+  const viewRef = useRef<HTMLDivElement>(null);
   // 生成中从流式增量里抽 <mindmap> 里的 Markdown 大纲；
   // 生成完直接用 artifact.content
   const body = p.generating ? extractMindmap(p.streamText) : p.artifact?.content ?? "";
+
+  function handleDownload() {
+    const base = `${artifactBaseName(p.fileName)}-思维导图`;
+    if (downloadSvgIn(viewRef.current, `${base}.svg`)) return;
+    downloadBlob(
+      new Blob([body], { type: "text/markdown;charset=utf-8" }),
+      `${base}.md`
+    );
+  }
 
   return (
     <div className="space-y-3">
@@ -622,7 +746,20 @@ function MindmapPane(p: PaneProps) {
       {p.error ? (
         errorOf(meta, p, false)
       ) : body ? (
-        <MindmapView markdown={body} visible={p.active} />
+        <div ref={viewRef} className="relative">
+          {!p.generating && (
+            <button
+              type="button"
+              onClick={handleDownload}
+              aria-label="下载思维导图"
+              title="下载导图"
+              className="absolute bottom-3 right-3 z-20 inline-flex h-8 w-8 items-center justify-center rounded-full border border-rose-200/70 bg-white/90 text-rose-600 shadow-sm backdrop-blur-sm transition-colors hover:bg-white hover:text-rose-700 dark:border-rose-500/30 dark:bg-[#1b2735]/90 dark:text-rose-300 dark:hover:bg-[#1b2735]"
+            >
+              <Download className="h-4 w-4" aria-hidden />
+            </button>
+          )}
+          <MindmapView markdown={body} visible={p.active} />
+        </div>
       ) : p.generating || p.streamComplete || p.finalizing ? null : (
         emptyStateOf(meta, p)
       )}
@@ -631,24 +768,59 @@ function MindmapPane(p: PaneProps) {
 }
 
 
-/* ── 主弹窗 ─────────────────────────────────────────────────────────────────── */
+/* ── 知识解读面板（弹窗与右栏共用） ─────────────────────────────────────────── */
 
-export function KnowledgeDialog({
+/**
+ * 面板本体：数据、生成流、四个页签内容都在这里。
+ *
+ * - 弹窗由 `KnowledgeDialog` 包一层 Dialog 使用；
+ * - 知识库详情页的右侧概览栏直接内联渲染（受控页签 + 隐藏自带页签栏）。
+ */
+export function KnowledgePanel({
   kbId,
   task,
   canWrite,
-  onOpenChange,
+  initialTab = "overview",
+  tab: controlledTab,
+  onTabChange,
+  showTabs = true,
+  compact = false,
+  footer,
+  className,
 }: {
   kbId: number;
   task: ImportTask | null;
   /** 该库的内容写权限（后端的 can_write）—— 决定产物能否生成 / 重新生成 */
   canWrite: boolean;
-  onOpenChange: (open: boolean) => void;
+  initialTab?: KnowledgeDialogTab;
+  /** 受控页签：外层容器统一管理时传入 */
+  tab?: KnowledgeDialogTab;
+  onTabChange?: (tab: KnowledgeDialogTab) => void;
+  /** 是否渲染自带的页签条；右栏由外层页签控制时关掉 */
+  showTabs?: boolean;
+  /** 紧凑排版：右栏宽度有限时用 */
+  compact?: boolean;
+  /** 追加在滚动内容末尾的节点（例如右栏的知识图谱摘要） */
+  footer?: React.ReactNode;
+  className?: string;
 }) {
   const [detail, setDetail] = useState<ImportTaskResultDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<TabKey>("overview");
+  const [innerTab, setInnerTab] = useState<TabKey>(initialTab);
+  const tab = controlledTab ?? innerTab;
+  // 以 task_id 而不是整个对象做依赖：任务列表轮询会重建对象，但同一任务不该重新拉详情
+  const taskId = task?.task_id ?? null;
+  // 解析入库成功后会继续跑概览/图谱；阶段变化时重新拉一次结果，
+  // 让右栏不用手动刷新也能看到刚生成的内容。
+  const taskStage = task?.current_stage ?? null;
+  const setTab = useCallback(
+    (next: TabKey) => {
+      setInnerTab(next);
+      onTabChange?.(next);
+    },
+    [onTabChange],
+  );
   /** 本地产物缓存：生成成功后直接更新，切页签不再打接口 */
   const [artifacts, setArtifacts] = useState<
     Partial<Record<ImportTaskArtifactKind, ImportTaskArtifact>>
@@ -664,8 +836,15 @@ export function KnowledgeDialog({
   const [generating, setGenerating] = useState<ImportTaskArtifactKind | null>(null);
   /** 流式生成中已收到的增量文本 */
   const [streamText, setStreamText] = useState("");
-  /** 可选的深度思考模型（模型中心 llm 类型）；空表示还没拉到 */
-  const [models, setModels] = useState<AiModel[]>([]);
+  /** 这份流式文本属于哪种产物：生成结束后保留，用于产物落库前的内容兜底 */
+  const [streamKind, setStreamKind] = useState<ImportTaskArtifactKind | null>(null);
+  /** 可选的深度思考模型：共享缓存 + 独立的加载/失败状态，不再跟任务阶段绑定 */
+  const {
+    models,
+    loading: modelsLoading,
+    error: modelsError,
+    reload: reloadModels,
+  } = useLlmModels();
   /** 选中的模型 id；空串表示用默认记录 */
   const [modelId, setModelId] = useState("");
   /** 思考深度；默认关闭 —— 这些产物不需要推理，开着只会让人干等 */
@@ -734,46 +913,42 @@ export function KnowledgeDialog({
     stickToBottomRef.current = true;
     const el = scrollRef.current;
     if (el) el.scrollTop = 0;
-  }, [task, tab]);
+  }, [taskId, tab]);
 
-  const open = task !== null;
+  // 非受控模式下跟着任务/初始页签重置；受控模式由外层决定当前页签
+  useEffect(() => {
+    if (controlledTab == null) setInnerTab(initialTab);
+  }, [taskId, initialTab, controlledTab]);
 
   useEffect(() => {
-    if (!task) {
+    if (!taskId) {
       setDetail(null);
       setError(null);
       setArtifacts({});
       loadedTaskIdRef.current = null;   // 关掉后下次打开要重新拉一次
       setGenError(null);
       setGenerating(null);
+      setStreamText("");
+      setStreamKind(null);
       return;
     }
     let alive = true;
     // 只有真的换了任务才清空产物缓存；同一个任务重复进 effect（依赖变化、
     // 父组件重渲染等）绝不能把已经生成的产物抹掉。
-    const isNewTask = loadedTaskIdRef.current !== task.task_id;
-    loadedTaskIdRef.current = task.task_id;
-    setDetail(null);
+    const isNewTask = loadedTaskIdRef.current !== taskId;
+    loadedTaskIdRef.current = taskId;
     setError(null);
+    // 阶段刷新（概览/图谱完成）只静默补数据，不清空已有内容、不打断正在生成的产物
     if (isNewTask) {
-      if (process.env.NODE_ENV !== "production") {
-        // 诊断用：产物被清空时留个痕，便于定位「生成了又没了」
-        console.warn("[知识解读] 切换任务，清空产物缓存", task.task_id);
-      }
+      setDetail(null);
       setArtifacts({});
+      setGenError(null);
+      setGenerating(null);
+      setStreamText("");
+      setStreamKind(null);
     }
-    setGenError(null);
-    setGenerating(null);
-    setTab("overview");
-    setLoading(true);
-    // 深度思考模型列表：与模型中心同源，用户在那里加/停用这里跟着变。
-    // 拉不到不影响主流程（生成时后端会回落到默认记录）
-    listModels("llm")
-      .then((res) => {
-        if (alive) setModels(res.items.filter((m) => m.enabled));
-      })
-      .catch(() => undefined);
-    getImportTaskResult(kbId, task.task_id)
+    if (isNewTask) setLoading(true);
+    getImportTaskResult(kbId, taskId)
       .then((res) => {
         if (!alive) return;
           setDetail(res);
@@ -795,13 +970,14 @@ export function KnowledgeDialog({
     return () => {
       alive = false;
     };
-  }, [kbId, task]);
+  }, [kbId, taskId, taskStage]);
 
   const kind = ARTIFACT_OF[tab];
 
   const handleGenerate = useCallback(async (artifactKind: ImportTaskArtifactKind) => {
-    if (!task) return;
+    if (!task || generating) return;
     setGenerating(artifactKind);
+    setStreamKind(artifactKind);
     // 只清掉同一种产物的旧错误，保留其他产物的错误状态
     setGenError((prev) => (prev?.kind === artifactKind ? null : prev));
     setStreamText("");
@@ -891,12 +1067,14 @@ export function KnowledgeDialog({
       // done 事件已经在同一批次里清掉了 generating —— 只有异常 / error 才需要 finally 兜底
       if (!settled) {
         setGenerating(null);
+        // 失败才丢掉流式内容；成功时留着，避免 done 与本地产物状态之间
+        // 出现一帧空档，把「生成总结」的空表单又闪出来
+        setStreamText("");
       }
-      setStreamText("");
       setFinalizing(false);
       setStreamComplete(false);
     }
-  }, [kbId, task, modelId, thinking]);
+  }, [kbId, task, modelId, thinking, generating]);
 
   /** 页签上的小圆点：已经生成过的标一下，用户不用逐个点开找 */
   function tabReady(key: TabKey): boolean {
@@ -906,7 +1084,164 @@ export function KnowledgeDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <div className={cn("flex min-h-0 flex-1 flex-col", className)}>
+      {showTabs && task && (
+        <div
+          className={cn(
+            "shrink-0 border-b border-brand-100/70 dark:border-white/10",
+            compact ? "px-2 pb-2" : "px-6 pb-3",
+          )}
+        >
+          <KnowledgeTabBar tab={tab} onChange={setTab} ready={tabReady} />
+        </div>
+      )}
+
+      <div
+        ref={scrollRef}
+        onScroll={handleScroll}
+        className={cn(
+          "min-h-0 flex-1 overflow-y-auto",
+          compact ? "px-3 py-3" : "px-6 py-5",
+        )}
+      >
+        {loading && (
+          <p className="flex items-center justify-center gap-2 py-14 text-[15px] text-slate-500 dark:text-stone-400">
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+            正在加载…
+          </p>
+        )}
+        {error && <Notice tone="red" title={error} />}
+        {detail && (
+          <>
+            {tab === "overview" && <OverviewContent detail={detail} />}
+            {/* 三种产物面板始终保持挂载、靠 display:none 隐藏非活跃面板。
+             *  避免 MermaidView svg / Markmap 实例在切页签时被销毁重建，
+             *  否则切回来要重跑异步渲染，出现闪一下空状态的问题。 */}
+            {(["summary", "diagram", "mindmap"] as const).map((tabKey) => {
+              const ak = ARTIFACT_OF[tabKey]!;
+              const active = tab === tabKey;
+              const paneProps: PaneProps = {
+                artifact: artifacts[ak],
+                generating: generating === ak,
+                streamText:
+                  (generating ?? streamKind) === ak ? streamText : "",
+                finalizing: generating === ak && finalizing,
+                streamComplete: generating === ak && streamComplete,
+                active,
+                error:
+                  generating === null && genError?.kind === ak
+                    ? genError.message
+                    : null,
+                options: (
+                  <GenerationOptions
+                    models={models}
+                    modelsLoading={modelsLoading}
+                    modelsError={modelsError}
+                    onRetryModels={reloadModels}
+                    modelId={modelId}
+                    onModelChange={setModelId}
+                    thinking={thinking}
+                    onThinkingChange={setThinking}
+                  />
+                ),
+                onGenerate: () => void handleGenerate(ak),
+                canWrite,
+                fileName: task?.filename ?? "document",
+              };
+              const Pane =
+                tabKey === "summary"
+                  ? SummaryPane
+                  : tabKey === "diagram"
+                    ? DiagramPane
+                    : MindmapPane;
+              return (
+                <div
+                  key={tabKey}
+                  style={active ? undefined : { display: "none" }}
+                >
+                  <Pane {...paneProps} />
+                </div>
+              );
+            })}
+            {footer}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ── 页签条 ─────────────────────────────────────────────────────────────────── */
+
+function KnowledgeTabBar({
+  tab,
+  onChange,
+  ready,
+}: {
+  tab: TabKey;
+  onChange: (tab: TabKey) => void;
+  ready: (tab: TabKey) => boolean;
+}) {
+  return (
+    <div
+      className="flex items-center gap-1 overflow-x-auto pt-3"
+      role="tablist"
+      aria-label="知识解读内容"
+    >
+      {TABS.map((item) => {
+        const active = tab === item.key;
+        return (
+          <button
+            key={item.key}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            onClick={() => onChange(item.key)}
+            className={cn(
+              "relative shrink-0 rounded-lg px-3.5 py-2 text-sm transition-colors",
+              TAB_TEXT_TONE[item.key],
+              active
+                ? "bg-brand-100 font-medium dark:bg-brand-500/20"
+                : "hover:bg-brand-50 dark:hover:bg-white/5",
+            )}
+          >
+            {item.label}
+            {ready(item.key) && (
+              <span
+                className={cn(
+                  "absolute right-1 top-1 h-1.5 w-1.5 rounded-full",
+                  active
+                    ? "bg-brand-500 dark:bg-brand-300"
+                    : "bg-emerald-400/80 dark:bg-emerald-500/70",
+                )}
+                aria-hidden
+              />
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ── 弹窗壳 ─────────────────────────────────────────────────────────────────── */
+
+export function KnowledgeDialog({
+  kbId,
+  task,
+  canWrite,
+  initialTab = "overview",
+  onOpenChange,
+}: {
+  kbId: number;
+  task: ImportTask | null;
+  canWrite: boolean;
+  /** 打开时落在哪个页签 */
+  initialTab?: KnowledgeDialogTab;
+  onOpenChange: (open: boolean) => void;
+}) {
+  return (
+    <Dialog open={task !== null} onOpenChange={onOpenChange}>
       <DialogContent
         aria-describedby={undefined}
         className="flex max-h-[90vh] max-w-5xl flex-col overflow-hidden p-0"
@@ -929,109 +1264,15 @@ export function KnowledgeDialog({
               </DialogTitle>
             </div>
           </div>
-
-          {/* 页签：自绘分段控件，跟着品牌色走 */}
-          <div
-            className="mt-3 flex items-center gap-1 overflow-x-auto"
-            role="tablist"
-            aria-label="知识解读内容"
-          >
-            {TABS.map((item) => {
-              const active = tab === item.key;
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setTab(item.key)}
-                  className={cn(
-                    "relative shrink-0 rounded-lg px-3.5 py-2 text-sm transition-colors",
-                    active
-                      ? "bg-brand-100 font-medium text-brand-800 dark:bg-brand-500/20 dark:text-brand-200"
-                      : "text-slate-500 hover:bg-brand-50 hover:text-brand-700 dark:text-stone-400 dark:hover:bg-white/5 dark:hover:text-brand-300",
-                  )}
-                >
-                  {item.label}
-                  {tabReady(item.key) && (
-                    <span
-                      className={cn(
-                        "absolute right-1 top-1 h-1.5 w-1.5 rounded-full",
-                        active
-                          ? "bg-brand-500 dark:bg-brand-300"
-                          : "bg-emerald-400/80 dark:bg-emerald-500/70",
-                      )}
-                      aria-hidden
-                    />
-                  )}
-                </button>
-              );
-            })}
-          </div>
         </DialogHeader>
 
-        <div
-          ref={scrollRef}
-          onScroll={handleScroll}
-          className="min-h-0 flex-1 overflow-y-auto px-6 py-5"
-        >
-          {loading && (
-            <p className="flex items-center justify-center gap-2 py-14 text-[15px] text-slate-500 dark:text-stone-400">
-              <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-              正在加载…
-            </p>
-          )}
-          {error && <Notice tone="red" title={error} />}
-          {detail && (
-            <>
-              {tab === "overview" && <OverviewContent detail={detail} />}
-              {/* 三种产物面板始终保持挂载、靠 display:none 隐藏非活跃面板。
-               *  避免 MermaidView svg / Markmap 实例在切页签时被销毁重建，
-               *  否则切回来要重跑异步渲染，出现闪一下空状态的问题。 */}
-              {(["summary", "diagram", "mindmap"] as const).map((tabKey) => {
-                const ak = ARTIFACT_OF[tabKey]!;
-                const active = tab === tabKey;
-                const paneProps: PaneProps = {
-                  artifact: artifacts[ak],
-                  generating: generating === ak,
-                  streamText: generating === ak ? streamText : "",
-                  finalizing: generating === ak && finalizing,
-                  streamComplete: generating === ak && streamComplete,
-                  active,
-                  error:
-                    generating === null && genError?.kind === ak
-                      ? genError.message
-                      : null,
-                  options: (
-                    <GenerationOptions
-                      models={models}
-                      modelId={modelId}
-                      onModelChange={setModelId}
-                      thinking={thinking}
-                      onThinkingChange={setThinking}
-                    />
-                  ),
-                  onGenerate: () => void handleGenerate(ak),
-                  canWrite,
-                };
-                const Pane =
-                  tabKey === "summary"
-                    ? SummaryPane
-                    : tabKey === "diagram"
-                      ? DiagramPane
-                      : MindmapPane;
-                return (
-                  <div
-                    key={tabKey}
-                    style={active ? undefined : { display: "none" }}
-                  >
-                    <Pane {...paneProps} />
-                  </div>
-                );
-              })}
-            </>
-          )}
-        </div>
+        <KnowledgePanel
+          kbId={kbId}
+          task={task}
+          canWrite={canWrite}
+          initialTab={initialTab}
+          className="min-h-0 flex-1"
+        />
 
         <div className="flex shrink-0 items-center justify-end border-t border-brand-100/70 bg-white/40 px-6 py-3.5 dark:border-white/10 dark:bg-white/5">
           <Button

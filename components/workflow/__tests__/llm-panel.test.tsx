@@ -51,7 +51,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
     })),
     getModelCatalog: vi.fn(async () => ({
       model_types: [
-        { value: "llm", label: "深度思考", vendors: [{ value: "qwen", label: "通义千问" }] },
+        { value: "llm", label: "深度思考", vendors: [{ value: "qwen", label: "阿里百炼" }] },
         { value: "vlm", label: "视觉理解", vendors: [{ value: "zhipu", label: "智谱" }] },
       ],
     })),
@@ -169,7 +169,7 @@ describe("LLM 面板：模型选择", () => {
   it("已选模型显示「模型名 · 厂商」补充信息；是模型中心的默认模型时额外给「默认」徽标", async () => {
     await renderPanel({ provider: "qwen", model: "qwen-plus", model_type: "llm" });
 
-    expect(container.textContent).toContain("qwen-plus · 通义千问");
+    expect(container.textContent).toContain("qwen-plus · 阿里百炼");
     expect(container.textContent).toContain("默认");
     // 没选的那一组不显示补充信息（未展开时下拉列表也不在 DOM 里）
     expect(container.textContent).not.toContain("glm-4v ·");

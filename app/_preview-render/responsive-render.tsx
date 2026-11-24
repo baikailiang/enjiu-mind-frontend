@@ -6,7 +6,7 @@
  * 且「看着挤」和「真的溢出」是两回事）。
  *
  * 参数：
- *   ?page=dashboard|knowledge|models|workflows|rag-chat|agents|skills|settings
+ *   ?page=dashboard|knowledge|models|workflows|rag-chat|skills|settings
  *   ?section=appearance|users|orgs|roles|audit   （仅 page=settings 时用）
  *   ?drawer=1                                     （展开窄屏抽屉）
  *
@@ -20,7 +20,6 @@ import KnowledgePage from "@/app/(dashboard)/knowledge/page";
 import ModelsPage from "@/app/(dashboard)/models/page";
 import WorkflowsPage from "@/app/(dashboard)/workflows/page";
 import RagChatPage from "@/app/(dashboard)/rag-chat/page";
-import AgentsPage from "@/app/(dashboard)/agents/page";
 import SkillsPage from "@/app/(dashboard)/skills/page";
 import SectionPage from "@/app/(dashboard)/settings/[section]/page";
 import { AppShell } from "@/components/layout/app-shell";
@@ -90,7 +89,7 @@ const ROUTES: [string, unknown][] = [
     { id: 2, username: "zhangwei", is_active: true, is_superuser: false, tenant_id: 1, tenant_name: "默认租户", tenant_role: "member", created_at: "2026-09-20T09:12:00", updated_at: "2026-09-20T09:12:00" },
     { id: 3, username: "liyan", is_active: false, is_superuser: false, tenant_id: 1, tenant_name: "默认租户", tenant_role: null, created_at: "2026-09-21T10:05:00", updated_at: "2026-09-25T16:40:00" },
   ]],
-  ["/knowledge/stats", { kb_total: 0, doc_total: 0, doc_today: 0, last_updated_at: null, doc_trend: [] }],
+  ["/knowledge/stats", { kb_total: 0, doc_total: 0, doc_today: 0, total_size: 0, last_updated_at: null, doc_trend: [] }],
   ["/knowledge", { items: [], total: 0 }],
   ["/models/vendors", { model_types: [] }],
   ["/models", { items: [], total: 0 }],
@@ -141,7 +140,6 @@ const PATH_OF: Record<string, string> = {
   models: "/models",
   workflows: "/workflows",
   "rag-chat": "/rag-chat",
-  agents: "/agents",
   skills: "/skills",
   settings: `/settings/${section}`,
 };
@@ -153,7 +151,6 @@ function Content() {
   if (page === "models") return <ModelsPage />;
   if (page === "workflows") return <WorkflowsPage />;
   if (page === "rag-chat") return <RagChatPage />;
-  if (page === "agents") return <AgentsPage />;
   if (page === "skills") return <SkillsPage />;
   return <DashboardPage />;
 }

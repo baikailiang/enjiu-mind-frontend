@@ -24,7 +24,7 @@ function catalogOf(value: ModelType): ModelTypeCatalog {
     vendors: [
       {
         value: "qwen",
-        label: "通义千问",
+        label: "阿里百炼",
         models: [
           { value: "qwen3.8-max", label: "qwen3.8-max（效果最好）" },
           { value: "qwen3.8-flash", label: "qwen3.8-flash（最快）" },

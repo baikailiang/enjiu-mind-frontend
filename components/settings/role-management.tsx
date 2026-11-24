@@ -55,7 +55,7 @@ import {
 /**
  * 「新建角色」入口开关。
  *
- * 当前**关闭**：知识库角色（owner / editor）与模型角色（org_admin /
+ * 当前**关闭**：知识库角色（owner / editor）与模型管理角色（org_admin /
  * org_member）只提供内置角色，不开放自定义角色的新建入口。
  * 关掉它同时收起两处入口 —— 面板工具条上的按钮，与卡片网格末尾的虚线「新建角色」卡片。
  *
@@ -67,7 +67,7 @@ const CREATE_ROLE_ENABLED: boolean = false;
 /** 两个作用域的页签：文案与「在哪分配」的提示 */
 const SCOPE_TABS: { value: "kb" | "org"; label: string; hint: string }[] = [
   { value: "kb", label: "知识库角色", hint: "知识库角色只承载知识库权限，在「知识库成员管理」中分配。" },
-  { value: "org", label: "模型角色", hint: "模型角色只承载模型权限，在「组织成员管理」中分配。" },
+  { value: "org", label: "模型管理角色", hint: "只承载模型中心权限，在「组织成员管理」中分配。" },
 ];
 
 /** 资源类型的中文标签 */
@@ -138,7 +138,7 @@ function getRoleVisual(code: string, isBuiltin: boolean) {
           activeBorder: "border-emerald-500 dark:border-emerald-400",
           activeBg: "bg-gradient-to-br from-emerald-50/80 via-white/85 to-emerald-50/20 dark:from-emerald-500/15 dark:via-white/[0.04] dark:to-transparent",
         };
-      // 模型角色：管理员（模型全量权限）用盾牌，成员（仅可查看）用眼睛
+      // 模型管理角色：管理员（模型全量权限）用盾牌，成员（仅可查看）用眼睛
       case "org_admin":
         return {
           icon: ShieldCheck,
@@ -326,7 +326,7 @@ export function RoleManagement() {
 
   return (
     <div className="flex flex-col gap-4">
-      {/* ── 作用域页签：知识库角色 / 模型角色 ─────────────────────── */}
+      {/* ── 作用域页签：知识库角色 / 模型管理角色 ─────────────────── */}
       <div className="flex flex-col gap-2">
         <Tabs value={scope} onValueChange={(v) => setScope(v as "kb" | "org")}>
           <TabsList>
@@ -337,9 +337,25 @@ export function RoleManagement() {
             ))}
           </TabsList>
         </Tabs>
-        <p className="text-[12.5px] leading-relaxed text-slate-500 dark:text-stone-400">
-          {SCOPE_TABS.find((t) => t.value === scope)?.hint}
-        </p>
+        {scope === "org" ? (
+          <div className="flex items-start gap-2.5 rounded-xl border border-brand-100/70 bg-brand-50/40 px-3.5 py-3 dark:border-brand-500/20 dark:bg-brand-500/[0.06]">
+            <span className="mt-px flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-white/80 text-brand-600 shadow-[0_1px_2px_rgba(20,30,50,0.05)] dark:bg-white/10 dark:text-brand-300">
+              <Info className="h-3.5 w-3.5" aria-hidden />
+            </span>
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-[13px] font-medium text-brand-800 dark:text-brand-200">
+                模型管理角色只控制模型中心
+              </p>
+              <p className="text-[12.5px] leading-relaxed text-slate-600 dark:text-stone-300">
+                可查看、新增、编辑、删除模型；不影响知识库权限，也不限定任务和问答中可选的模型范围。
+              </p>
+            </div>
+          </div>
+        ) : (
+          <p className="text-[12.5px] leading-relaxed text-slate-500 dark:text-stone-400">
+            {SCOPE_TABS.find((t) => t.value === scope)?.hint}
+          </p>
+        )}
       </div>
 
       {/* ── 角色卡片总览面板 ───────────────────────────────────────── */}

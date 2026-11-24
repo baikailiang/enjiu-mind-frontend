@@ -10,10 +10,24 @@ import type {
   KnowledgeBaseListResponse,
   KnowledgeBaseStats,
   KnowledgeBaseUpdate,
+  KnowledgePlazaListResponse,
+  KnowledgePlazaEntryInfo,
+  KnowledgePlazaPublishPayload,
+  KnowledgePlazaTopic,
+  KnowledgePlazaAggregatedTopic,
+  KnowledgePlazaComment,
+  KnowledgePlazaDocSearchItem,
+  KnowledgePlazaDocument,
+  KnowledgePlazaReviewItem,
   KnowledgeChunk,
   KnowledgeChunkCreate,
   KnowledgeChunkList,
   KnowledgeChunkUpdate,
+  KnowledgeCategory,
+  KnowledgeFolder,
+  KnowledgeTopic,
+  KnowledgeTopicJob,
+  KnowledgeTopicListResponse,
   ReindexResponse,
   ReindexStatus,
   UrlPageListResponse,
@@ -162,11 +176,19 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     }
     let message = `请求失败 (${res.status})`;
     try {
-      const data = (await res.json()) as { detail?: string | { msg?: string }[] };
+      const data = (await res.json()) as {
+        detail?: string | { msg?: string }[] | { message?: string };
+      };
       if (typeof data.detail === "string") {
         message = data.detail;
       } else if (Array.isArray(data.detail) && data.detail[0]?.msg) {
         message = data.detail[0].msg;
+      } else if (
+        data.detail &&
+        typeof data.detail === "object" &&
+        typeof (data.detail as { message?: string }).message === "string"
+      ) {
+        message = (data.detail as { message?: string }).message as string;
       }
     } catch {
       // ignore parse error
@@ -207,15 +229,377 @@ export function getCurrentUser(): Promise<AuthUser> {
 
 export function listKnowledgeBases(params?: {
   keyword?: string;
+  category?: string;
+  category_id?: number;
   page?: number;
   page_size?: number;
+  /** updated 最近更新 / name 名称 / docs 文档数倒序 */
+  sort?: "updated" | "name" | "docs";
 }): Promise<KnowledgeBaseListResponse> {
   const q = new URLSearchParams();
   if (params?.keyword) q.set("keyword", params.keyword);
+  if (params?.category) q.set("category", params.category);
+  if (params?.category_id != null) q.set("category_id", String(params.category_id));
+  if (params?.page) q.set("page", String(params.page));
+  if (params?.page_size) q.set("page_size", String(params.page_size));
+  if (params?.sort) q.set("sort", params.sort);
+  const qs = q.toString();
+  return request<KnowledgeBaseListResponse>(`/knowledge${qs ? `?${qs}` : ""}`, {
+    auth: true,
+  });
+}
+
+export function listKnowledgeCategories(): Promise<KnowledgeCategory[]> {
+  return request<KnowledgeCategory[]>("/knowledge/categories", { auth: true });
+}
+
+export function listKnowledgePlaza(params?: {
+  keyword?: string;
+  category_id?: number;
+  sort?: "recommended" | "latest" | "popular";
+  following?: boolean;
+  page?: number;
+  page_size?: number;
+}): Promise<KnowledgePlazaListResponse> {
+  const q = new URLSearchParams();
+  if (params?.keyword) q.set("keyword", params.keyword);
+  if (params?.category_id != null) q.set("category_id", String(params.category_id));
+  if (params?.sort) q.set("sort", params.sort);
+  if (params?.following) q.set("following", "true");
   if (params?.page) q.set("page", String(params.page));
   if (params?.page_size) q.set("page_size", String(params.page_size));
   const qs = q.toString();
-  return request<KnowledgeBaseListResponse>(`/knowledge${qs ? `?${qs}` : ""}`, {
+  return request<KnowledgePlazaListResponse>(
+    `/knowledge/plaza${qs ? `?${qs}` : ""}`,
+    { auth: true },
+  );
+}
+
+export function getKnowledgePlazaEntry(
+  kbId: number,
+): Promise<KnowledgePlazaEntryInfo> {
+  return request<KnowledgePlazaEntryInfo>(`/knowledge/${kbId}/plaza`, {
+    auth: true,
+  });
+}
+
+export function listKnowledgePlazaTopics(
+  limit = 8,
+): Promise<{ items: KnowledgePlazaTopic[] }> {
+  return request<{ items: KnowledgePlazaTopic[] }>(
+    `/knowledge/plaza/topics?limit=${limit}`,
+    { auth: true },
+  );
+}
+
+export async function uploadKnowledgePlazaCover(
+  kbId: number,
+  file: File,
+): Promise<{ kb_id: number; cover_url: string }> {
+  const form = new FormData();
+  form.append("file", file, file.name);
+  const response = await fetch(apiUrl(`/knowledge/${kbId}/plaza/cover`), {
+    method: "POST",
+    headers: authToken()
+      ? { Authorization: `Bearer ${authToken()}` }
+      : undefined,
+    body: form,
+  });
+  if (!response.ok) {
+    let detail = "";
+    try {
+      const data = (await response.json()) as { detail?: unknown };
+      detail = typeof data.detail === "string" ? data.detail : "";
+    } catch {
+      // 非 JSON 错误体沿用状态码
+    }
+    throw new Error(detail || `封面上传失败 (${response.status})`);
+  }
+  return (await response.json()) as { kb_id: number; cover_url: string };
+}
+
+export function deleteKnowledgePlazaCover(
+  kbId: number,
+): Promise<{ kb_id: number; cover_url: null }> {
+  return request<{ kb_id: number; cover_url: null }>(
+    `/knowledge/${kbId}/plaza/cover`,
+    { method: "DELETE", auth: true },
+  );
+}
+
+export function fetchKnowledgePlazaCover(kbId: number): Promise<Blob> {
+  return request<Blob>(`/knowledge/${kbId}/plaza/cover`, {
+    auth: true,
+    raw: true,
+  });
+}
+
+export function adminUnpublishKnowledgePlaza(
+  kbId: number,
+  reason: string,
+): Promise<{ kb_id: number; status: string }> {
+  return request<{ kb_id: number; status: string }>(
+    `/knowledge/${kbId}/plaza/admin-unpublish`,
+    {
+      method: "POST",
+      auth: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason }),
+    },
+  );
+}
+
+export function listKnowledgePlazaAudit(
+  limit = 100,
+): Promise<{ items: { id: number; kb_id: number; action: string; actor_id?: number; reason: string; created_at?: string }[] }> {
+  return request(`/knowledge/plaza/audit?limit=${limit}`, { auth: true });
+}
+
+export function listKnowledgePlazaAggregatedTopics(
+  limit = 12,
+): Promise<{ items: KnowledgePlazaAggregatedTopic[] }> {
+  return request<{ items: KnowledgePlazaAggregatedTopic[] }>(
+    `/knowledge/plaza/topics/aggregated?limit=${limit}`,
+    { auth: true },
+  );
+}
+
+export function listKnowledgePlazaDocuments(
+  limit = 8,
+): Promise<{ items: KnowledgePlazaDocument[] }> {
+  return request<{ items: KnowledgePlazaDocument[] }>(
+    `/knowledge/plaza/documents?limit=${limit}`,
+    { auth: true },
+  );
+}
+
+export function searchKnowledgePlazaDocuments(
+  keyword: string,
+  limit = 20,
+): Promise<{ items: KnowledgePlazaDocSearchItem[] }> {
+  const q = new URLSearchParams({ keyword, limit: String(limit) });
+  return request<{ items: KnowledgePlazaDocSearchItem[] }>(
+    `/knowledge/plaza/documents/search?${q.toString()}`,
+    { auth: true },
+  );
+}
+
+export function recordKnowledgePlazaDocumentView(
+  kbId: number,
+  taskId: string,
+): Promise<{ task_id: string; view_count: number }> {
+  return request<{ task_id: string; view_count: number }>(
+    `/knowledge/plaza/documents/${encodeURIComponent(taskId)}/view?kb_id=${kbId}`,
+    { method: "POST", auth: true },
+  );
+}
+
+export function listKnowledgePlazaRecommendations(
+  limit = 6,
+): Promise<{ items: KnowledgePlazaListResponse["items"] }> {
+  return request<{ items: KnowledgePlazaListResponse["items"] }>(
+    `/knowledge/plaza/recommendations?limit=${limit}`,
+    { auth: true },
+  );
+}
+
+export function listKnowledgePlazaReviewQueue(): Promise<{
+  items: KnowledgePlazaReviewItem[];
+}> {
+  return request<{ items: KnowledgePlazaReviewItem[] }>(
+    "/knowledge/plaza/review-queue",
+    { auth: true },
+  );
+}
+
+export function submitKnowledgePlazaReview(
+  kbId: number,
+  payload: KnowledgePlazaPublishPayload & { note?: string } = {},
+): Promise<{ kb_id: number; status: string }> {
+  return request<{ kb_id: number; status: string }>(
+    `/knowledge/${kbId}/plaza/submit-review`,
+    {
+      method: "POST",
+      auth: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        summary: payload.summary ?? "",
+        tags: payload.tags ?? [],
+        featured_weight: payload.featured_weight ?? 0,
+        note: payload.note ?? "",
+      }),
+    },
+  );
+}
+
+export function approveKnowledgePlazaReview(
+  kbId: number,
+  reason = "",
+): Promise<{ kb_id: number; status: string }> {
+  return request<{ kb_id: number; status: string }>(
+    `/knowledge/${kbId}/plaza/review/approve`,
+    {
+      method: "POST",
+      auth: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason }),
+    },
+  );
+}
+
+export function rejectKnowledgePlazaReview(
+  kbId: number,
+  reason: string,
+): Promise<{ kb_id: number; status: string }> {
+  return request<{ kb_id: number; status: string }>(
+    `/knowledge/${kbId}/plaza/review/reject`,
+    {
+      method: "POST",
+      auth: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason }),
+    },
+  );
+}
+
+export function toggleKnowledgePlazaReaction(
+  kbId: number,
+  kind: "like" | "favorite",
+): Promise<{
+  kind: string;
+  active: boolean;
+  like_count: number;
+  favorite_count: number;
+}> {
+  return request(`/knowledge/${kbId}/plaza/${kind}`, {
+    method: "POST",
+    auth: true,
+  });
+}
+
+export function listKnowledgePlazaComments(
+  kbId: number,
+  page = 1,
+  pageSize = 20,
+): Promise<{
+  items: KnowledgePlazaComment[];
+  total: number;
+  page: number;
+  page_size: number;
+}> {
+  return request(
+    `/knowledge/${kbId}/plaza/comments?page=${page}&page_size=${pageSize}`,
+    { auth: true },
+  );
+}
+
+export function createKnowledgePlazaComment(
+  kbId: number,
+  content: string,
+): Promise<KnowledgePlazaComment> {
+  return request<KnowledgePlazaComment>(
+    `/knowledge/${kbId}/plaza/comments`,
+    {
+      method: "POST",
+      auth: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content }),
+    },
+  );
+}
+
+export function deleteKnowledgePlazaComment(
+  kbId: number,
+  commentId: number,
+): Promise<{ kb_id: number; deleted: boolean }> {
+  return request<{ kb_id: number; deleted: boolean }>(
+    `/knowledge/${kbId}/plaza/comments/${commentId}`,
+    { method: "DELETE", auth: true },
+  );
+}
+
+export function publishKnowledgeToPlaza(
+  kbId: number,
+  payload: KnowledgePlazaPublishPayload = {},
+): Promise<{ kb_id: number; status: string }> {
+  return request<{ kb_id: number; status: string }>(
+    `/knowledge/${kbId}/plaza/publish`,
+    {
+      method: "POST",
+      auth: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        summary: payload.summary ?? "",
+        tags: payload.tags ?? [],
+        featured_weight: payload.featured_weight ?? 0,
+      }),
+    },
+  );
+}
+
+export function unpublishKnowledgeFromPlaza(
+  kbId: number,
+): Promise<{ kb_id: number; status: string }> {
+  return request<{ kb_id: number; status: string }>(
+    `/knowledge/${kbId}/plaza/unpublish`,
+    { method: "POST", auth: true },
+  );
+}
+
+export function followKnowledgePlaza(
+  kbId: number,
+): Promise<{ kb_id: number; is_following: boolean; follow_count: number }> {
+  return request<{ kb_id: number; is_following: boolean; follow_count: number }>(
+    `/knowledge/${kbId}/plaza/follow`,
+    { method: "POST", auth: true },
+  );
+}
+
+export function unfollowKnowledgePlaza(
+  kbId: number,
+): Promise<{ kb_id: number; is_following: boolean; follow_count: number }> {
+  return request<{ kb_id: number; is_following: boolean; follow_count: number }>(
+    `/knowledge/${kbId}/plaza/follow`,
+    { method: "DELETE", auth: true },
+  );
+}
+
+export function recordKnowledgePlazaView(
+  kbId: number,
+): Promise<{ kb_id: number; view_count: number }> {
+  return request<{ kb_id: number; view_count: number }>(
+    `/knowledge/${kbId}/plaza/view`,
+    { method: "POST", auth: true },
+  );
+}
+
+export function createKnowledgeCategory(payload: {
+  name: string;
+  parent_id?: number | null;
+}): Promise<KnowledgeCategory> {
+  return request<KnowledgeCategory>("/knowledge/categories", {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateKnowledgeCategory(
+  categoryId: number,
+  payload: { name?: string; parent_id?: number | null; sort_order?: number }
+): Promise<KnowledgeCategory> {
+  return request<KnowledgeCategory>(`/knowledge/categories/${categoryId}`, {
+    method: "PATCH",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteKnowledgeCategory(categoryId: number): Promise<void> {
+  return request<void>(`/knowledge/categories/${categoryId}`, {
+    method: "DELETE",
     auth: true,
   });
 }
@@ -286,6 +670,18 @@ export function listKnowledgeChunks(
   const query = qs.toString();
   return request<KnowledgeChunkList>(
     `/knowledge/${kbId}/import-tasks/${taskId}/chunks${query ? `?${query}` : ""}`,
+    { auth: true },
+  );
+}
+
+/** 按切片序号读取完整分块：引用溯源「查看完整切片」用 */
+export function getKnowledgeChunkByIndex(
+  kbId: number,
+  taskId: string,
+  chunkIndex: number,
+): Promise<KnowledgeChunk> {
+  return request<KnowledgeChunk>(
+    `/knowledge/${kbId}/import-tasks/${taskId}/chunks/by-index/${chunkIndex}`,
     { auth: true },
   );
 }
@@ -601,6 +997,19 @@ export interface TaskGraphResponse {
     errors?: string[] | null;
     /** 已进「待人工复核」队列的知识点数 */
     pending_review?: number | null;
+    /** 对齐命中数（task level） */
+    aligned?: number | null;
+    /**
+     * 对齐链路摘要。status=degraded 表示向量服务不可用 / 概念库为空，
+     * 这次对齐是降级跑完的（aligned 会异常低）—— 任务本身仍是 built。
+     */
+    alignment?: {
+      status: "ok" | "degraded";
+      reason: string;
+      total: number;
+      aligned: number;
+      pending_review: number | null;
+    } | null;
   } | null;
 }
 
@@ -642,14 +1051,24 @@ export interface PendingAlignmentCandidate {
   task_id: string;
   /** 没能对齐上的知识点原文 */
   text: string;
-  /** 相似度最高的几个概念，供复核时直接挑 */
+  /** 该知识点在图里的节点 id（复核通过/晋升时补 RESOLVED_TO） */
+  kp_node_id: string;
+  /** 相似度最高的几个概念，供复核时直接挑；可能为空（标准里没有近似概念） */
   candidates: {
     concept_id: string;
     concept_name: string;
     similarity: number;
   }[];
+  /** 为什么没对齐上：向量服务不可用 / 最高相似度未达阈值 / 概念库为空 */
+  degrade_reason: string;
   status: "pending" | "approved" | "rejected";
   remark: string;
+  /** 复核关联到的概念 id（晋升时是新概念 id） */
+  resolved_concept_id: string | null;
+  /** 是否由「晋升」新建概念（否则是通过已有候选） */
+  promoted: boolean;
+  reviewer_id: number | null;
+  reviewed_at: string | null;
   created_at: string | null;
 }
 
@@ -685,6 +1104,85 @@ export function getPendingAlignments(params: {
   );
 }
 
+/**
+ * 复核通过：把知识点关联到选中的标准概念（POST .../approve）。
+ *
+ * 只补当前租户自己的 `RESOLVED_TO`，不改全平台共享的静态概念层；
+ * 知识点节点已被重新导入/删除时后端返回 409。
+ */
+export function approveAlignment(
+  candidateId: number,
+  data: { conceptId: string; remark?: string }
+): Promise<PendingAlignmentCandidate> {
+  return request<PendingAlignmentCandidate>(
+    `/kgraph/alignment/${candidateId}/approve`,
+    {
+      method: "POST",
+      auth: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        concept_id: data.conceptId,
+        remark: data.remark ?? "",
+      }),
+    }
+  );
+}
+
+/** 驳回：只改队列状态，不动图谱（POST .../reject） */
+export function rejectAlignment(
+  candidateId: number,
+  remark = ""
+): Promise<PendingAlignmentCandidate> {
+  return request<PendingAlignmentCandidate>(
+    `/kgraph/alignment/${candidateId}/reject`,
+    {
+      method: "POST",
+      auth: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ remark }),
+    }
+  );
+}
+
+export interface PromotedAlignmentConcept {
+  concept_id: string;
+  concept_name: string;
+  /** false = 同名概念已存在，直接复用 */
+  created: boolean;
+}
+
+/**
+ * 晋升：新建（或同名复用）全局标准概念并关联到知识点（POST .../promote）。
+ *
+ * 静态概念层全平台共享，后端限定**平台超级管理员**；向量服务不可用时返回 503，
+ * 不会落一个没有 embedding 的概念。
+ */
+export function promoteAlignment(
+  candidateId: number,
+  data: {
+    name: string;
+    category?: string;
+    standardId?: string;
+    remark?: string;
+  }
+): Promise<
+  PendingAlignmentCandidate & { concept: PromotedAlignmentConcept }
+> {
+  return request<
+    PendingAlignmentCandidate & { concept: PromotedAlignmentConcept }
+  >(`/kgraph/alignment/${candidateId}/promote`, {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name: data.name,
+      category: data.category ?? "通用",
+      standard_id: data.standardId || null,
+      remark: data.remark ?? "",
+    }),
+  });
+}
+
 // ── 智能问答（多模态 RAG）────────────────────────────────────────────────────
 
 /** 一条引用源的标准元数据（角标、溯源面板、播放器共用） */
@@ -697,7 +1195,10 @@ export interface RagSource {
   snippet: string;
   /** 现有分块没有页码，恒为 null（前端降级展示章节/段落） */
   page_number?: number | null;
+  /** 兼容旧字段：历史上存的是 chunk_index，不应当作真实段落号使用 */
   paragraph_index?: number | null;
+  /** 切片序号：按需读取完整切片时使用 */
+  chunk_index?: number | null;
   section?: string;
   /** 音视频可播放地址（相对路径，需拼站点地址与短时效 token） */
   media_url?: string | null;
@@ -708,6 +1209,12 @@ export interface RagSource {
   content_kind?: string;
   speakers?: string;
   kb_id?: number | null;
+  /** 预览是否被截断（表格按行边界，普通文本按段落/句子边界） */
+  snippet_truncated?: boolean;
+  /** 完整切片字符数；用于「内容已截断」提示 */
+  total_chars?: number;
+  /** 表格数据行数；非表格为 null */
+  table_rows?: number | null;
 }
 
 export interface RagConversationOut {
@@ -753,6 +1260,7 @@ export interface RagStreamBody {
   query: string;
   client_message_id: string;
   top_k?: number;
+  model_id?: number;
 }
 
 export interface RagStreamMeta {
@@ -783,6 +1291,48 @@ export interface RagChatStreamHandlers {
   onError: (message: string, detail?: string) => void;
 }
 
+export interface AgentStatus {
+  phase?: string;
+  tool?: string;
+  message?: string;
+}
+
+export interface AgentPlanStep {
+  id: string;
+  title: string;
+  detail?: string;
+  status: string;
+}
+
+export interface AgentChatStreamHandlers extends RagChatStreamHandlers {
+  onStatus?: (status: AgentStatus) => void;
+  /** 结构化执行计划 */
+  onPlan?: (steps: AgentPlanStep[]) => void;
+  /** 时间线：过程/回答文本块 */
+  onBlockStart?: (block: { id: string; kind: string }) => void;
+  onBlockDelta?: (id: string, text: string) => void;
+  onBlockEnd?: (id: string, kind?: string) => void;
+  onBlockAnswer?: (id: string, text: string) => void;
+  /** 时间线：工具卡片 */
+  onToolStart?: (block: {
+    id: string;
+    name: string;
+    action?: string;
+    args?: unknown;
+    plan_step_id?: string;
+  }) => void;
+  onToolEnd?: (block: {
+    id: string;
+    status: string;
+    duration_ms?: number;
+    summary?: string;
+    plan_step_id?: string;
+  }) => void;
+  onTimelineReset?: () => void;
+  /** 返回 true 表示调用方接管（例如 409 时降级到普通 RAG） */
+  onHttpError?: (status: number, detail: string) => boolean;
+}
+
 export function listRagConversations(params: {
   page?: number;
   pageSize?: number;
@@ -810,6 +1360,16 @@ export function renameRagConversation(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ title }),
   });
+}
+
+/** 用户主动停止生成：让后端收尾 streaming 消息并解绑旧引擎会话。 */
+export function stopRagConversation(
+  conversationId: number,
+): Promise<{ conversation_id: number; stopped: number }> {
+  return request<{ conversation_id: number; stopped: number }>(
+    `/chat/conversations/${conversationId}/stop`,
+    { method: "POST", auth: true },
+  );
 }
 
 export function deleteRagConversation(conversationId: number): Promise<void> {
@@ -878,6 +1438,992 @@ export function streamRagMessage(
   return _streamRagEvents("/chat/conversations/stream", body, handlers, signal);
 }
 
+export interface AgentStreamBody {
+  conversation_id?: number;
+  client_conversation_id?: string;
+  query: string;
+  client_message_id: string;
+  model_id?: number;
+}
+
+/**
+ * 文档智能体问答。409 时由调用方通过 onHttpError 决定是否降级到普通 RAG。
+ * 事件协议在普通 RAG 基础上多一个 status（正在看目录/读章节/核对表格）。
+ */
+export function streamDocumentAgent(
+  taskId: string,
+  body: AgentStreamBody,
+  handlers: AgentChatStreamHandlers,
+  signal?: AbortSignal,
+): Promise<void> {
+  const token = authToken();
+  let finished = false;
+  const finish = (stats: RagChatDoneStats = {}) => {
+    if (finished) return;
+    finished = true;
+    handlers.onDone(stats);
+  };
+  return streamSSE(
+    apiUrl(`/chat/documents/${encodeURIComponent(taskId)}/agent/stream`),
+    { method: "POST", body, token, signal, terminal: ["done"] },
+    {
+      onEvent: (event, data) => {
+        if (event === "meta") {
+          handlers.onMeta?.(data as unknown as RagStreamMeta);
+        } else if (event === "status") {
+          handlers.onStatus?.(data as unknown as AgentStatus);
+        } else if (event === "sources") {
+          handlers.onSources(
+            Array.isArray(data.sources) ? (data.sources as RagSource[]) : [],
+            Number(data.elapsed_ms) || 0,
+          );
+        } else if (event === "message") {
+          if (typeof data.delta === "string" && data.delta) {
+            handlers.onDelta(data.delta);
+          }
+        } else if (event === "plan") {
+          handlers.onPlan?.(
+            Array.isArray(data.steps) ? (data.steps as AgentPlanStep[]) : [],
+          );
+        } else if (event === "block.start") {
+          handlers.onBlockStart?.({
+            id: String(data.id ?? ""),
+            kind: String(data.kind ?? "process"),
+          });
+        } else if (event === "block.delta") {
+          if (typeof data.text === "string" && data.text) {
+            handlers.onBlockDelta?.(String(data.id ?? ""), data.text);
+          }
+        } else if (event === "block.end") {
+          handlers.onBlockEnd?.(
+            String(data.id ?? ""),
+            typeof data.kind === "string" ? data.kind : undefined,
+          );
+        } else if (event === "block.answer") {
+          handlers.onBlockAnswer?.(
+            String(data.id ?? ""),
+            typeof data.text === "string" ? data.text : "",
+          );
+        } else if (event === "tool.start") {
+          handlers.onToolStart?.({
+            id: String(data.id ?? ""),
+            name: String(data.name ?? ""),
+            action: typeof data.action === "string" ? data.action : undefined,
+            args: data.args,
+            plan_step_id:
+              typeof data.plan_step_id === "string"
+                ? data.plan_step_id
+                : undefined,
+          });
+        } else if (event === "tool.end") {
+          handlers.onToolEnd?.({
+            id: String(data.id ?? ""),
+            status: String(data.status ?? "ok"),
+            duration_ms:
+              typeof data.duration_ms === "number" ? data.duration_ms : undefined,
+            summary: typeof data.summary === "string" ? data.summary : undefined,
+            plan_step_id:
+              typeof data.plan_step_id === "string"
+                ? data.plan_step_id
+                : undefined,
+          });
+        } else if (event === "timeline.reset") {
+          handlers.onTimelineReset?.();
+        } else if (event === "done") {
+          finish(data as unknown as RagChatDoneStats);
+        } else if (event === "error") {
+          handlers.onError(
+            typeof data.message === "string" ? data.message : "回答生成失败",
+            typeof data.detail === "string" ? data.detail : undefined,
+          );
+        }
+      },
+      onHttpError: (status, detail) => handlers.onHttpError?.(status, detail) ?? false,
+      onError: (error) => handlers.onError(error.message),
+      onDone: () => finish({}),
+    },
+  );
+}
+
+// ── 通用智能体任务 ──────────────────────────────────────────────────────────
+
+export type AgentTaskStatus =
+  | "queued"
+  | "running"
+  | "completed"
+  | "failed"
+  | "stopped";
+
+export interface AgentTaskPlanStep {
+  id: string;
+  title: string;
+  detail?: string;
+  status: "pending" | "running" | "done" | "failed";
+}
+
+export interface AgentTaskTool {
+  id: string;
+  name: string;
+  action?: string;
+  status: "running" | "ok" | "error" | "stopped";
+  args?: Record<string, unknown>;
+  summary?: string;
+  duration_ms?: number;
+  plan_step_id?: string | null;
+  started_at?: string | null;
+  ended_at?: string | null;
+}
+
+export interface AgentTaskTimelineTool {
+  id: string;
+  name: string;
+  action?: string;
+  status: "running" | "ok" | "error" | "stopped";
+  summary?: string;
+  duration_ms?: number;
+  plan_step_id?: string | null;
+  started_at?: string | null;
+  ended_at?: string | null;
+}
+
+export type AgentTaskTimelineBlock =
+  | {
+      kind: "lifecycle";
+      id: string;
+      phase: string;
+      started_at?: string | null;
+      ended_at?: string | null;
+    }
+  | {
+      kind: "narration";
+      id: string;
+      text: string;
+      source: "model" | "system";
+      step_id?: string | null;
+      at?: string | null;
+    }
+  | {
+      kind: "context_read";
+      id: string;
+      source: string;
+      target: string;
+      count: number;
+      status: "running" | "done" | "failed" | "stopped";
+      duration_ms?: number;
+      at?: string | null;
+    }
+  | {
+      kind: "file_change";
+      id: string;
+      files: {
+        path: string;
+        additions: number;
+        deletions: number;
+        generated?: boolean;
+      }[];
+      additions: number;
+      deletions: number;
+      status: "running" | "done" | "failed" | "stopped";
+      at?: string | null;
+    }
+  | {
+      kind: "agent_message";
+      id: string;
+      from: string;
+      message_kind: "incoming" | "status";
+      text: string;
+      at?: string | null;
+    }
+  | {
+      kind: "error";
+      id: string;
+      message: string;
+      tool?: string;
+      at?: string | null;
+    }
+  | {
+      kind: "tool_group";
+      id: string;
+      tools: AgentTaskTimelineTool[];
+      started_at?: string | null;
+      ended_at?: string | null;
+    };
+
+export type AgentTaskArtifactKind =
+  | "md"
+  | "txt"
+  | "docx"
+  | "pptx"
+  | "xlsx"
+  | "pdf"
+  | "image"
+  | "other";
+
+export interface AgentTaskArtifactOut {
+  id: number;
+  name: string;
+  kind: AgentTaskArtifactKind;
+  mime: string;
+  size: number;
+  created_at: string | null;
+  download_url?: string;
+  content_url?: string;
+}
+
+export interface AgentTaskAttachmentOut {
+  id: number;
+  name: string;
+  kind: AgentTaskArtifactKind;
+  mime: string;
+  size: number;
+  sha256?: string;
+  thread_id?: number | null;
+  uploaded_task_id?: number | null;
+  created_at: string | null;
+  download_url?: string;
+  content_url?: string;
+}
+
+export interface AgentTaskPendingInput {
+  kind: "ask" | "approval";
+  title?: string;
+  question?: string;
+  options?: string;
+  default_option?: string;
+  allow_free_text?: boolean;
+  summary?: string;
+  action?: string;
+  justification?: string;
+  risk?: string;
+  scope?: string;
+  command?: string;
+  rollback?: string;
+  timeout_s?: number;
+}
+
+export interface AgentTaskTeamMember {
+  id: string;
+  name: string;
+  description: string;
+  status?: string;
+  session_id?: string;
+  tools?: string[];
+  write_scopes?: string[];
+  read_only?: boolean;
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
+  tool_calls?: number;
+  last_tool?: string;
+  last_error?: string;
+  activity?: {
+    kind: string;
+    tool?: string;
+    is_error?: boolean;
+    preview?: string;
+  }[];
+}
+
+export interface AgentTaskTeamConfig {
+  enabled: boolean;
+  lead_id?: string;
+  members?: AgentTaskTeamMember[];
+  auto?: boolean;
+  reason?: string;
+}
+
+export interface AgentTaskTeamTask {
+  id: string;
+  revision: number;
+  subject: string;
+  description: string;
+  status: "pending" | "in_progress" | "completed" | "deleted";
+  owner?: string;
+  blockedBy: string[];
+  writeScopes: string[];
+}
+
+export interface AgentTaskTeamState {
+  enabled: boolean;
+  members?: AgentTaskTeamMember[];
+  tasks?: AgentTaskTeamTask[];
+}
+
+export interface AgentTaskOut {
+  id: number;
+  title: string;
+  input: string;
+  status: AgentTaskStatus;
+  permission_mode: string;
+  model_id: number | null;
+  model_name: string | null;
+  result: string;
+  error: string;
+  /** 执行过程中落库的模型消息；详情接口返回，列表接口可能为空 */
+  process_messages?: string[];
+  /** 与 process_messages 一一对应的计划步骤 id */
+  process_message_steps?: (string | null)[];
+  /** 按时间顺序投影的旁白 / 工具组 / 生命周期块 */
+  timeline_blocks?: AgentTaskTimelineBlock[];
+  plan: AgentTaskPlanStep[];
+  team?: AgentTaskTeamConfig;
+  team_state?: AgentTaskTeamState;
+  tools: AgentTaskTool[];
+  attachments?: AgentTaskAttachmentOut[];
+  thread_attachments?: AgentTaskAttachmentOut[];
+  usage: Record<string, unknown>;
+  pending_input?: AgentTaskPendingInput | null;
+  engine_run_id: string | null;
+  engine_session_id: string | null;
+  thread_id: number | null;
+  parent_task_id: number | null;
+  turn_index: number;
+  created_at: string | null;
+  updated_at: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface AgentTaskListResponse {
+  items: AgentTaskOut[];
+  total: number;
+}
+
+export interface AgentTaskStreamHandlers {
+  onMeta?: (meta: {
+    task_id: number;
+    run_id: string | null;
+    session_id: string | null;
+  }) => void;
+  /** 最近一条事件的 DB id；断线重连时作为 after 传回 */
+  onEventId?: (id: number) => void;
+  onStatus?: (status: { phase?: string; message?: string }) => void;
+  onLifecycle?: (phase: string, at?: string | null) => void;
+  onNarration?: (narration: {
+    text: string;
+    source: "model" | "system";
+    plan_step_id?: string | null;
+    at?: string | null;
+  }) => void;
+  onPlan?: (steps: AgentTaskPlanStep[]) => void;
+  onToolStart?: (tool: {
+    id: string;
+    name: string;
+    action?: string;
+    args?: Record<string, unknown>;
+    plan_step_id?: string | null;
+  }) => void;
+  onToolEnd?: (tool: {
+    id: string;
+    status: "ok" | "error";
+    summary?: string;
+    duration_ms?: number;
+  }) => void;
+  onDelta?: (text: string) => void;
+  onAssistantMessage?: (message: {
+    text: string;
+    index: number;
+    plan_step_id?: string | null;
+  }) => void;
+  onArtifacts?: (items: AgentTaskArtifactOut[]) => void;
+  onMemoryRecalled?: (data: {
+    count: number;
+    memories: { id?: string; memory?: string; score?: number }[];
+  }) => void;
+  onTeamState?: (state: AgentTaskTeamState) => void;
+  onTeamTask?: (task: AgentTaskTeamTask) => void;
+  onTeamMember?: (member: AgentTaskTeamMember) => void;
+  onInputRequested?: (input: AgentTaskPendingInput) => void;
+  onInputAnswered?: (data: {
+    kind?: "ask" | "approval";
+    status?: string;
+    default_option?: string;
+    default_label?: string;
+    strategy?: string;
+  }) => void;
+  onDone?: (data: {
+    status?: string;
+    output?: string;
+    error?: string;
+  }) => void;
+  onError?: (message: string) => void;
+}
+
+export interface AgentDefinitionRecord {
+  id: number;
+  slug: string;
+  name: string;
+  role: string;
+  description: string;
+  category: string;
+  tools: string[];
+  write_scopes: string[];
+  read_only: boolean;
+  output_contract: Record<string, unknown>;
+  model_id?: number | null;
+  max_tokens?: number | null;
+  reasoning_effort?: string;
+  team_enabled: boolean;
+  status: "draft" | "published" | "disabled";
+  version: number;
+  updated_at?: string;
+  system_prompt?: string;
+}
+
+export function listAgentDefinitions(params?: {
+  team_only?: boolean;
+  include_drafts?: boolean;
+  include_prompt?: boolean;
+}): Promise<{ items: AgentDefinitionRecord[] }> {
+  const query = new URLSearchParams();
+  if (params?.team_only) query.set("team_only", "true");
+  if (params?.include_drafts) query.set("include_drafts", "true");
+  if (params?.include_prompt) query.set("include_prompt", "true");
+  const suffix = query.toString() ? `?${query.toString()}` : "";
+  return request<{ items: AgentDefinitionRecord[] }>(
+    `/agent-definitions${suffix}`,
+    { auth: true },
+  );
+}
+
+export interface AgentDefinitionInput {
+  slug?: string;
+  name?: string;
+  role?: string;
+  description?: string;
+  category?: string;
+  system_prompt?: string;
+  tools?: string[];
+  write_scopes?: string[];
+  read_only?: boolean;
+  output_contract?: Record<string, unknown>;
+  model_id?: number | null;
+  max_tokens?: number | null;
+  reasoning_effort?: string;
+  team_enabled?: boolean;
+}
+
+export function createAgentDefinition(
+  payload: AgentDefinitionInput,
+): Promise<AgentDefinitionRecord> {
+  return request<AgentDefinitionRecord>("/agent-definitions", {
+    method: "POST",
+    auth: true,
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateAgentDefinition(
+  agentId: number,
+  payload: AgentDefinitionInput,
+): Promise<AgentDefinitionRecord> {
+  return request<AgentDefinitionRecord>(`/agent-definitions/${agentId}`, {
+    method: "PATCH",
+    auth: true,
+    body: JSON.stringify(payload),
+  });
+}
+
+export function publishAgentDefinition(
+  agentId: number,
+): Promise<AgentDefinitionRecord> {
+  return request<AgentDefinitionRecord>(
+    `/agent-definitions/${agentId}/publish`,
+    { method: "POST", auth: true },
+  );
+}
+
+export function disableAgentDefinition(
+  agentId: number,
+): Promise<AgentDefinitionRecord> {
+  return request<AgentDefinitionRecord>(
+    `/agent-definitions/${agentId}/disable`,
+    { method: "POST", auth: true },
+  );
+}
+
+export function createAgentTask(payload: {
+  input: string;
+  client_request_id?: string;
+  permission_mode?: string;
+  model_id?: number;
+  attachments?: { name: string; content_base64: string; size: number }[];
+  attachment_ids?: number[];
+}): Promise<AgentTaskOut> {
+  return request<AgentTaskOut>("/agent-tasks", {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function continueAgentTask(
+  taskId: number,
+  payload: {
+    input: string;
+    client_request_id?: string;
+    model_id?: number;
+    attachments?: { name: string; content_base64: string; size: number }[];
+    attachment_ids?: number[];
+  },
+): Promise<AgentTaskOut> {
+  return request<AgentTaskOut>(`/agent-tasks/${taskId}/continue`, {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listAgentTasks(
+  params: { limit?: number; offset?: number } = {},
+): Promise<AgentTaskListResponse> {
+  const query = new URLSearchParams();
+  if (params.limit != null) query.set("limit", String(params.limit));
+  if (params.offset != null) query.set("offset", String(params.offset));
+  const suffix = query.toString();
+  return request<AgentTaskListResponse>(
+    `/agent-tasks${suffix ? `?${suffix}` : ""}`,
+    { auth: true },
+  );
+}
+
+export function getAgentTask(taskId: number): Promise<AgentTaskOut> {
+  return request<AgentTaskOut>(`/agent-tasks/${taskId}`, { auth: true });
+}
+
+export function listAgentTaskArtifacts(
+  taskId: number,
+): Promise<{ items: AgentTaskArtifactOut[] }> {
+  return request<{ items: AgentTaskArtifactOut[] }>(
+    `/agent-tasks/${taskId}/artifacts`,
+    { auth: true },
+  );
+}
+
+export async function fetchAgentTaskArtifactContent(
+  taskId: number,
+  artifactId: number,
+): Promise<string> {
+  const response = await fetch(
+    apiUrl(`/agent-tasks/${taskId}/artifacts/${artifactId}/content`),
+    {
+      headers: authToken()
+        ? { Authorization: `Bearer ${authToken()}` }
+        : undefined,
+    },
+  );
+  if (!response.ok) throw new Error(`产物读取失败 (${response.status})`);
+  return response.text();
+}
+
+export async function fetchAgentTaskArtifactBlob(
+  taskId: number,
+  artifactId: number,
+): Promise<Blob> {
+  const response = await fetch(
+    apiUrl(`/agent-tasks/${taskId}/artifacts/${artifactId}/download`),
+    {
+      headers: authToken()
+        ? { Authorization: `Bearer ${authToken()}` }
+        : undefined,
+    },
+  );
+  if (!response.ok) throw new Error(`产物下载失败 (${response.status})`);
+  return response.blob();
+}
+
+export async function uploadAgentTaskAttachment(
+  file: File,
+): Promise<AgentTaskAttachmentOut> {
+  const form = new FormData();
+  form.append("file", file, file.name);
+  const response = await fetch(apiUrl("/agent-tasks/attachments"), {
+    method: "POST",
+    headers: authToken()
+      ? { Authorization: `Bearer ${authToken()}` }
+      : undefined,
+    body: form,
+  });
+  if (!response.ok) {
+    let detail = "";
+    try {
+      const data = (await response.json()) as { detail?: unknown };
+      detail = typeof data.detail === "string" ? data.detail : "";
+    } catch {
+      // 非 JSON 错误体沿用状态码
+    }
+    throw new Error(detail || `附件上传失败 (${response.status})`);
+  }
+  return (await response.json()) as AgentTaskAttachmentOut;
+}
+
+export function listAgentTaskAttachments(
+  taskId: number,
+): Promise<{ items: AgentTaskAttachmentOut[] }> {
+  return request<{ items: AgentTaskAttachmentOut[] }>(
+    `/agent-tasks/${taskId}/attachments`,
+    { auth: true },
+  );
+}
+
+export function listAgentThreadAttachments(
+  threadId: number,
+): Promise<{ items: AgentTaskAttachmentOut[] }> {
+  return request<{ items: AgentTaskAttachmentOut[] }>(
+    `/agent-tasks/threads/${threadId}/attachments`,
+    { auth: true },
+  );
+}
+
+export async function fetchAgentTaskAttachmentBlob(
+  attachmentId: number,
+): Promise<Blob> {
+  const response = await fetch(
+    apiUrl(`/agent-tasks/attachments/${attachmentId}/download`),
+    {
+      headers: authToken()
+        ? { Authorization: `Bearer ${authToken()}` }
+        : undefined,
+    },
+  );
+  if (!response.ok) throw new Error(`附件下载失败 (${response.status})`);
+  return response.blob();
+}
+
+export async function fetchAgentTaskAttachmentContent(
+  attachmentId: number,
+): Promise<string> {
+  const response = await fetch(
+    apiUrl(`/agent-tasks/attachments/${attachmentId}/content`),
+    {
+      headers: authToken()
+        ? { Authorization: `Bearer ${authToken()}` }
+        : undefined,
+    },
+  );
+  if (!response.ok) throw new Error(`附件读取失败 (${response.status})`);
+  return response.text();
+}
+
+export function stopAgentTask(taskId: number): Promise<AgentTaskOut> {
+  return request<AgentTaskOut>(`/agent-tasks/${taskId}/stop`, {
+    method: "POST",
+    auth: true,
+  });
+}
+
+export function retryAgentTask(taskId: number): Promise<AgentTaskOut> {
+  return request<AgentTaskOut>(`/agent-tasks/${taskId}/retry`, {
+    method: "POST",
+    auth: true,
+  });
+}
+
+export function submitAgentTaskInput(
+  taskId: number,
+  payload: { answer?: string; approved?: boolean; comment?: string },
+): Promise<AgentTaskOut> {
+  return request<AgentTaskOut>(`/agent-tasks/${taskId}/input`, {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+/** 订阅任务事件；SSE 断线后可用 after 续传（引擎事件 seq）。 */
+export function streamAgentTask(
+  taskId: number,
+  handlers: AgentTaskStreamHandlers,
+  signal?: AbortSignal,
+  after = 0,
+): Promise<void> {
+  const suffix = after > 0 ? `?after=${after}` : "";
+  let finished = false;
+  const finish = (data: {
+    status?: string;
+    output?: string;
+    error?: string;
+  } = {}) => {
+    if (finished) return;
+    finished = true;
+    handlers.onDone?.(data);
+  };
+  return streamSSE(
+    apiUrl(`/agent-tasks/${taskId}/events${suffix}`),
+    { method: "GET", token: authToken(), signal, terminal: ["done"] },
+    {
+      onId: (id) => {
+        const value = Number(id);
+        if (Number.isFinite(value) && value > 0) handlers.onEventId?.(value);
+      },
+      onEvent: (event, data) => {
+        if (event === "meta") {
+          handlers.onMeta?.({
+            task_id: Number(data.task_id) || taskId,
+            run_id: typeof data.run_id === "string" ? data.run_id : null,
+            session_id:
+              typeof data.session_id === "string" ? data.session_id : null,
+          });
+        } else if (event === "status") {
+          handlers.onStatus?.({
+            phase: typeof data.phase === "string" ? data.phase : undefined,
+            message: typeof data.message === "string" ? data.message : undefined,
+          });
+        } else if (event === "lifecycle") {
+          if (typeof data.phase === "string" && data.phase) {
+            handlers.onLifecycle?.(
+              data.phase,
+              typeof data.at === "string" ? data.at : null,
+            );
+          }
+        } else if (event === "narration") {
+          if (typeof data.text === "string" && data.text.trim()) {
+            handlers.onNarration?.({
+              text: data.text,
+              source: data.source === "system" ? "system" : "model",
+              plan_step_id:
+                typeof data.plan_step_id === "string"
+                  ? data.plan_step_id
+                  : null,
+              at: typeof data.at === "string" ? data.at : null,
+            });
+          }
+        } else if (event === "plan") {
+          handlers.onPlan?.(
+            Array.isArray(data.steps)
+              ? (data.steps as AgentTaskPlanStep[])
+              : [],
+          );
+        } else if (event === "tool.start") {
+          handlers.onToolStart?.({
+            id: String(data.id ?? ""),
+            name: String(data.name ?? ""),
+            action: typeof data.action === "string" ? data.action : undefined,
+            args:
+              data.args && typeof data.args === "object"
+                ? (data.args as Record<string, unknown>)
+                : undefined,
+            plan_step_id:
+              typeof data.plan_step_id === "string"
+                ? data.plan_step_id
+                : null,
+          });
+        } else if (event === "tool.end") {
+          handlers.onToolEnd?.({
+            id: String(data.id ?? ""),
+            status: data.status === "error" ? "error" : "ok",
+            summary:
+              typeof data.summary === "string" ? data.summary : undefined,
+            duration_ms:
+              typeof data.duration_ms === "number"
+                ? data.duration_ms
+                : undefined,
+          });
+        } else if (event === "message.delta") {
+          if (typeof data.text === "string" && data.text) {
+            handlers.onDelta?.(data.text);
+          }
+        } else if (event === "assistant.message") {
+          if (typeof data.text === "string" && data.text.trim()) {
+            handlers.onAssistantMessage?.({
+              text: data.text,
+              index: typeof data.index === "number" ? data.index : 0,
+              plan_step_id:
+                typeof data.plan_step_id === "string"
+                  ? data.plan_step_id
+                  : null,
+            });
+          }
+        } else if (event === "artifacts") {
+          if (Array.isArray(data.items)) {
+            handlers.onArtifacts?.(data.items as AgentTaskArtifactOut[]);
+          }
+        } else if (event === "memory") {
+          handlers.onMemoryRecalled?.({
+            count: typeof data.count === "number" ? data.count : 0,
+            memories: Array.isArray(data.memories)
+              ? (data.memories as { id?: string; memory?: string; score?: number }[])
+              : [],
+          });
+        } else if (event === "team.task") {
+          handlers.onTeamTask?.(data as unknown as AgentTaskTeamTask);
+        } else if (event === "team.member") {
+          handlers.onTeamMember?.(data as unknown as AgentTaskTeamMember);
+        } else if (event === "team.member.activity") {
+          handlers.onTeamMember?.(data as unknown as AgentTaskTeamMember);
+        } else if (event === "input.requested") {
+          if (data.kind === "ask" || data.kind === "approval") {
+            handlers.onInputRequested?.(data as unknown as AgentTaskPendingInput);
+          }
+        } else if (event === "input.answered") {
+          handlers.onInputAnswered?.({
+            kind:
+              data.kind === "ask" || data.kind === "approval"
+                ? data.kind
+                : undefined,
+            status:
+              typeof data.status === "string" ? data.status : undefined,
+            default_option:
+              typeof data.default_option === "string"
+                ? data.default_option
+                : undefined,
+            default_label:
+              typeof data.default_label === "string"
+                ? data.default_label
+                : undefined,
+            strategy:
+              typeof data.strategy === "string" ? data.strategy : undefined,
+          });
+        } else if (event === "done") {
+          finish({
+            status: typeof data.status === "string" ? data.status : undefined,
+            output: typeof data.output === "string" ? data.output : undefined,
+            error: typeof data.error === "string" ? data.error : undefined,
+          });
+        } else if (event === "error") {
+          handlers.onError?.(
+            typeof data.message === "string" ? data.message : "任务执行失败",
+          );
+        }
+      },
+      onError: (error) => handlers.onError?.(error.message),
+      onDone: () => finish({}),
+    },
+  );
+}
+
+// ── 任务治理：配额 / 用量 / 审计 ─────────────────────────────────────────────
+
+export interface AgentTaskQuotaPolicy {
+  max_concurrent_runs: number;
+  runs_per_day: number;
+  tokens_per_day: number;
+  max_creates_per_minute: number;
+  enabled: boolean;
+  source: "user" | "tenant" | "env";
+}
+
+export interface AgentTaskUsage {
+  usage_date: string;
+  runs_started: number;
+  tokens_used: number;
+  minute_epoch: number;
+  minute_count: number;
+}
+
+export interface AgentTaskQuotaResponse {
+  tenant_id: number;
+  user_id: number;
+  policy: AgentTaskQuotaPolicy;
+  usage: AgentTaskUsage | null;
+}
+
+export interface AgentTaskAuditEntry {
+  id: number;
+  tenant_id: number;
+  user_id: number;
+  task_id: number | null;
+  run_id: string | null;
+  event_type: string;
+  tool_name: string;
+  action: string;
+  args: Record<string, unknown>;
+  result_status: string;
+  detail: Record<string, unknown>;
+  client_ip: string;
+  created_at: string | null;
+}
+
+export interface AgentTaskAuditPage {
+  items: AgentTaskAuditEntry[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export function getAgentTaskQuota(userId?: number): Promise<AgentTaskQuotaResponse> {
+  const qs = userId != null ? `?user_id=${encodeURIComponent(String(userId))}` : "";
+  return request<AgentTaskQuotaResponse>(`/agent-task-admin/quota${qs}`, {
+    auth: true,
+  });
+}
+
+export function updateAgentTaskQuota(payload: {
+  user_id?: number | null;
+  max_concurrent_runs?: number;
+  runs_per_day?: number;
+  tokens_per_day?: number;
+  max_creates_per_minute?: number;
+  enabled?: boolean;
+}): Promise<{
+  tenant_id: number;
+  user_id: number;
+  max_concurrent_runs: number;
+  runs_per_day: number;
+  tokens_per_day: number;
+  max_creates_per_minute: number;
+  enabled: boolean;
+}> {
+  return request<{
+    tenant_id: number;
+    user_id: number;
+    max_concurrent_runs: number;
+    runs_per_day: number;
+    tokens_per_day: number;
+    max_creates_per_minute: number;
+    enabled: boolean;
+  }>("/agent-task-admin/quota", {
+    method: "PUT",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getAgentTaskUsage(
+  userId: number,
+  usageDate?: string,
+): Promise<{
+  tenant_id: number;
+  user_id: number;
+  usage: AgentTaskUsage | null;
+}> {
+  const qs = new URLSearchParams({ user_id: String(userId) });
+  if (usageDate) qs.set("usage_date", usageDate);
+  return request<{
+    tenant_id: number;
+    user_id: number;
+    usage: AgentTaskUsage | null;
+  }>(`/agent-task-admin/usage?${qs}`, { auth: true });
+}
+
+export function listAgentTaskAudit(params: {
+  task_id?: number;
+  user_id?: number;
+  event_type?: string;
+  tool_name?: string;
+  start?: string;
+  end?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<AgentTaskAuditPage> {
+  const qs = new URLSearchParams();
+  if (params.task_id != null) qs.set("task_id", String(params.task_id));
+  if (params.user_id != null) qs.set("user_id", String(params.user_id));
+  if (params.event_type) qs.set("event_type", params.event_type);
+  if (params.tool_name) qs.set("tool_name", params.tool_name);
+  if (params.start) qs.set("start", params.start);
+  if (params.end) qs.set("end", params.end);
+  qs.set("limit", String(params.limit ?? 30));
+  qs.set("offset", String(params.offset ?? 0));
+  return request<AgentTaskAuditPage>(`/agent-task-admin/audit?${qs}`, {
+    auth: true,
+  });
+}
+
 /** 重新生成最后一条回答（原地覆盖，不新增 user 消息）。 */
 export function regenerateRagMessage(
   conversationId: number,
@@ -934,6 +2480,148 @@ export function resetMediaTokenCache(): void {
   mediaTokenCache = null;
 }
 
+// ── 目录文件夹 ──────────────────────────────────────────────────────────────
+
+export function listKnowledgeFolders(kbId: number): Promise<KnowledgeFolder[]> {
+  return request<KnowledgeFolder[]>(`/knowledge/${kbId}/folders`, { auth: true });
+}
+
+export function createKnowledgeFolder(
+  kbId: number,
+  payload: { name: string; parent_id?: number | null }
+): Promise<KnowledgeFolder> {
+  return request<KnowledgeFolder>(`/knowledge/${kbId}/folders`, {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateKnowledgeFolder(
+  kbId: number,
+  folderId: number,
+  payload: { name?: string; parent_id?: number | null; sort_order?: number }
+): Promise<KnowledgeFolder> {
+  return request<KnowledgeFolder>(`/knowledge/${kbId}/folders/${folderId}`, {
+    method: "PATCH",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteKnowledgeFolder(kbId: number, folderId: number): Promise<void> {
+  return request<void>(`/knowledge/${kbId}/folders/${folderId}`, {
+    method: "DELETE",
+    auth: true,
+  });
+}
+
+export function moveImportTask(
+  kbId: number,
+  taskId: string,
+  folderId: number | null
+): Promise<ImportTask> {
+  return request<ImportTask>(`/knowledge/${kbId}/import-tasks/${taskId}/move`, {
+    method: "PATCH",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ folder_id: folderId }),
+  });
+}
+
+// ── 智能专题 ────────────────────────────────────────────────────────────────
+
+export function listKnowledgeTopics(
+  kbId: number,
+): Promise<KnowledgeTopicListResponse> {
+  return request<KnowledgeTopicListResponse>(`/knowledge/${kbId}/topics`, {
+    auth: true,
+  });
+}
+
+export function getKnowledgeTopicJob(
+  kbId: number,
+): Promise<{ job: KnowledgeTopicJob | null }> {
+  return request<{ job: KnowledgeTopicJob | null }>(
+    `/knowledge/${kbId}/topics/job`,
+    { auth: true },
+  );
+}
+
+export function listTopicDocuments(
+  kbId: number,
+  topicId: number | "uncategorized",
+  params?: { page?: number; page_size?: number },
+): Promise<ImportTaskListResponse> {
+  const q = new URLSearchParams();
+  if (params?.page) q.set("page", String(params.page));
+  if (params?.page_size) q.set("page_size", String(params.page_size));
+  const qs = q.toString();
+  const path =
+    topicId === "uncategorized"
+      ? `/knowledge/${kbId}/topics/uncategorized/documents`
+      : `/knowledge/${kbId}/topics/${topicId}/documents`;
+  return request<ImportTaskListResponse>(`${path}${qs ? `?${qs}` : ""}`, {
+    auth: true,
+  });
+}
+
+export function renameKnowledgeTopic(
+  kbId: number,
+  topicId: number,
+  payload: { name?: string; description?: string },
+): Promise<{ topic: KnowledgeTopic }> {
+  return request<{ topic: KnowledgeTopic }>(
+    `/knowledge/${kbId}/topics/${topicId}`,
+    {
+      method: "PATCH",
+      auth: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function mergeKnowledgeTopics(
+  kbId: number,
+  topicIds: number[],
+  name?: string,
+): Promise<{ topic: KnowledgeTopic }> {
+  return request<{ topic: KnowledgeTopic }>(
+    `/knowledge/${kbId}/topics/merge`,
+    {
+      method: "POST",
+      auth: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ topic_ids: topicIds, ...(name ? { name } : {}) }),
+    },
+  );
+}
+
+export function assignTaskTopic(
+  kbId: number,
+  taskId: string,
+  topicId: number | null,
+): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>(`/knowledge/${kbId}/topics/assign`, {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ task_id: taskId, topic_id: topicId }),
+  });
+}
+
+export function rebuildKnowledgeTopics(
+  kbId: number,
+): Promise<{ job: KnowledgeTopicJob }> {
+  return request<{ job: KnowledgeTopicJob }>(
+    `/knowledge/${kbId}/topics/rebuild`,
+    { method: "POST", auth: true },
+  );
+}
+
 export function listImportTasks(
   kbId: number,
   params?: { page?: number; page_size?: number }
@@ -949,6 +2637,13 @@ export function listImportTasks(
 }
 
 // ── 导入任务结果详情 ──────────────────────────────────────────────────────────
+
+/** 单个导入任务本体：结果页按路由里的 task_id 直接取，不依赖列表页缓存 */
+export function getImportTask(kbId: number, taskId: string): Promise<ImportTask> {
+  return request<ImportTask>(`/knowledge/${kbId}/import-tasks/${taskId}`, {
+    auth: true,
+  });
+}
 
 export function getImportTaskResult(
   kbId: number,
@@ -1122,6 +2817,7 @@ import type {
   RunListResponse,
   UpstreamVarSource,
   WorkflowDetail,
+  WorkflowAppBrief,
   WorkflowInputAsset,
   WorkflowListResponse,
   WorkflowRun,
@@ -1247,8 +2943,8 @@ export function publishWorkflow(
   id: number | string,
   note = "",
   options?: { expectedRevision?: number; expectedVersion?: number },
-): Promise<{ version: number }> {
-  return request<{ version: number }>(`/workflows/${id}/publish`, {
+): Promise<{ version: number; app?: WorkflowAppBrief }> {
+  return request<{ version: number; app?: WorkflowAppBrief }>(`/workflows/${id}/publish`, {
     method: "POST",
     auth: true,
     headers: { "Content-Type": "application/json" },
@@ -1317,6 +3013,16 @@ export function listWorkflowApps(includeDisabled = false): Promise<WorkflowApp[]
 
 export function getWorkflowApp(slug: string): Promise<WorkflowApp> {
   return request<WorkflowApp>(`/apps/${encodeURIComponent(slug)}`, { auth: true });
+}
+
+/** 旧的 `/apps/<slug>` 地址跳转用：只取来源工作流 id，不返回应用配置。 */
+export function getWorkflowAppLink(
+  slug: string,
+): Promise<{ workflow_id: number }> {
+  return request<{ workflow_id: number }>(
+    `/apps/${encodeURIComponent(slug)}/workflow-link`,
+    { auth: true },
+  );
 }
 
 export function createWorkflowApp(payload: {
@@ -1409,6 +3115,64 @@ export function listWorkflowAppRuns(
   return request<WorkflowAppRunSummary[]>(
     `/apps/${id}/runs?limit=${encodeURIComponent(String(limit))}`,
     { auth: true },
+  );
+}
+
+export interface PlatformMemory extends WorkflowAppMemory {
+  source_type: string;
+  source_id: string;
+}
+
+export function listPlatformMemories(params?: {
+  source_type?: string;
+  scope?: string;
+  type?: string;
+  keyword?: string;
+  limit?: number;
+}): Promise<{ items: PlatformMemory[]; total: number }> {
+  const query = new URLSearchParams();
+  if (params?.source_type) query.set("source_type", params.source_type);
+  if (params?.scope) query.set("scope", params.scope);
+  if (params?.type) query.set("type", params.type);
+  if (params?.keyword) query.set("keyword", params.keyword);
+  if (params?.limit) query.set("limit", String(params.limit));
+  const suffix = query.toString();
+  return request<{ items: PlatformMemory[]; total: number }>(
+    `/memory/memories${suffix ? `?${suffix}` : ""}`,
+    { auth: true },
+  );
+}
+
+export function updatePlatformMemory(
+  memoryId: string,
+  content: string,
+): Promise<{ id: string; updated: boolean }> {
+  return request<{ id: string; updated: boolean }>(
+    `/memory/memories/${encodeURIComponent(memoryId)}`,
+    {
+      method: "PATCH",
+      auth: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content }),
+    },
+  );
+}
+
+export function deletePlatformMemory(
+  memoryId: string,
+): Promise<{ id: string; deleted: boolean }> {
+  return request<{ id: string; deleted: boolean }>(
+    `/memory/memories/${encodeURIComponent(memoryId)}`,
+    { method: "DELETE", auth: true },
+  );
+}
+
+export function resolvePlatformMemory(
+  memoryId: string,
+): Promise<{ id: string; resolved: boolean }> {
+  return request<{ id: string; resolved: boolean }>(
+    `/memory/memories/${encodeURIComponent(memoryId)}/resolve`,
+    { method: "POST", auth: true },
   );
 }
 
@@ -2509,6 +4273,307 @@ export function getKgraphHealth(refresh = false): Promise<KgraphHealth> {
   );
 }
 
+// ── 知识图谱本体（DB 权威词表 → 图库静态层）─────────────────────────────────
+//
+// 所有写接口都只改 MySQL 词表，**必须发布**才会投影到 Neo4j；
+// `status` 接口按发布快照精确比对增删改，页面据此提示「有待发布修改」。
+// 范围：组织管理员固定本组织；平台超管可切换平台（tenant_id=0）或任意组织。
+
+export type OntologyEntityKind =
+  | "standards"
+  | "job-roles"
+  | "skills"
+  | "concepts"
+  | "major-categories";
+
+export type OntologyLinkKind = "skill-role" | "concept-standard" | "skill-concept";
+
+export interface OntologyStandard {
+  id: string;
+  code: string;
+  name: string;
+  version: string;
+  issuer: string;
+  source_url: string;
+  effective_date: string;
+  status: string;
+  tenant_id: number;
+  major_categories: string[];
+}
+
+export interface OntologyJobRole {
+  id: string;
+  code: string;
+  name: string;
+  level: string;
+  description: string;
+  tenant_id: number;
+  major_categories: string[];
+  market_source: string;
+  review_due_date: string;
+}
+
+export interface OntologySkill {
+  id: string;
+  code: string;
+  name: string;
+  competency_level: string;
+  standard: string;
+  tenant_id: number;
+}
+
+export interface OntologyConcept {
+  id: string;
+  code: string;
+  name: string;
+  category: string;
+  tenant_id: number;
+  origin: string;
+  embedding_state: string;
+}
+
+export interface OntologyMajorCategory {
+  code: string;
+  name: string;
+  parent_code: string;
+  tenant_id: number;
+}
+
+export interface OntologySkillRoleLink {
+  skill_code: string;
+  role_code: string;
+  tenant_id: number;
+}
+
+export interface OntologyConceptStandardLink {
+  concept_code: string;
+  standard_code: string;
+  tenant_id: number;
+}
+
+export interface OntologySkillConceptLink {
+  skill_code: string;
+  concept_code: string;
+  tenant_id: number;
+}
+
+export interface OntologyRelease {
+  release_id: number;
+  tenant_id: number;
+  status: string;
+  node_counts: Record<string, number>;
+  rel_counts: Record<string, number>;
+  vector_model: string;
+  fingerprint: string;
+  has_snapshot: boolean;
+  operator_id: number | null;
+  error: string;
+  created_at: string | null;
+}
+
+export interface OntologyBrowse {
+  standards: OntologyStandard[];
+  job_roles: OntologyJobRole[];
+  required_skills: OntologySkill[];
+  concepts: OntologyConcept[];
+  major_categories: OntologyMajorCategory[];
+  skill_role_links: OntologySkillRoleLink[];
+  concept_standard_links: OntologyConceptStandardLink[];
+  skill_concept_links: OntologySkillConceptLink[];
+  release: OntologyRelease | null;
+}
+
+export interface OntologyChangeItem {
+  kind: string;
+  table: string;
+  tenant_id: number;
+  key: string;
+  name: string;
+}
+
+export interface OntologyChangeBucket {
+  total: number;
+  items: OntologyChangeItem[];
+}
+
+export interface OntologyChanges {
+  added: OntologyChangeBucket;
+  updated: OntologyChangeBucket;
+  removed: OntologyChangeBucket;
+}
+
+export interface OntologyStatus {
+  tenant_id: number;
+  /** 词表是否落后于最近一次发布 */
+  dirty: boolean;
+  /** 历史发布没有快照时为 false：只能判断 dirty，没有增删改明细 */
+  diff_available: boolean;
+  current_fingerprint: string;
+  counts: Record<string, number>;
+  changes: OntologyChanges | null;
+  release: OntologyRelease | null;
+  platform_release: OntologyRelease | null;
+  tenant_release: OntologyRelease | null;
+  pieces: { tenant_id: number; dirty: boolean; diff_available: boolean }[];
+}
+
+/** 发布结果 = 发布记录 + 向量状态 / 剪枝条数 */
+export interface OntologyPublishResult extends OntologyRelease {
+  vector_status?: string;
+  warning?: string;
+  pruned?: Record<string, number>;
+}
+
+function ontologyQuery(
+  params: Record<string, string | number | boolean | null | undefined>,
+): string {
+  const q = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value === null || value === undefined || value === "") continue;
+    q.set(key, String(value));
+  }
+  const qs = q.toString();
+  return qs ? `?${qs}` : "";
+}
+
+export function browseOntology(tenantId?: number | null): Promise<OntologyBrowse> {
+  return request<OntologyBrowse>(
+    `/kgraph/ontology${ontologyQuery({ tenant_id: tenantId })}`,
+    { auth: true },
+  );
+}
+
+/** 精确查询是否有未发布修改，并给出 added/updated/removed 明细 */
+export function getOntologyStatus(tenantId?: number | null): Promise<OntologyStatus> {
+  return request<OntologyStatus>(
+    `/kgraph/ontology/status${ontologyQuery({ tenant_id: tenantId })}`,
+    { auth: true },
+  );
+}
+
+/** 发布历史；`exact` 只返回该范围自己的发布（不混入平台发布） */
+export function listOntologyReleases(params?: {
+  tenantId?: number | null;
+  limit?: number;
+  exact?: boolean;
+}): Promise<{ items: OntologyRelease[] }> {
+  return request<{ items: OntologyRelease[] }>(
+    `/kgraph/ontology/releases${ontologyQuery({
+      tenant_id: params?.tenantId,
+      limit: params?.limit,
+      exact: params?.exact,
+    })}`,
+    { auth: true },
+  );
+}
+
+/** 导入种子词表并发布（平台级，仅超管） */
+export function seedOntology(force = false): Promise<Record<string, number | string>> {
+  return request<Record<string, number | string>>("/kgraph/ontology/seed", {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ force }),
+  });
+}
+
+/** 仅导入种子词表到 DB，不发布（平台级，仅超管） */
+export function importOntologySeed(): Promise<Record<string, number>> {
+  return request<Record<string, number>>("/kgraph/ontology/import", {
+    method: "POST",
+    auth: true,
+  });
+}
+
+/** 把选定范围的词表投影到图库静态层 */
+export function publishOntology(params: {
+  tenantId: number;
+  force?: boolean;
+  strictVectors?: boolean;
+}): Promise<OntologyPublishResult> {
+  return request<OntologyPublishResult>("/kgraph/ontology/publish", {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      tenant_id: params.tenantId,
+      force: params.force ?? false,
+      strict_vectors: params.strictVectors ?? true,
+    }),
+  });
+}
+
+export function createOntologyEntry(
+  kind: OntologyEntityKind,
+  data: Record<string, unknown>,
+  tenantId?: number | null,
+): Promise<{ item: Record<string, unknown>; needs_publish: boolean }> {
+  return request(`/kgraph/ontology/${kind}${ontologyQuery({ tenant_id: tenantId })}`, {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+}
+
+export function updateOntologyEntry(
+  kind: OntologyEntityKind,
+  code: string,
+  data: Record<string, unknown>,
+  tenantId?: number | null,
+): Promise<{ item: Record<string, unknown>; needs_publish: boolean }> {
+  return request(
+    `/kgraph/ontology/${kind}/${encodeURIComponent(code)}${ontologyQuery({ tenant_id: tenantId })}`,
+    {
+      method: "PATCH",
+      auth: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    },
+  );
+}
+
+export function deleteOntologyEntry(
+  kind: OntologyEntityKind,
+  code: string,
+  tenantId?: number | null,
+): Promise<Record<string, unknown>> {
+  return request(
+    `/kgraph/ontology/${kind}/${encodeURIComponent(code)}${ontologyQuery({ tenant_id: tenantId })}`,
+    { method: "DELETE", auth: true },
+  );
+}
+
+export function createOntologyLink(
+  kind: OntologyLinkKind,
+  left: string,
+  right: string,
+  tenantId?: number | null,
+): Promise<Record<string, unknown>> {
+  return request(
+    `/kgraph/ontology/links/${kind}${ontologyQuery({ tenant_id: tenantId })}`,
+    {
+      method: "POST",
+      auth: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ left, right }),
+    },
+  );
+}
+
+export function deleteOntologyLink(
+  kind: OntologyLinkKind,
+  left: string,
+  right: string,
+  tenantId?: number | null,
+): Promise<Record<string, unknown>> {
+  return request(
+    `/kgraph/ontology/links/${kind}/${encodeURIComponent(left)}/${encodeURIComponent(right)}` +
+      ontologyQuery({ tenant_id: tenantId }),
+    { method: "DELETE", auth: true },
+  );
+}
+
 // =====================================================================
 // MCP 模块（完全隔离的新增区块，不改动上方任何既有逻辑）
 // =====================================================================
@@ -2794,4 +4859,410 @@ export function deleteGenericChannel(channelId: number): Promise<void> {
     method: "DELETE",
     auth: true,
   });
+}
+
+// ── 浏览器插件安装与连接 ────────────────────────────────────────────────────
+
+export interface BrowserExtensionConfig {
+  extension_id: string;
+  chrome_store_url: string;
+  edge_store_url: string;
+  api_base: string;
+}
+
+export function getBrowserExtensionConfig(): Promise<BrowserExtensionConfig> {
+  return request<BrowserExtensionConfig>("/capture/extension/config", {
+    auth: true,
+  });
+}
+
+export function createCaptureConnectCode(): Promise<{
+  code: string;
+  expires_in: number;
+  api_base: string;
+}> {
+  return request<{ code: string; expires_in: number; api_base: string }>(
+    "/capture/connect-code",
+    { method: "POST", auth: true },
+  );
+}
+
+// ── 插件市场（DSH bundle）────────────────────────────────────────────────
+import type {
+  PluginCard,
+  PluginCatalogResponse,
+  PluginEngine,
+  PluginInstallation,
+} from "@/types/plugin-market";
+
+export function listPluginCatalog(params?: {
+  q?: string;
+  category?: string;
+}): Promise<PluginCatalogResponse> {
+  const qs = new URLSearchParams();
+  if (params?.q?.trim()) qs.set("q", params.q.trim());
+  if (params?.category) qs.set("category", params.category);
+  return request<PluginCatalogResponse>(`/plugins/catalog${qs.size ? `?${qs}` : ""}`, {
+    auth: true,
+  });
+}
+
+export function getPluginDetail(name: string): Promise<PluginCard> {
+  return request<PluginCard>(`/plugins/catalog/${encodeURIComponent(name)}`, { auth: true });
+}
+
+export function listPluginEngines(): Promise<{ engines: PluginEngine[] }> {
+  return request<{ engines: PluginEngine[] }>("/plugins/engines", { auth: true });
+}
+
+export function listInstalledPlugins(
+  engineInstanceId?: number | null,
+): Promise<{ installed: PluginInstallation[] }> {
+  const qs = new URLSearchParams();
+  if (engineInstanceId !== undefined && engineInstanceId !== null) {
+    qs.set("engine_instance_id", String(engineInstanceId));
+  }
+  return request<{ installed: PluginInstallation[] }>(
+    `/plugins/installed${qs.size ? `?${qs}` : ""}`,
+    { auth: true },
+  );
+}
+
+export function installPlugin(
+  name: string,
+  payload: { version: string; engine_instance_id: number | null },
+): Promise<PluginInstallation> {
+  return request<PluginInstallation>(`/plugins/${encodeURIComponent(name)}/install`, {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function uninstallPlugin(
+  name: string,
+  payload: { engine_instance_id: number | null },
+): Promise<PluginInstallation> {
+  return request<PluginInstallation>(`/plugins/${encodeURIComponent(name)}/uninstall`, {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getPluginInstallation(id: number): Promise<PluginInstallation> {
+  return request<PluginInstallation>(`/plugins/installations/${id}`, { auth: true });
+}
+
+export function pluginInstallEventsUrl(id: number): string {
+  return apiUrl(`/plugins/installations/${id}/events`);
+}
+
+// ── 安全中心（P0：只读聚合）────────────────────────────────────────────────
+export type SecurityRisk = "high" | "medium" | "low";
+
+export interface SecurityEngine {
+  label: string;
+  base_url: string;
+  ready: boolean;
+  runtime: string;
+  sandbox: {
+    enabled?: boolean;
+    available?: boolean;
+    image?: string;
+    sessions?: number;
+    error?: string | null;
+  } | null;
+  sandbox_backend: string;
+  sandbox_mode: string;
+  network: string;
+  maintenance: boolean;
+  runs_running: number;
+  error: string;
+}
+
+export interface SecurityOverview {
+  engines: SecurityEngine[];
+  agents: {
+    total: number;
+    protected: number;
+    coverage: number;
+    average_score: number;
+    high: number;
+    medium: number;
+    low: number;
+  };
+  approvals: { pending: number };
+  sandbox: { active: boolean; networks: string[]; network_blocked: boolean };
+  recent_events: AgentTaskAuditEntry[];
+  notes: string[];
+}
+
+export interface SecurityAgentRisk {
+  id: number;
+  slug: string;
+  name: string;
+  role: string;
+  tools: string[];
+  write_scopes: string[];
+  read_only: boolean;
+  team_enabled: boolean;
+  risk: SecurityRisk;
+  score: number;
+  reasons: string[];
+  protected: boolean;
+}
+
+export interface SecurityApproval {
+  task_id: number;
+  task_title: string;
+  task_status: string;
+  user_id: number;
+  can_respond: boolean;
+  is_team: boolean;
+  kind: "approval" | "ask";
+  title: string;
+  summary: string;
+  action: string;
+  justification: string;
+  risk: string;
+  scope: string;
+  command: string;
+  rollback: string;
+  timeout_s: number | null;
+  updated_at: string | null;
+}
+
+export function getSecurityOverview(): Promise<SecurityOverview> {
+  return request<SecurityOverview>("/security/overview", { auth: true });
+}
+
+export function getSecurityEngines(): Promise<{ engines: SecurityEngine[] }> {
+  return request<{ engines: SecurityEngine[] }>("/security/engines", { auth: true });
+}
+
+export function listSecurityAgents(): Promise<{ agents: SecurityAgentRisk[] }> {
+  return request<{ agents: SecurityAgentRisk[] }>("/security/agents", { auth: true });
+}
+
+export function listSecurityApprovals(limit = 50): Promise<{ items: SecurityApproval[] }> {
+  return request<{ items: SecurityApproval[] }>(
+    `/security/approvals?limit=${encodeURIComponent(String(limit))}`,
+    { auth: true },
+  );
+}
+
+// ── 安全策略（P1）────────────────────────────────────────────────────────
+export interface SecurityPolicySettings {
+  tools: { allow: string[]; deny: string[] };
+  mcp_servers: { allow: string[]; deny: string[] };
+  execution: { shell: boolean; editor: boolean; subagent: boolean };
+  read_only: boolean;
+  write_scopes: string[];
+  network: { mode: "server-default" | "whitelist" | "deny"; allow_hosts: string[] };
+  approval: { required_for: string[]; timeout_s: number };
+  limits: {
+    timeout_s: number | null;
+    max_turns: number | null;
+    max_tokens_budget: number | null;
+  };
+  memory: { recall: boolean; capture: boolean };
+}
+
+export interface SecurityPolicySnapshot {
+  baseline: SecurityPolicySettings;
+  tenant: SecurityPolicySettings;
+  tenant_version: number;
+  enforce: boolean;
+  agent?: SecurityPolicySettings;
+  agent_version?: number;
+  agent_target?: string;
+  engine_agent?: SecurityPolicySettings;
+  engine_agent_version?: number;
+  engine_agent_target?: string;
+}
+
+export interface SecurityPolicyAuditItem {
+  id: number;
+  scope: string;
+  target_id: string;
+  actor_id: number | null;
+  version: number;
+  changes: string[];
+  created_at: string | null;
+}
+
+export function getSecurityPolicy(): Promise<SecurityPolicySnapshot> {
+  return request<SecurityPolicySnapshot>("/security/policy", { auth: true });
+}
+
+export function putSecurityPolicy(
+  settings: SecurityPolicySettings,
+): Promise<SecurityPolicySnapshot & { version: number }> {
+  return request<SecurityPolicySnapshot & { version: number }>("/security/policy", {
+    method: "PUT",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ settings }),
+  });
+}
+
+export function getAgentSecurityPolicy(slug: string): Promise<SecurityPolicySnapshot> {
+  return request<SecurityPolicySnapshot>(
+    `/security/agent-policy/${encodeURIComponent(slug)}`,
+    { auth: true },
+  );
+}
+
+export function putAgentSecurityPolicy(
+  slug: string,
+  settings: SecurityPolicySettings,
+): Promise<SecurityPolicySnapshot & { version: number }> {
+  return request<SecurityPolicySnapshot & { version: number }>(
+    `/security/agent-policy/${encodeURIComponent(slug)}`,
+    {
+      method: "PUT",
+      auth: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ settings }),
+    },
+  );
+}
+
+export function listSecurityPolicyAudit(params?: {
+  limit?: number;
+  offset?: number;
+}): Promise<{
+  items: SecurityPolicyAuditItem[];
+  total: number;
+  limit: number;
+  offset: number;
+}> {
+  const qs = new URLSearchParams();
+  qs.set("limit", String(params?.limit ?? 30));
+  qs.set("offset", String(params?.offset ?? 0));
+  return request(`/security/policy-audit?${qs}`, { auth: true });
+}
+
+export interface SecurityEngineAgent {
+  agent_id: string;
+  label: string;
+}
+
+export interface SecurityPolicyPreview {
+  valid: boolean;
+  loosened: boolean;
+  changes: string[];
+  effective: SecurityPolicySettings;
+  scope: string;
+  target_id: string;
+}
+
+export function listSecurityEngineAgents(): Promise<{ agents: SecurityEngineAgent[] }> {
+  return request<{ agents: SecurityEngineAgent[] }>("/security/engine-agents", {
+    auth: true,
+  });
+}
+
+export function getEngineAgentSecurityPolicy(
+  agentId: string,
+): Promise<SecurityPolicySnapshot> {
+  return request<SecurityPolicySnapshot>(
+    `/security/engine-agent-policy/${encodeURIComponent(agentId)}`,
+    { auth: true },
+  );
+}
+
+export function putEngineAgentSecurityPolicy(
+  agentId: string,
+  settings: SecurityPolicySettings,
+): Promise<SecurityPolicySnapshot & { version: number }> {
+  return request<SecurityPolicySnapshot & { version: number }>(
+    `/security/engine-agent-policy/${encodeURIComponent(agentId)}`,
+    {
+      method: "PUT",
+      auth: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ settings }),
+    },
+  );
+}
+
+export function previewSecurityPolicy(payload: {
+  scope: string;
+  target_id?: string;
+  settings: SecurityPolicySettings;
+}): Promise<SecurityPolicyPreview> {
+  return request<SecurityPolicyPreview>("/security/policy/preview", {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function syncSkillPacksToEngines(): Promise<{
+  scheduled: boolean;
+  tenant_id: number;
+}> {
+  return request<{ scheduled: boolean; tenant_id: number }>(
+    "/skill-packs/delivery/sync",
+    { method: "POST", auth: true },
+  );
+}
+
+export interface MemoryPrivacySettings {
+  recall: boolean;
+  capture: boolean;
+}
+
+export function getMyMemoryPrivacy(): Promise<MemoryPrivacySettings> {
+  return request<MemoryPrivacySettings>("/security/me", { auth: true });
+}
+
+export function updateMyMemoryPrivacy(
+  payload: MemoryPrivacySettings,
+): Promise<MemoryPrivacySettings> {
+  return request<MemoryPrivacySettings>("/security/me", {
+    method: "PUT",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listPluginInstallations(limit = 20): Promise<{
+  installations: PluginInstallation[];
+}> {
+  return request<{ installations: PluginInstallation[] }>(
+    `/plugins/installations?limit=${encodeURIComponent(String(limit))}`,
+    { auth: true },
+  );
+}
+
+export interface SkillDeliveryEngine {
+  engine: string;
+  reachable: boolean;
+  delivered: string[];
+  missing: string[];
+  extra: string[];
+  error?: string;
+}
+
+export interface SkillDeliveryStatus {
+  tenant_id: number;
+  enabled: string[];
+  engines: SkillDeliveryEngine[];
+}
+
+export function getSkillDeliveryStatus(): Promise<SkillDeliveryStatus> {
+  return request<SkillDeliveryStatus>("/skill-packs/delivery/status", {
+    auth: true,
+  });
+}
+
+export function securityApprovalEventsUrl(): string {
+  return apiUrl("/security/approvals/events");
 }

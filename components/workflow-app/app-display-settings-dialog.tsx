@@ -469,7 +469,7 @@ export function AppDisplaySettingsDialog({
 
                   <AssetField
                     appId={app.id}
-                    label="智能体 LOGO"
+                    label="应用 LOGO"
                     hint="建议 32×32，支持 JPG/PNG/GIF/WEBP，小于 10MB"
                     value={draft.logoUrl}
                     purpose="logo"

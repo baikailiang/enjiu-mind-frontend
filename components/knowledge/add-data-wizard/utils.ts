@@ -1,5 +1,7 @@
 import type { UseFormSetValue } from "react-hook-form";
+import { listModels } from "@/lib/api";
 import type { WizardFile, FileType, IntentType, StrategyPreset, WizardFormData } from "./types";
+import { defaultValues } from "./schema";
 import { capabilityAllows, type CapabilityMap, type WizardModality } from "./capabilities";
 
 /* ── 可上传格式 ───────────────────────────────────────────────────────────────
@@ -348,7 +350,7 @@ export const STRATEGY_PRESETS: StrategyPreset[] = [
     config: {
       asrModel: "advanced",
       speakerId: true,
-      videoSampleRate: 5,
+      videoSampleRate: 2,
       videoMode: "deep",
       imageParse: ["visual_semantic"],
     },
@@ -384,6 +386,62 @@ export function applyPreset(
   if (cfg.videoMode) set("advanced.videoMode", cfg.videoMode);
   if (cfg.vlmVendor) set("advanced.vlmVendor", cfg.vlmVendor);
   if (cfg.vlmModel) set("advanced.vlmModel", cfg.vlmModel);
+}
+
+/** 零配置导入要用的默认模型：模型中心里启用的、标了默认的那一条 */
+export interface AutoModelDefaults {
+  vlm: { vendor: string; modelName: string } | null;
+  llmModelId: number | null;
+}
+
+/**
+ * 解析自动增强要用的默认模型。
+ *
+ * 只认模型中心里 `enabled && is_default` 的记录；没有默认模型时对应增强能力
+ * 直接跳过，不阻塞解析与入库。调用方负责捕获请求失败并降级。
+ */
+export async function resolveAutoModelDefaults(): Promise<AutoModelDefaults> {
+  const [vlmRes, llmRes] = await Promise.all([listModels("vlm"), listModels("llm")]);
+  const vlm = vlmRes.items.find((model) => model.enabled && model.is_default);
+  const llm = llmRes.items.find((model) => model.enabled && model.is_default);
+  return {
+    vlm: vlm ? { vendor: vlm.vendor, modelName: vlm.model_name } : null,
+    llmModelId: llm?.id ?? null,
+  };
+}
+
+/**
+ * 文件夹批量上传等不走向导的入口，用同一套自动增强配置。
+ *
+ * 取值与向导的默认值保持一致：有默认视觉模型就开深度识图与视频深度模式，
+ * 有默认深度思考模型就开图谱与概览；缺哪个就只跳过对应能力。
+ */
+export function buildAutoEnhancementConfig(
+  defaults: AutoModelDefaults,
+): Record<string, unknown> {
+  const config: Record<string, unknown> = {
+    advanced: {
+      imageParse: defaults.vlm ? [...defaultValues.advanced.imageParse] : [],
+      asrModel: defaultValues.advanced.asrModel,
+      speakerId: defaultValues.advanced.speakerId,
+      videoMode: defaults.vlm ? defaultValues.advanced.videoMode : "fast",
+      videoSampleRate: defaultValues.advanced.videoSampleRate,
+      ...(defaults.vlm
+        ? { vlmVendor: defaults.vlm.vendor, vlmModel: defaults.vlm.modelName }
+        : {}),
+    },
+  };
+  // 知识图谱默认开启；后端「不传 = 开启」，所以没有可用模型时要显式发 false，
+  // 避免派发一个必然失败的图谱任务。知识概览同理。
+  config.enable_kg = defaults.llmModelId != null;
+  if (defaults.llmModelId != null) {
+    config.kg_model_id = defaults.llmModelId;
+    config.enable_overview = true;
+    config.overview_model_id = defaults.llmModelId;
+  } else {
+    config.enable_overview = false;
+  }
+  return config;
 }
 
 /**
@@ -432,13 +490,10 @@ export function buildImportConfig(
   // 只对「有文件」的来源发：这几个键不在 URL 白名单里（见后端
   // `import_capabilities.reject_unconsumed_keys`），纯链接导入带上会被 400 拒掉。
   if (hasFiles) {
-    // 知识图谱：默认关不发键（旧后端能力清单里没有它，发了会被拒）；
-    // 用户勾选且后端能力清单确认支持时才带上 enable_kg: true
-    if (
-      values.enableKg &&
-      allows("enable_kg", ["document", "image", "audio", "video"])
-    ) {
-      config.enable_kg = true;
+    // 知识图谱：默认开启，开关状态总是显式发送 —— 关闭时必须发 false，
+    // 否则后端按「不传 = 开启」处理，用户关了也会继续建图
+    if (allows("enable_kg", ["document", "image", "audio", "video"])) {
+      config.enable_kg = values.enableKg;
     }
     // 知识概览：开关**总是**发（关掉时要明确告诉后端跳过，否则后端按
     // 「不传=开启」处理，用户关了也没用）。
@@ -495,21 +550,8 @@ export function buildImportConfig(
   }
 
   if (hasTextContent) {
-    // 只发当前策略真正用得到的参数：语义切分看 maxChunkSize / semanticSensitivity，
-    // 固定长度切分看 segmentLength / overlapChars。以前五项一股脑全发，后端会照收
-    // 一个永远不起作用的键（选固定长度时带着 maxChunkSize，日志里也会打出来），
-    // 给排查的人添乱
-    const textKeys: (keyof WizardFormData)[] = ["chunkStrategy"];
-    if (values.chunkStrategy === "semantic") {
-      textKeys.push("semanticSensitivity", "maxChunkSize");
-    } else if (values.chunkStrategy === "fixed") {
-      textKeys.push("segmentLength", "overlapChars");
-    }
-    for (const key of textKeys) {
-      if (allows(key, ["document", "image"])) {
-        config[key] = values[key];
-      }
-    }
+    // 文档 / 图片的切片策略、块大小、灵敏度全部由后端按文档画像自动决定，
+    // 向导不再携带任何切片参数；服务端拿不到这些键时默认就是 auto。
     // 知识图谱 / 知识概览不在这里：它们对所有文件模态都生效，见上面的 hasFiles 分支
     const advanced: Record<string, unknown> = {};
     if (allows("advanced.imageParse", ["document", "image"])) {

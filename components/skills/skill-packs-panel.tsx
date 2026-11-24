@@ -1,10 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Boxes, Loader2, Plus, Search, Upload } from "lucide-react";
+import { Boxes, Loader2, Plus, RefreshCw, Search, Upload } from "lucide-react";
 import { toast } from "sonner";
 
-import { ApiError, deleteSkillPack, listSkillPacks } from "@/lib/api";
+import {
+  ApiError,
+  deleteSkillPack,
+  getSkillDeliveryStatus,
+  listSkillPacks,
+  syncSkillPacksToEngines,
+  type SkillDeliveryStatus,
+} from "@/lib/api";
 import type { SkillPack, SkillPackDetail } from "@/types/skill-pack";
 import { SKILL_RISK_LABELS, SKILL_SOURCE_LABELS, SKILL_STATUS_LABELS } from "@/types/skill-pack";
 import { Button } from "@/components/ui/button";
@@ -51,6 +58,8 @@ export function SkillPacksPanel({ canManage }: { canManage: boolean }) {
   const [editing, setEditing] = useState<SkillPackDetail | null>(null);
   const [pendingDelete, setPendingDelete] = useState<SkillPack | null>(null);
   const [busy, setBusy] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [delivery, setDelivery] = useState<SkillDeliveryStatus | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -66,6 +75,31 @@ export function SkillPacksPanel({ canManage }: { canManage: boolean }) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const loadDelivery = useCallback(async () => {
+    try {
+      setDelivery(await getSkillDeliveryStatus());
+    } catch {
+      setDelivery(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadDelivery();
+  }, [loadDelivery]);
+
+  async function syncToEngines() {
+    setSyncing(true);
+    try {
+      await syncSkillPacksToEngines();
+      toast.success("已提交同步，启用中的技能包会下发到任务/Team 引擎");
+      window.setTimeout(() => void loadDelivery(), 3000);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "同步提交失败");
+    } finally {
+      setSyncing(false);
+    }
+  }
 
   const filtered = useMemo(() => {
     const list = packs ?? [];
@@ -104,6 +138,17 @@ export function SkillPacksPanel({ canManage }: { canManage: boolean }) {
           </div>
           {canManage ? (
             <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => void syncToEngines()}
+                disabled={syncing}
+                title="把当前租户启用中的技能包同步到任务/Team 引擎"
+              >
+                <RefreshCw className={`mr-1 h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} aria-hidden />
+                同步到引擎
+              </Button>
               <Button type="button" size="sm" variant="outline" onClick={() => setImportOpen(true)}>
                 <Upload className="mr-1 h-3.5 w-3.5" aria-hidden />
                 导入
@@ -122,6 +167,34 @@ export function SkillPacksPanel({ canManage }: { canManage: boolean }) {
             </div>
           ) : null}
         </PanelToolbar>
+
+        {delivery ? (
+          <div className="flex flex-wrap items-center gap-2 border-b border-slate-100/80 px-3.5 py-2 text-[12px] text-slate-500 dark:border-white/10 dark:text-stone-400">
+            <span>交付状态</span>
+            {delivery.engines.length === 0 ? (
+              <span>未配置任务/Team 引擎</span>
+            ) : (
+              delivery.engines.map((engine) => {
+                const label = engine.engine === "team" ? "Team 引擎" : "任务引擎";
+                const tone = !engine.reachable
+                  ? "rose"
+                  : engine.missing.length
+                    ? "amber"
+                    : "green";
+                const text = !engine.reachable
+                  ? "不可用"
+                  : engine.missing.length
+                    ? `缺 ${engine.missing.length}`
+                    : `已同步 ${engine.delivered.length}/${delivery.enabled.length}`;
+                return (
+                  <Chip key={engine.engine} tone={tone}>
+                    {label}：{text}
+                  </Chip>
+                );
+              })
+            )}
+          </div>
+        ) : null}
 
         {loading ? (
           <div className="flex items-center justify-center gap-2 px-6 py-16 text-sm text-slate-400 dark:text-stone-500">

@@ -1,34 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useState, useTransition } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   AlertCircle,
-  BookMarked,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   FileText,
   Loader2,
   Network,
-  Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { ImportTaskDetailDialog } from "@/components/knowledge/import-task-detail";
-import { KnowledgeDialog } from "@/components/knowledge/knowledge-dialog";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
-import { ApiError, deleteImportTask, listImportTasks } from "@/lib/api";
+import { ApiError, listImportTasks } from "@/lib/api";
 import { formatFileSize } from "@/components/knowledge/add-data-wizard/utils";
 import { cn } from "@/lib/utils";
 import {
@@ -59,7 +42,7 @@ const POLL_INTERVAL = 3000;
  * 隐藏的单元格不占轨道，所以两个断点的轨道数量分别是 3 和 5。
  */
 const GRID_COLS =
-  "grid items-center gap-3 grid-cols-[minmax(0,1fr)_112px_96px] md:grid-cols-[minmax(0,1.8fr)_minmax(0,1fr)_minmax(0,1.05fr)_minmax(0,1.3fr)_96px]";
+  "grid items-center gap-3 grid-cols-[minmax(0,1fr)_112px] md:grid-cols-[minmax(0,1.8fr)_minmax(0,1fr)_minmax(0,1.05fr)_minmax(0,1.3fr)]";
 
 /** 只在 md 以上出现的列 */
 const MD_ONLY = "hidden md:block";
@@ -70,16 +53,6 @@ interface ImportTaskListProps {
   refreshKey: number;
   /** 一条任务都没有时展示的内容 */
   emptyState: React.ReactNode;
-  /** 删除成功后通知外层，让上方统计卡片跟着刷新 */
-  onTasksChanged?: () => void;
-  /**
-   * 该库的内容写权限（后端的 can_write）。
-   *
-   * 决定两件事：**删除导入记录**按钮是否显示、知识解读弹窗里能否生成产物。
-   * 用 can_write 而不是 can_manage：编辑者（editor）能上传就能清理，属于同一档
-   * 内容写权限；没有写权限的成员两者都不该看到。后端对这两个动作的判定与此一致。
-   */
-  canWrite: boolean;
 }
 
 function formatDateTime(iso: string): string {
@@ -93,7 +66,7 @@ function formatDateTime(iso: string): string {
  * 往右偏一截，那正是之前看着别扭的地方。图标顶在单元格左边缘，和表头严格对齐。
  * 颜色也从不单独承载含义，始终配图标和文字。
  */
-const STAGE_LABELS: Record<ImportTaskStage, string> = {
+export const STAGE_LABELS: Record<ImportTaskStage, string> = {
   queued: "排队中",
   parsing: "解析中",
   ocr: "识别图片文字",
@@ -242,7 +215,7 @@ function classifyFailure(message: string): {title: string; hint: string} {
  * 只对 processing 生效：pending 任务还没被 worker 领取，真实进度就是 0，
  * 不能给它插值，否则会出现「排队中但百分比自己在涨」。
  */
-function useSmoothProgress(task: ImportTask): number {
+export function useSmoothProgress(task: ImportTask): number {
   const target = Math.max(0, Math.min(100, task.progress));
   const [displayed, setDisplayed] = useState(target);
 
@@ -332,95 +305,16 @@ function StatusCell({ task }: { task: ImportTask }) {
 
 /* ── 删除确认 ─────────────────────────────────────────────────────────────── */
 
-function DeleteTaskDialog({
-  kbId,
-  task,
-  onOpenChange,
-  onDeleted,
-}: {
-  kbId: number;
-  task: ImportTask | null;
-  onOpenChange: (v: boolean) => void;
-  onDeleted: () => void;
-}) {
-  const [error, setError] = useState<string | null>(null);
-  const [pending, startTransition] = useTransition();
-
-  useEffect(() => {
-    if (task) setError(null);
-  }, [task]);
-
-  function handleConfirm() {
-    if (!task) return;
-    setError(null);
-    startTransition(async () => {
-      try {
-        await deleteImportTask(kbId, task.task_id);
-      } catch (err) {
-        // 正在解析的任务后端会返回 409，直接展示它的提示
-        setError(err instanceof ApiError ? err.message : "删除失败，请重试");
-        return;
-      }
-      onDeleted();
-      onOpenChange(false);
-    });
-  }
-
-  return (
-    <Dialog open={task !== null} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>删除导入记录</DialogTitle>
-          <DialogDescription>
-            将删除「{task?.filename ?? ""}」的导入记录，以及上传的原文件和解析产物。此操作无法恢复。
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="space-y-4">
-          {error && <p className="text-xs text-red-500 dark:text-red-400">{error}</p>}
-          <div className="flex justify-end gap-2 pt-1">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => onOpenChange(false)}
-              disabled={pending}
-            >
-              取消
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              size="sm"
-              disabled={pending}
-              onClick={handleConfirm}
-            >
-              {pending ? "删除中…" : "删除"}
-            </Button>
-          </div>
-        </div>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 export function ImportTaskList({
   kbId,
   refreshKey,
   emptyState,
-  onTasksChanged,
-  canWrite,
 }: ImportTaskListProps) {
   const [items, setItems] = useState<ImportTask[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [deletingTask, setDeletingTask] = useState<ImportTask | null>(null);
-  const [detailTask, setDetailTask] = useState<ImportTask | null>(null);
-  /** 知识解读弹窗（独立于结果详情）：概览 + 按需生成的知识总结/图解/导图 */
-  const [summaryTask, setSummaryTask] = useState<ImportTask | null>(null);
-  const [reloadKey, setReloadKey] = useState(0);
 
   // 新提交的任务在第一页，回到首页再刷新
   useEffect(() => {
@@ -447,7 +341,7 @@ export function ImportTaskList({
 
   useEffect(() => {
     void load(false);
-  }, [load, refreshKey, reloadKey]);
+  }, [load, refreshKey]);
 
   // 还有未完成的任务时才轮询，全部结束后自动停止
   const hasRunning = items.some((t) => isImportTaskRunning(t.status));
@@ -463,11 +357,6 @@ export function ImportTaskList({
   useEffect(() => {
     if (page > totalPages) setPage(totalPages);
   }, [page, totalPages]);
-
-  function handleDeleted() {
-    setReloadKey((k) => k + 1);
-    onTasksChanged?.();
-  }
 
   if (loading && items.length === 0) {
     return (
@@ -497,8 +386,7 @@ export function ImportTaskList({
 
   return (
     <div className="flex h-full flex-col">
-      <div className="mb-3 flex items-center justify-between">
-        <h3 className="text-sm font-semibold text-brand-800 dark:text-brand-200">导入任务</h3>
+      <div className="mb-3 flex items-center justify-end">
         <span className="text-xs text-slate-400 dark:text-stone-500">共 {total} 条</span>
       </div>
 
@@ -513,27 +401,13 @@ export function ImportTaskList({
         <span className={MD_ONLY}>大小</span>
         <span>状态</span>
         <span className={MD_ONLY}>提交时间</span>
-        <span className="text-right">操作</span>
       </div>
 
       <ul className="divide-y divide-brand-100/70 dark:divide-brand-500/30">
         {items.map((task) => (
           <li
             key={task.task_id}
-            className={cn(GRID_COLS, "group/row cursor-pointer px-3 py-2.5 transition-colors hover:bg-white/60 dark:hover:bg-white/10")}
-            onClick={() => {
-              // 点击条目即看详情（知识概览 / 产物清单）；操作列按钮
-              // 的 onClick 已 stopPropagation，不会冒泡到这里重复触发
-              if (!isImportTaskRunning(task.status)) setDetailTask(task);
-            }}
-            role="button"
-            tabIndex={0}
-            aria-label={`查看 ${task.filename} 的详情`}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" || event.key === " ") {
-                if (!isImportTaskRunning(task.status)) setDetailTask(task);
-              }
-            }}
+            className={cn(GRID_COLS, "group/row px-3 py-2.5 transition-colors")}
           >
             <div className="flex min-w-0 items-center gap-2">
               <FileText className="h-4 w-4 shrink-0 text-slate-400 dark:text-stone-500" />
@@ -563,54 +437,6 @@ export function ImportTaskList({
             <span className={cn(MD_ONLY, "text-sm tabular-nums text-slate-500 dark:text-stone-400")}>
               {formatDateTime(task.created_at)}
             </span>
-
-            {/* 操作列：统一 28px 图标按钮组（icon-only 杜绝窄列折行）。
-                知识解读 amber / 删除 red，各自带语义色软底；按压有缩放反馈，
-                按钮语义由 aria-label + Tooltip 承载。点击行本身打开解析结果。 */}
-            <div className="flex items-center justify-end gap-1">
-              <TooltipProvider delayDuration={200}>
-                {/* 只要导入成功就给入口：知识总结 / 图解 / 导图是按需生成的，
-                    不依赖概览是否生成成功，所以这里不再要求 task.summary */}
-                {task.status === "success" && (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <button
-                        type="button"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          setSummaryTask(task);
-                        }}
-                        aria-label={`查看 ${task.filename} 的知识解读`}
-                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-amber-100/90 text-amber-700 transition-all duration-150 hover:bg-amber-200 hover:shadow-sm active:scale-[0.92] dark:bg-amber-500/20 dark:text-amber-300 dark:hover:bg-amber-500/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
-                      >
-                        <BookMarked className="h-4 w-4" aria-hidden />
-                      </button>
-                    </TooltipTrigger>
-                    <TooltipContent side="top">知识解读</TooltipContent>
-                  </Tooltip>
-                )}
-                {/* 删除导入记录：内容写动作，只读成员不显示（后端同样判定，
-                    否则点了才 403） */}
-                {canWrite && (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <button
-                        type="button"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          setDeletingTask(task);
-                        }}
-                        aria-label={`删除 ${task.filename}`}
-                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-red-50 text-red-500 transition-all duration-150 hover:bg-red-100 active:scale-[0.92] dark:bg-red-500/15 dark:text-red-300 dark:hover:bg-red-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
-                      >
-                        <Trash2 className="h-4 w-4" aria-hidden />
-                      </button>
-                    </TooltipTrigger>
-                    <TooltipContent side="top">删除导入记录</TooltipContent>
-                  </Tooltip>
-                )}
-              </TooltipProvider>
-            </div>
           </li>
         ))}
       </ul>
@@ -642,33 +468,6 @@ export function ImportTaskList({
           </Button>
         </div>
       )}
-
-      <DeleteTaskDialog
-        kbId={kbId}
-        task={deletingTask}
-        onOpenChange={(v) => {
-          if (!v) setDeletingTask(null);
-        }}
-        onDeleted={handleDeleted}
-      />
-
-      <ImportTaskDetailDialog
-        kbId={kbId}
-        task={detailTask}
-        canWrite={canWrite}
-        onOpenChange={(v) => {
-          if (!v) setDetailTask(null);
-        }}
-      />
-
-      <KnowledgeDialog
-        kbId={kbId}
-        task={summaryTask}
-        canWrite={canWrite}
-        onOpenChange={(v) => {
-          if (!v) setSummaryTask(null);
-        }}
-      />
     </div>
   );
 }

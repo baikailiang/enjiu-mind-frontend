@@ -181,7 +181,7 @@ export function SharePagePreview({
             className="min-w-0 flex-1 truncate text-xs font-semibold"
             style={{ color: titleColor }}
           >
-            {appName || "智能体名称"}
+            {appName || "应用名称"}
           </span>
           <span className="text-white/80" style={{ color: titleColor, opacity: 0.75 }}>
             ⤢

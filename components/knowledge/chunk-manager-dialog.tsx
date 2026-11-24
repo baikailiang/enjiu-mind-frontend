@@ -461,6 +461,16 @@ export function ChunkManagerDialog({
                             <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] dark:bg-white/10">
                               {chunk.source === "manual" ? "自定义" : "自动"}
                             </span>
+                            {chunk.chunk_type === "table" && (
+                              <span className="rounded bg-sky-50 px-1.5 py-0.5 text-[10px] text-sky-700 dark:bg-sky-500/15 dark:text-sky-300">
+                                表格
+                              </span>
+                            )}
+                            {chunk.chunk_type === "table" && chunk.header_complete === false && (
+                              <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] text-amber-700 dark:bg-amber-500/15 dark:text-amber-300">
+                                表头缺失
+                              </span>
+                            )}
                             {!chunk.enabled && (
                               <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] text-slate-600 dark:bg-white/10 dark:text-stone-300">
                                 已禁用
@@ -473,7 +483,7 @@ export function ChunkManagerDialog({
                         </div>
                         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                           <span className="text-[11px] text-slate-400 dark:text-stone-500">
-                            {chunk.content.length} 字
+                            {chunk.token_count ?? chunk.content.length} 字
                           </span>
                           {editable && (
                             <div className="flex flex-wrap items-center gap-1">

@@ -13,10 +13,14 @@
  * - 「平台运营」= 只属于平台超级管理员的动作（建组织、看全平台组织）。
  */
 import {
+  Brain,
   Building2,
+  Gauge,
   Globe2,
   History,
+  Network,
   Palette,
+  Puzzle,
   ShieldCheck,
   Users,
   type LucideIcon,
@@ -34,19 +38,25 @@ export interface SettingsSection {
    * - `platform`：仅平台超管可见（平台运营）。
    */
   visibility: "everyone" | "orgAdmin" | "platform";
+  /** 个人功能仍保留路由（弹框/旧链接会进入），但不再出现在设置侧栏。 */
+  hiddenInNav?: boolean;
 }
 
 export const SETTINGS_SECTIONS: SettingsSection[] = [
-  { key: "appearance", label: "外观", icon: Palette, visibility: "everyone" },
+  { key: "appearance", label: "外观", icon: Palette, visibility: "everyone", hiddenInNav: true },
+  { key: "browser", label: "浏览器插件", icon: Puzzle, visibility: "everyone", hiddenInNav: true },
+  { key: "memory", label: "记忆中心", icon: Brain, visibility: "everyone", hiddenInNav: true },
   { key: "users", label: "成员", icon: Users, visibility: "orgAdmin" },
   { key: "orgs", label: "组织架构", icon: Building2, visibility: "orgAdmin" },
   { key: "roles", label: "角色", icon: ShieldCheck, visibility: "orgAdmin" },
   { key: "audit", label: "审计", icon: History, visibility: "orgAdmin" },
+  { key: "task-governance", label: "任务治理", icon: Gauge, visibility: "orgAdmin" },
+  { key: "ontology", label: "知识图谱本体", icon: Network, visibility: "orgAdmin" },
   { key: "platform", label: "平台运营", icon: Globe2, visibility: "platform" },
 ];
 
-/** `/settings` 本身不放内容，统一落到这个分区 */
-export const SETTINGS_DEFAULT_KEY = "appearance";
+/** `/settings` 本身不放内容，统一落到第一个管理分区 */
+export const SETTINGS_DEFAULT_KEY = "users";
 
 export const SETTINGS_SECTION_KEYS: string[] = SETTINGS_SECTIONS.map((s) => s.key);
 

@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>保存到恩久知识库</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="head">
+      <div class="brand">
+        <span class="logo">恩</span>
+        <div class="brand-text">
+          <b>保存到知识库</b>
+          <small id="account">恩久AI</small>
+        </div>
+      </div>
+      <div class="head-actions">
+        <button id="settingsToggle" class="icon-btn" type="button" title="连接设置">⚙</button>
+        <button id="logout" class="icon-btn hidden" type="button" title="退出登录">⏻</button>
+      </div>
+    </header>
+
+    <section id="settingsPanel" class="settings hidden">
+      <label>后端 API
+        <input id="apiBase" type="url" placeholder="http://127.0.0.1:8000" />
+      </label>
+      <label>知识库网页
+        <input id="webBase" type="url" placeholder="http://127.0.0.1:4000" />
+      </label>
+      <button id="saveSettings" class="btn ghost" type="button">保存连接设置</button>
+    </section>
+
+    <section id="loginView" class="view hidden">
+      <p class="hint">登录后即可把当前页面保存到你的知识库。</p>
+      <label>账号<input id="username" type="text" autocomplete="username" /></label>
+      <label>密码<input id="password" type="password" autocomplete="current-password" /></label>
+      <button id="loginBtn" class="btn primary" type="button">登录</button>
+      <p id="loginError" class="error"></p>
+      <p class="privacy">不保存账号密码，只保存登录令牌。</p>
+    </section>
+
+    <section id="mainView" class="view hidden">
+      <div class="target">
+        <div class="target-row">
+          <span class="kb-dot">客</span>
+          <div class="target-main">
+            <small>保存到</small>
+            <select id="kbSelect" aria-label="目标知识库"></select>
+          </div>
+        </div>
+        <div class="target-sub">
+          <select id="folderSelect" aria-label="目标目录"></select>
+          <select id="visibilitySelect" aria-label="可见范围">
+            <option value="private">仅自己可见</option>
+            <option value="kb">知识库共享</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="page-card">
+        <span class="page-ico">文</span>
+        <div class="page-main">
+          <b id="pageTitle">正在读取页面…</b>
+          <small id="pageMeta"></small>
+        </div>
+      </div>
+
+      <div class="modes" role="tablist" aria-label="保存方式">
+        <button class="mode on" data-mode="page" type="button">全文</button>
+        <button class="mode" data-mode="selection" type="button">选中文字</button>
+        <button class="mode" data-mode="image" type="button">图片</button>
+        <button class="mode" data-mode="link" type="button">链接</button>
+      </div>
+
+      <div id="modeHint" class="mode-hint"></div>
+      <p id="saveError" class="error"></p>
+
+      <button id="saveBtn" class="btn primary" type="button">保存到知识库</button>
+
+      <div id="success" class="success hidden">
+        <span class="success-tick">✓</span>
+        <div>
+          <b id="successTitle">已保存</b>
+          <small id="successMeta"></small>
+        </div>
+        <a id="openKb" href="#" target="_blank" rel="noreferrer">打开 ↗</a>
+      </div>
+      <p class="privacy">保存后自动切分、向量化并纳入智能专题。</p>
+    </section>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

@@ -90,7 +90,7 @@ describe("VisibilityPicker：必填语义", () => {
   it("已选中时该项高亮（编辑态只读回显 / 新建选中后都靠它）", async () => {
     apiMock.listOrgUnits.mockResolvedValue([]);
     await render(VISIBILITY_PUBLIC);
-    expect(selectedLabels().join()).toContain("全校公开");
+    expect(selectedLabels().join()).toContain("公开");
   });
 
   it("选「指定组织」且有组织时才出现组织下拉，未选中时没有", async () => {

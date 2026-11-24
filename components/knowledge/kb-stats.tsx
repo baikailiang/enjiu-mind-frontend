@@ -1,8 +1,9 @@
 "use client";
 
 import { useId, useState } from "react";
-import { ArrowUpRight, Clock, FileText, FolderOpen } from "lucide-react";
+import { Clock, FileText, FolderOpen, HardDrive } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { formatFileSize } from "@/components/knowledge/add-data-wizard/utils";
 import type { DocTrendPoint, KnowledgeBaseStats } from "@/types/knowledge";
 
 /** 大数字按中文习惯收敛到「万」，一万以内保留千分位 */
@@ -50,10 +51,13 @@ function TrendChart({
   points,
   hovered,
   onHover,
+  compact = false,
 }: {
   points: DocTrendPoint[];
   hovered: number | null;
   onHover: (i: number | null) => void;
+  /** 嵌在指标格里时用迷你高度；独立展示时保留完整高度 */
+  compact?: boolean;
 }) {
   // useId 会带冒号，直接拼进 url(#…) 在某些浏览器里解析不出来，去掉
   const gradientId = `kb-trend-${useId().replace(/:/g, "")}`;
@@ -73,7 +77,7 @@ function TrendChart({
   const today = coords[n - 1];
 
   return (
-    <div className="relative h-16 w-full">
+    <div className={compact ? "relative h-7 w-full" : "relative h-16 w-full"}>
       <svg
         viewBox={`0 0 ${CHART_W} ${CHART_H}`}
         preserveAspectRatio="none"
@@ -126,71 +130,58 @@ function TrendChart({
   );
 }
 
-/* ── 次级指标行 ─────────────────────────────────────────────────────────────── */
-
-function MetricRow({
-  icon,
-  tone,
-  label,
-  children,
-}: {
-  icon: React.ReactNode;
-  /** 图标色块的配色，跟着指标语义走 */
-  tone: string;
-  label: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="flex items-center gap-3 px-5 py-2.5">
-      <span
-        className={cn("flex h-7 w-7 shrink-0 items-center justify-center rounded-lg", tone)}
-        aria-hidden
-      >
-        {icon}
-      </span>
-      <span className="shrink-0 text-xs text-slate-500 dark:text-stone-400">{label}</span>
-      <span className="ml-auto min-w-0 truncate text-right">{children}</span>
-    </div>
-  );
-}
-
 /* ── 概览区 ─────────────────────────────────────────────────────────────────── */
 
 interface KbStatsProps {
   stats: KnowledgeBaseStats | null;
   /** 重新拉取时保留上一次的渲染并降透明度，不闪骨架屏 */
   refreshing?: boolean;
+  /** 嵌在整页工作台里：去掉自己的卡片边框，只保留与上下区块的分隔线 */
+  embedded?: boolean;
+  /** 分类数量：只用于「知识库」格下方的说明文案 */
+  categoryCount?: number;
 }
 
 /**
- * 概览区：左侧主指标（文档总数 + 近 14 天面积图），右侧三条次级指标。
+ * 概览区：四格指标条（知识库 / 文档总数 / 存储占用 / 最近更新）。
  *
- * 刻意不做成 N 张等宽等高的卡片——「文档总数」和「最近更新」的信息量本来就不对等，
- * 摊平成一样大的方块，读的人得先把四块都扫一遍才知道哪个是重点。
- * 一主三从 + 细分隔线，视线进去先落在最大的那个数字上。
+ * 四格用 1px 间隙露出底色当分隔线：换行时也不会出现「这一行第一格多一条左边框」
+ * 这种接缝问题。文档总数占宽一些，趋势图缩到数字右侧，不再独占一块高度。
  */
-export function KbStats({ stats, refreshing = false }: KbStatsProps) {
+export function KbStats({ stats, refreshing = false, embedded = false, categoryCount }: KbStatsProps) {
   const [hovered, setHovered] = useState<number | null>(null);
-  if (!stats) return <KbStatsSkeleton />;
+  if (!stats) return <KbStatsSkeleton embedded={embedded} />;
 
   const active = hovered === null ? null : stats.doc_trend[hovered];
+  const cell = "flex min-w-0 flex-col justify-center gap-1.5 bg-[#fffdfa]/95 px-4 py-3.5 dark:bg-[#131c28]/95 sm:px-5 sm:py-4";
+  const label = "flex items-center gap-1.5 text-[11.5px] text-slate-500 dark:text-stone-400";
+  const note = "text-[11.5px] text-slate-400 dark:text-stone-500";
+  const num = "text-[25px] font-semibold leading-none tracking-tight text-brand-800 tabular-nums dark:text-brand-200";
 
   return (
     <div
       className={cn(
-        "glass-panel flex flex-col overflow-hidden transition-opacity lg:flex-row lg:items-stretch",
+        "grid grid-cols-2 gap-px overflow-hidden transition-opacity lg:grid-cols-[1.15fr_1fr_1fr_1fr]",
+        embedded
+          ? "border-b border-brand-100/70 bg-brand-100/60 dark:border-white/10 dark:bg-white/10"
+          : "rounded-2xl border border-brand-100/70 bg-brand-100/60 shadow-[0_1px_2px_rgba(20,30,50,0.04),0_10px_28px_-18px_rgba(20,30,50,0.25)] dark:border-white/10 dark:bg-white/10",
         refreshing && "opacity-60",
       )}
     >
-      {/* 主指标 */}
-      <div className="relative flex min-w-0 flex-1 flex-col justify-center gap-2.5 px-5 py-4">
-        {/* 极淡的品牌色光晕，给主数字一点纵深；再重就会在暖底上发脏 */}
-        <div
-          className="pointer-events-none absolute -left-8 -top-12 h-32 w-44 rounded-full bg-brand-400/10 blur-3xl dark:bg-brand-500/10"
-          aria-hidden
-        />
-        <div className="relative flex items-baseline justify-between gap-3">
-          <span className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-stone-400">
+      <div className={cell}>
+        <span className={label}>
+          <FolderOpen className="h-3.5 w-3.5 text-brand-500 dark:text-brand-400" aria-hidden />
+          知识库
+        </span>
+        <p className={num}>{formatCompact(stats.kb_total)}</p>
+        <span className={note}>
+          {categoryCount && categoryCount > 0 ? `覆盖 ${categoryCount} 个分类` : "全部分类"}
+        </span>
+      </div>
+
+      <div className={cell}>
+        <div className="flex items-baseline justify-between gap-3">
+          <span className={label}>
             <FileText className="h-3.5 w-3.5 text-brand-500 dark:text-brand-400" aria-hidden />
             文档总数
           </span>
@@ -201,71 +192,63 @@ export function KbStats({ stats, refreshing = false }: KbStatsProps) {
               : `近 ${stats.doc_trend.length} 天趋势`}
           </span>
         </div>
-        <p className="relative text-[2rem] font-semibold leading-none tracking-tight text-brand-800 tabular-nums dark:text-brand-200">
-          {formatCompact(stats.doc_total)}
-        </p>
-        <TrendChart points={stats.doc_trend} hovered={hovered} onHover={setHovered} />
+        <div className="flex items-end gap-3">
+          <p className={num}>{formatCompact(stats.doc_total)}</p>
+          <div className="ml-auto w-24">
+            <TrendChart compact points={stats.doc_trend} hovered={hovered} onHover={setHovered} />
+          </div>
+        </div>
+        <span className={note}>
+          今日新增{" "}
+          <b className="font-semibold text-emerald-600 dark:text-emerald-400">
+            +{formatCompact(stats.doc_today)}
+          </b>
+        </span>
       </div>
 
-      {/* 次级指标：宽屏（lg）是右栏竖排，中屏（sm）并排三格，窄屏堆叠。
-          中屏不竖排是因为那一档卡片还是整宽的，竖排会变成「标签贴左、数值贴右」的
-          超长空行，读起来得横跨半个屏幕 */}
-      <div className="grid grid-cols-1 divide-y divide-brand-100/70 border-t border-brand-100/70 dark:divide-brand-500/20 dark:border-brand-500/20 sm:grid-cols-3 sm:divide-x sm:divide-y-0 lg:flex lg:w-72 lg:shrink-0 lg:flex-col lg:justify-center lg:divide-x-0 lg:divide-y lg:border-l lg:border-t-0">
-        <MetricRow
-          icon={<FolderOpen className="h-3.5 w-3.5" />}
-          tone="bg-brand-100 text-brand-600 dark:bg-brand-500/15 dark:text-brand-300"
-          label="知识库"
-        >
-          <span className="text-lg font-semibold tracking-tight text-brand-800 tabular-nums dark:text-brand-200">
-            {formatCompact(stats.kb_total)}
-          </span>
-        </MetricRow>
+      <div className={cell}>
+        <span className={label}>
+          <HardDrive className="h-3.5 w-3.5 text-violet-500 dark:text-violet-400" aria-hidden />
+          存储占用
+        </span>
+        <p className={num}>{formatFileSize(stats.total_size)}</p>
+        <span className={note}>原文与解析产物</span>
+      </div>
 
-        <MetricRow
-          icon={<ArrowUpRight className="h-3.5 w-3.5" />}
-          tone="bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400"
-          label="今日新增"
-        >
-          {stats.doc_today > 0 ? (
-            <span className="text-lg font-semibold tracking-tight text-emerald-600 tabular-nums dark:text-emerald-400">
-              +{formatCompact(stats.doc_today)}
-            </span>
-          ) : (
-            /* 0 也照常显示，只是压暗——留白会让人怀疑是没数据还是没加载。
-               压到 slate-400 为止：再淡一档就和背景糊在一起，看着像渲染坏了 */
-            <span className="text-lg font-semibold tracking-tight text-slate-400 tabular-nums dark:text-stone-500">
-              0
-            </span>
-          )}
-        </MetricRow>
-
-        <MetricRow
-          icon={<Clock className="h-3.5 w-3.5" />}
-          tone="bg-sky-50 text-sky-600 dark:bg-sky-500/15 dark:text-sky-400"
-          label="最近更新"
-        >
-          <span className="text-sm font-medium text-brand-800 dark:text-brand-200">
-            {formatRelative(stats.last_updated_at)}
-          </span>
-        </MetricRow>
+      <div className={cell}>
+        <span className={label}>
+          <Clock className="h-3.5 w-3.5 text-sky-500 dark:text-sky-400" aria-hidden />
+          最近更新
+        </span>
+        <p className="text-[21px] font-semibold leading-tight tracking-tight text-brand-800 dark:text-brand-200">
+          {formatRelative(stats.last_updated_at)}
+        </p>
+        <span className={note}>最近一次变更</span>
       </div>
     </div>
   );
 }
 
-export function KbStatsSkeleton() {
+export function KbStatsSkeleton({ embedded = false }: { embedded?: boolean }) {
   return (
-    <div className="glass-panel flex flex-col overflow-hidden lg:flex-row">
-      <div className="flex flex-1 flex-col gap-2.5 px-5 py-4">
-        <div className="skeleton-block h-4 w-24" />
-        <div className="skeleton-block h-8 w-32" />
-        <div className="skeleton-block h-16 w-full" />
-      </div>
-      <div className="grid grid-cols-1 gap-2 border-t border-brand-100/70 px-5 py-3 dark:border-brand-500/20 sm:grid-cols-3 lg:flex lg:w-72 lg:shrink-0 lg:flex-col lg:justify-center lg:border-l lg:border-t-0">
-        <div className="skeleton-block h-7 w-full" />
-        <div className="skeleton-block h-7 w-full" />
-        <div className="skeleton-block h-7 w-full" />
-      </div>
+    <div
+      className={cn(
+        "grid grid-cols-2 gap-px overflow-hidden lg:grid-cols-[1.15fr_1fr_1fr_1fr]",
+        embedded
+          ? "border-b border-brand-100/70 bg-brand-100/60 dark:border-white/10 dark:bg-white/10"
+          : "rounded-2xl border border-brand-100/70 bg-brand-100/60 dark:border-white/10 dark:bg-white/10"
+      )}
+    >
+      {Array.from({ length: 4 }).map((_, i) => (
+        <div
+          key={i}
+          className="flex flex-col justify-center gap-2 bg-[#fffdfa]/95 px-5 py-4 dark:bg-[#131c28]/95"
+        >
+          <div className="skeleton-block h-3.5 w-20 rounded" />
+          <div className="skeleton-block h-6 w-24 rounded" />
+          <div className="skeleton-block h-3 w-28 rounded" />
+        </div>
+      ))}
     </div>
   );
 }

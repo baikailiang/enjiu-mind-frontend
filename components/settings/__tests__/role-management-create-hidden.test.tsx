@@ -1,7 +1,7 @@
 /**
  * 角色管理里「新建角色」入口的收敛。
  *
- * 口径：知识库角色（owner / editor）与模型角色（org_admin / org_member）
+ * 口径：知识库角色（owner / editor）与模型管理角色（org_admin / org_member）
  * 都只提供内置角色，不开放自定义角色的新建入口 —— 两处入口（面板工具条上的按钮、
  * 卡片网格末尾的虚线卡片）都要收起。开关是 `CREATE_ROLE_ENABLED`。
  *
@@ -99,7 +99,7 @@ describe("角色管理：隐藏「新建角色」入口", () => {
     ].filter(Boolean);
   }
 
-  /** 按精确文案取页签：hint 段落里也含「知识库角色 / 模型角色」，不能用子串匹配 */
+  /** 按精确文案取页签：hint 段落里也含「知识库角色 / 模型管理角色」，不能用子串匹配 */
   function tab(label: string): HTMLButtonElement {
     const el = Array.from(
       document.body.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
@@ -135,10 +135,10 @@ describe("角色管理：隐藏「新建角色」入口", () => {
     expect(newRoleEntrySignals()).toEqual([]);
   });
 
-  it("模型角色页签下同样没有新建入口", async () => {
+  it("模型管理角色页签下同样没有新建入口", async () => {
     await renderRoles();
 
-    await switchTo("模型角色");
+    await switchTo("模型管理角色");
 
     expect(document.body.textContent).toContain("模型管理员");
     expect(document.body.textContent).toContain("模型成员");

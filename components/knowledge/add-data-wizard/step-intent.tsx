@@ -1007,6 +1007,14 @@ export function StepIntent({ control, setValue }: StepIntentProps) {
                   )}
                 </div>
 
+                {hasVideo && advanced.videoMode === "deep" && (
+                  <p className="mt-3 rounded-lg bg-amber-50/80 px-3 py-2 text-xs leading-relaxed text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">
+                    深度模式每 {advanced.videoSampleRate}s 抽 1 帧，单个视频最多 600 帧、
+                    最多 200 次画面理解（每次最多 4 帧）；视频较长时会自动放宽抽帧间隔
+                    和画面理解窗口，保证全片都有画面；画面没有明显变化时会跳过重复调用。
+                  </p>
+                )}
+
                 {/* 与视觉面板同一个选择器：候选按厂商分组，选哪条就用哪家厂商。
                     厂商不再单独问，也就不会有「选了 A 家厂商却在 B 家模型上打转」的错配 */}
                 <AnimatePresence initial={false}>

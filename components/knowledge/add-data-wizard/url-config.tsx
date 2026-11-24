@@ -107,10 +107,10 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       {/* 基础配置 */}
       {basicVisible && (
-        <div className="glass-panel flex items-center gap-6 px-4 py-3.5">
+        <div className="glass-inset flex flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
           {isRenderable(capIncludeAttachments) && (
             <label className="flex cursor-pointer items-center gap-2">
               <input
@@ -157,7 +157,7 @@ export function UrlConfig({ control, setValue }: UrlConfigProps) {
         <button
           type="button"
           onClick={() => setShowAdvanced((v) => !v)}
-          className="flex w-full items-center justify-center gap-1.5 text-sm font-medium text-brand-700 dark:text-brand-300 transition-colors hover:text-brand-800 dark:hover:text-brand-200"
+          className="flex w-full items-center justify-center gap-1.5 rounded-lg py-1 text-xs font-medium text-brand-700 transition-colors hover:bg-brand-50/70 hover:text-brand-800 dark:text-brand-300 dark:hover:bg-brand-500/10 dark:hover:text-brand-200"
         >
           {showAdvanced ? "收起" : "显示"}高级抓取设置
           <span aria-hidden className={`text-xs transition-transform ${showAdvanced ? "rotate-180" : ""}`}>⌄</span>

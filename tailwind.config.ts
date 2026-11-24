@@ -40,6 +40,18 @@ const config: Config = {
   				'sans-serif'
   			]
   		},
+  		// 设计规范里的语义字号：页面/区块/卡片标题与正文各一档，
+  		// 避免各个页面随手写 text-lg / text-2xl 导致层级漂移。
+  		fontSize: {
+  			'display': ['3.5rem', { lineHeight: '1.1', letterSpacing: '-0.0625rem' }],
+  			'page-title': ['1.75rem', { lineHeight: '1.25', letterSpacing: '-0.01em' }],
+  			'section-title': ['1.375rem', { lineHeight: '1.3' }],
+  			'card-title': ['1.125rem', { lineHeight: '1.4' }],
+  			'body': ['1rem', { lineHeight: '1.55' }],
+  			'body-sm': ['0.875rem', { lineHeight: '1.5' }],
+  			'caption': ['0.8125rem', { lineHeight: '1.4' }],
+  			'micro': ['0.75rem', { lineHeight: '1.4' }]
+  		},
   		colors: {
   			// 品牌色阶：学院蓝，取自 logo 的 #2853A2 / #5498E0。
   			// 600 是主按钮，700 是它的 hover，800 用在标题，50/100 用作浅底。

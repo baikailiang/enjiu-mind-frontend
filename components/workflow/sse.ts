@@ -9,24 +9,40 @@
 
 export interface StreamHandlers {
   onEvent: (event: string, data: Record<string, unknown>) => void;
+  /** SSE 的 id 行；任务中心用它做断线续传 */
+  onId?: (id: string) => void;
   onError?: (error: Error) => void;
   /** 服务端正常结束（收到终止事件）或连接关闭 */
   onDone?: () => void;
+  /**
+   * 非 2xx 响应：返回 true 表示调用方已接管（例如智能体不可用要降级），
+   * 不再调用 onError。默认不接管。
+   */
+  onHttpError?: (status: number, detail: string) => boolean;
 }
 
-function parseBlock(block: string): { event: string; data: string } | null {
+function parseBlock(
+  block: string,
+): { event: string; data: string; id?: string } | null {
   let event = "";
+  let id = "";
   const dataLines: string[] = [];
   for (const rawLine of block.split("\n")) {
     if (!rawLine || rawLine.startsWith(":")) continue; // 心跳/注释
     if (rawLine.startsWith("event:")) {
       event = rawLine.slice(6).trim();
+    } else if (rawLine.startsWith("id:")) {
+      id = rawLine.slice(3).trim();
     } else if (rawLine.startsWith("data:")) {
       dataLines.push(rawLine.slice(5).trimStart());
     }
   }
   if (!event && dataLines.length === 0) return null;
-  return { event: event || "message", data: dataLines.join("\n") };
+  return {
+    event: event || "message",
+    data: dataLines.join("\n"),
+    id: id || undefined,
+  };
 }
 
 export async function streamSSE(
@@ -75,6 +91,7 @@ export async function streamSSE(
     } catch {
       // ignore
     }
+    if (handlers.onHttpError?.(res.status, detail)) return;
     handlers.onError?.(new Error(detail));
     return;
   }
@@ -104,6 +121,7 @@ export async function streamSSE(
         } catch {
           data = { raw: parsed.data };
         }
+        if (parsed.id) handlers.onId?.(parsed.id);
         handlers.onEvent(parsed.event, data);
         if (TERMINAL.has(parsed.event)) {
           handlers.onDone?.();

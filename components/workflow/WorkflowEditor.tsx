@@ -146,6 +146,9 @@ export default function WorkflowEditor({
   });
   const [publishing, setPublishing] = useState(false);
   const publishingRef = useRef(false);
+
+  // 发布后应用由后端自动上线；编辑器里不再维护应用摘要
+  const [publishConfirmOpen, setPublishConfirmOpen] = useState(false);
   useEffect(() => {
     let alive = true;
     void loadOrgContext().then((ctx) => {
@@ -1203,7 +1206,7 @@ export default function WorkflowEditor({
         expectedVersion: st.version,
       });
       setMeta({ version: v, isPublished: true });
-      flash("ok", `已发布版本 v${v}`);
+      flash("ok", `已发布 v${v}，线上应用已同步更新`);
     } catch (err) {
       flash("err", err instanceof Error ? err.message : "发布失败", "发布失败");
     } finally {
@@ -1335,6 +1338,14 @@ export default function WorkflowEditor({
         <div className="flex-1" />
 
         <div className="flex shrink-0 items-center gap-1 rounded-2xl bg-slate-100/70 p-1 shadow-sm dark:bg-white/[0.04] dark:shadow-none">
+          <button
+            type="button"
+            onClick={openAiEdit}
+            disabled={copilotActive}
+            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-violet-50 px-3.5 py-2 text-sm font-medium text-violet-700 transition hover:bg-violet-100 hover:shadow-sm active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-violet-500/10 dark:text-violet-300 dark:hover:bg-violet-500/20"
+          >
+            <Sparkles className="h-4 w-4" /> AI 修改
+          </button>
           <div className="relative">
             <button
               ref={dslBtnRef}
@@ -1433,15 +1444,6 @@ export default function WorkflowEditor({
           <History className="h-4 w-4" /> 版本
         </button>
 
-        <button
-          type="button"
-          onClick={openAiEdit}
-          disabled={copilotActive}
-          className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-violet-50 px-3.5 py-2 text-sm font-medium text-violet-700 transition hover:bg-violet-100 hover:shadow-sm active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-violet-500/10 dark:text-violet-300 dark:hover:bg-violet-500/20"
-        >
-          <Sparkles className="h-4 w-4" /> AI 修改
-        </button>
-
         {/* 面板关掉后的回入口。面板里的「修改记录 / 继续修改 / 撤销」只存在于面板里，
             原先关掉就再没有任何地方能把它打开（只能刷新页面重新恢复会话），
             所以只要当前还有会话，就在工具栏留一个口子。 */}
@@ -1492,7 +1494,11 @@ export default function WorkflowEditor({
 
         <button
           type="button"
-          onClick={() => void onPublish()}
+          onClick={() => {
+            if (copilotActive || !canPublish || publishing) return;
+            // 直接进二次确认：不再有「更新发布 / 打开应用」下拉菜单
+            setPublishConfirmOpen(true);
+          }}
           disabled={copilotActive || !canPublish || publishing}
           title={
             copilotActive
@@ -1501,7 +1507,9 @@ export default function WorkflowEditor({
                 ? "只有组织管理员可以发布工作流"
                 : publishing
                   ? "正在发布…"
-                  : undefined
+                  : isPublished
+                    ? "发布即上线：发布新版本后，分享链接、嵌入页立即使用新版本"
+                    : "发布后会自动上线，可直接运行和分享"
           }
           className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-brand-600 px-3.5 py-2 text-sm font-medium text-white transition hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-brand-600 dark:bg-brand-700 dark:hover:bg-brand-600 dark:disabled:hover:bg-brand-700"
         >
@@ -1509,6 +1517,8 @@ export default function WorkflowEditor({
             <>
               <Loader2 className="h-3.5 w-3.5 animate-spin" /> 发布中…
             </>
+          ) : isPublished ? (
+            `发布 v${version + 1}`
           ) : (
             "发布"
           )}
@@ -2095,6 +2105,45 @@ export default function WorkflowEditor({
               </button>
               <button type="button" className="rounded-xl bg-brand-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-700 dark:bg-brand-700 dark:hover:bg-brand-600" onClick={onImportText}>
                 导入并替换画布
+              </button>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      {/* 发布二次确认：发布即上线，明确告知会作用到分享链接 / 嵌入页 / IM 渠道 */}
+      <Dialog.Root open={publishConfirmOpen} onOpenChange={setPublishConfirmOpen}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm dark:bg-black/60" />
+          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[min(460px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-white p-5 shadow-2xl outline-none dark:bg-[#131c28]">
+            <Dialog.Title className="text-sm font-semibold text-slate-800 dark:text-stone-200">
+              {isPublished ? "更新发布并上线" : "发布并上线"}
+            </Dialog.Title>
+            <Dialog.Description className="mt-2 text-xs leading-5 text-slate-500 dark:text-stone-400">
+              将发布 <span className="font-medium text-slate-700 dark:text-stone-200">v{version + 1}</span>
+              ，并立即应用到线上：分享链接、嵌入页、钉钉/飞书接入都会运行这个版本。
+              正在进行的对话不受影响，下一次提问才会走新版本。
+            </Dialog.Description>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={publishing}
+                className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs text-slate-600 disabled:opacity-50 dark:border-white/10 dark:text-stone-300"
+                onClick={() => setPublishConfirmOpen(false)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={publishing}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-brand-700 dark:hover:bg-brand-600"
+                onClick={() => {
+                  setPublishConfirmOpen(false);
+                  void onPublish();
+                }}
+              >
+                {publishing ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
+                {publishing ? "发布中…" : "确认发布"}
               </button>
             </div>
           </Dialog.Content>

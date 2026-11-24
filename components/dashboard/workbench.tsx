@@ -31,8 +31,8 @@ import {
   BookOpen,
   CheckCircle2,
   ChevronRight,
+  Cpu,
   Info,
-  MessagesSquare,
   Minus,
   Workflow as WorkflowIcon,
   Wrench,
@@ -92,13 +92,6 @@ const CARD =
 /** 四个动作。色相只用在图标块上，卡片本体保持中性 */
 const ACTIONS = [
   {
-    href: "/rag-chat",
-    title: "知识库问答",
-    desc: "检索知识库，答案带原文溯源",
-    icon: MessagesSquare,
-    chip: "bg-brand-100/90 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300",
-  },
-  {
     href: "/knowledge",
     title: "导入资料",
     desc: "上传文档或抓取网页入库",
@@ -118,6 +111,13 @@ const ACTIONS = [
     desc: "管理技能包与外部工具",
     icon: Wrench,
     chip: "bg-sky-100/80 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300",
+  },
+  {
+    href: "/models",
+    title: "模型中心",
+    desc: "配置语言、向量与视觉模型",
+    icon: Cpu,
+    chip: "bg-indigo-100/80 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300",
   },
 ];
 
@@ -221,7 +221,7 @@ export function Workbench() {
               平台就绪
             </h2>
             <p className="mt-1 text-[11.5px] text-slate-400 dark:text-stone-500">
-              问答、工作流与智能体所需的模型和技能
+              文档问答、工作流与智能体所需的模型和技能
             </p>
           </header>
 
@@ -257,7 +257,7 @@ export function Workbench() {
             <ReadyRow
               href="/models?type=llm"
               label="深度思考"
-              desc="知识库问答与工作流的语言能力来源"
+              desc="文档问答与工作流的语言能力来源"
               ready={models !== null && llmCount > 0}
               unknown={models === null}
               countText={!loaded ? "—" : models === null ? "无权限" : `${llmCount} 个`}

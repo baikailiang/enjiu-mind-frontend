@@ -7,16 +7,19 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import * as Dialog from "@radix-ui/react-dialog";
-import { ArrowRight, FileJson, Loader2, Plus, Search, Sparkles, Workflow as WorkflowIcon, Trash2 } from "lucide-react";
+import { ArrowRight, FileJson, Loader2, Play, Plus, Power, Search, Share2, Sparkles, Workflow as WorkflowIcon, Trash2 } from "lucide-react";
 
-import { createCopilotSession, createWorkflow, deleteWorkflow, listWorkflows } from "@/lib/api";
+import { createCopilotSession, createWorkflow, deleteWorkflow, getWorkflowApp, listWorkflows, updateWorkflowApp } from "@/lib/api";
 import { ApiError } from "@/lib/api";
+import { cachedOrgContext, loadOrgContext } from "@/lib/org-context";
 import { Button } from "@/components/ui/button";
 import { IconTile } from "@/components/ui/icon-tile";
 import { DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { emptyGraph } from "@/components/workflow/dsl";
 import { MaxKBMigrationDialog } from "@/components/workflow/maxkb-migration-dialog";
+import { AppShareDialog } from "@/components/workflow-app/app-share-dialog";
 import type { WorkflowSummary } from "@/types/workflow";
+import type { WorkflowApp } from "@/types/workflow-app";
 
 /** 卡片图标的候选池 */
 const ICON_PALETTE = ["🧩", "🤖", "📊", "📝", "🔍", "🧠", "⚙️", "📚", "🎯", "🔄", "💬", "📈"];
@@ -151,6 +154,15 @@ export default function WorkflowsPage() {
   const [pageSize] = useState(20);
   const [totalPages, setTotalPages] = useState(1);
   const [createOpen, setCreateOpen] = useState(false);
+  // 「分享与接入」是管理员动作（后端同样 403）：普通成员的卡片只保留「打开应用」
+  const [canManage, setCanManage] = useState(() => {
+    const ctx = cachedOrgContext();
+    return (
+      Boolean(ctx?.is_superuser) ||
+      ctx?.tenant_role === "owner" ||
+      ctx?.tenant_role === "admin"
+    );
+  });
   const [newName, setNewName] = useState("");
   const [newDesc, setNewDesc] = useState("");
   const [creating, setCreating] = useState(false);
@@ -161,6 +173,50 @@ export default function WorkflowsPage() {
   const [maxkbOpen, setMaxkbOpen] = useState(false);
   /** 待删除的工作流（非 null 即删除确认弹窗打开） */
   const [deleteTarget, setDeleteTarget] = useState<WorkflowSummary | null>(null);
+  /** 正在停用/启用的应用 id（防重复点击；按钮转圈） */
+  const [appBusyId, setAppBusyId] = useState<number | null>(null);
+  /** 分享与接入弹窗：点卡片上的分享按钮后就地打开（先拉完整应用配置） */
+  const [shareApp, setShareApp] = useState<WorkflowApp | null>(null);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [shareLoadingId, setShareLoadingId] = useState<number | null>(null);
+
+  const openShare = async (wf: WorkflowSummary) => {
+    const app = wf.app;
+    if (!app || shareLoadingId !== null) return;
+    setShareLoadingId(app.id);
+    try {
+      const full = await getWorkflowApp(app.slug);
+      setShareApp(full);
+      setShareOpen(true);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "加载应用配置失败");
+    } finally {
+      setShareLoadingId(null);
+    }
+  };
+
+  /** 停用/启用应用：停用后分享链接立即不可用（后端 409），重新启用即恢复 */
+  const toggleAppEnabled = async (wf: WorkflowSummary) => {
+    const app = wf.app;
+    if (!app || appBusyId !== null) return;
+    setAppBusyId(app.id);
+    try {
+      const updated = await updateWorkflowApp(app.id, {
+        is_enabled: !app.is_enabled,
+      });
+      setList((prev) =>
+        prev.map((item) =>
+          item.id === wf.id && item.app
+            ? { ...item, app: { ...item.app, is_enabled: updated.is_enabled } }
+            : item,
+        ),
+      );
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "操作失败，请重试");
+    } finally {
+      setAppBusyId(null);
+    }
+  };
 
   const load = useCallback(async (kw: string, pg: number) => {
     setLoading(true);
@@ -189,6 +245,16 @@ export default function WorkflowsPage() {
   useEffect(() => {
     void load(debouncedKeyword, page);
   }, [load, debouncedKeyword, page]);
+
+  useEffect(() => {
+    void loadOrgContext().then((ctx) => {
+      setCanManage(
+        Boolean(ctx?.is_superuser) ||
+          ctx?.tenant_role === "owner" ||
+          ctx?.tenant_role === "admin",
+      );
+    });
+  }, []);
 
   /**
    * 每张卡显示哪个图标。
@@ -401,8 +467,71 @@ export default function WorkflowsPage() {
                    focus-visible 焦点环与智库空间卡片同一套。 */
                 className="glass-panel glass-panel-hover group relative flex cursor-pointer flex-col p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
               >
-                {/* 删除按钮：绝对定位浮层（不进内容流、不占标题宽度），hover / 键盘聚焦时才可见 */}
-                <div className="absolute right-2.5 top-2.5 z-10 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                {/* 已发布的工作流同时是一个可运行、可分享的应用：
+                    常显给出「打开应用 / 分享 / 停用」入口（分享、停用仅管理员可见），
+                    不额外占一行，也不改变「点卡片进编辑器」的主路径。 */}
+                <div className="absolute right-2.5 top-2.5 z-10 flex items-center gap-0.5">
+                  {wf.is_published && wf.app ? (
+                    <>
+                      <button
+                        type="button"
+                        title="打开应用"
+                        aria-label={`打开 ${wf.name} 的应用`}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          router.push(`/workflows/${wf.id}/app`);
+                        }}
+                        className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition hover:bg-brand-50 hover:text-brand-600 dark:text-stone-500 dark:hover:bg-brand-500/15 dark:hover:text-brand-300"
+                      >
+                        <Play className="h-3.5 w-3.5" />
+                      </button>
+                      {canManage && (
+                        <>
+                          <button
+                            type="button"
+                            title="分享与接入"
+                            aria-label={`分享 ${wf.name} 的应用`}
+                            disabled={shareLoadingId === wf.app.id}
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              void openShare(wf);
+                            }}
+                            className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition hover:bg-brand-50 hover:text-brand-600 disabled:cursor-wait disabled:opacity-50 dark:text-stone-500 dark:hover:bg-brand-500/15 dark:hover:text-brand-300"
+                          >
+                            {shareLoadingId === wf.app.id ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Share2 className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            title={
+                              wf.app.is_enabled
+                                ? "停用应用：分享链接立即不可用，重新启用即恢复"
+                                : "启用应用：恢复分享链接"
+                            }
+                            aria-label={`${wf.app.is_enabled ? "停用" : "启用"} ${wf.name} 的应用`}
+                            disabled={appBusyId === wf.app.id}
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              void toggleAppEnabled(wf);
+                            }}
+                            className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition hover:bg-amber-50 hover:text-amber-600 disabled:cursor-wait disabled:opacity-50 dark:text-stone-500 dark:hover:bg-amber-500/15 dark:hover:text-amber-300"
+                          >
+                            {appBusyId === wf.app.id ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Power className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        </>
+                      )}
+                    </>
+                  ) : null}
                   <button
                     type="button"
                     title="删除"
@@ -413,7 +542,7 @@ export default function WorkflowsPage() {
                       e.stopPropagation();
                       setDeleteTarget(wf);
                     }}
-                    className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-300 transition hover:bg-red-50 hover:text-red-500 dark:text-stone-600 dark:hover:bg-red-500/15 dark:hover:text-red-400"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition hover:bg-red-50 hover:text-red-500 dark:text-stone-500 dark:hover:bg-red-500/15 dark:hover:text-red-400"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -424,8 +553,18 @@ export default function WorkflowsPage() {
                     尺寸 40→52px、emoji 18→24px，卡片一眼有主体。 */}
                 <div className="flex items-start gap-3.5">
                   <IconTile icon={iconOf.get(wf.id) ?? wf.icon} />
-                  {/* pr-6：给右上角 hover 才出现的删除按钮让位，长标题不会从它底下穿过去 */}
-                  <div className="min-w-0 flex-1 pr-6">
+                  {/* 右上角的操作按钮常显：标题按按钮数量留白，避免长标题被按钮盖住。
+                      管理员已发布 = 4 个按钮（应用/分享/停用/删除），普通成员已发布 = 2 个，
+                      未发布只有删除 1 个。 */}
+                  <div
+                    className={`min-w-0 flex-1 ${
+                      wf.is_published && wf.app
+                        ? canManage
+                          ? "pr-[132px]"
+                          : "pr-[72px]"
+                        : "pr-[42px]"
+                    }`}
+                  >
                     {/* 字号/字距/行高与全站卡片（知识库等）同款：标题不加 tracking-tight
                         （中文字形会被压紧），描述用 text-xs + leading-relaxed，
                         长描述两行也留足行距，不再发闷。
@@ -455,20 +594,36 @@ export default function WorkflowsPage() {
                 <div className="mt-auto pt-4">
                   <div className="border-t border-slate-900/[0.07] dark:border-white/[0.07]" />
                   <div className="mt-3 flex items-center gap-2">
-                    {/* 状态做成「小圆点 + 文字」的胶囊：一眼看出发布态，不再是一个没头没脑的灰块 */}
+                    {/* 状态做成「小圆点 + 文字」的胶囊：一眼看出发布态。
+                        已发布但草稿又改过时转琥珀色 —— 线上跑的还是上一次发布的版本。
+                        应用被停用时显示灰色「已停用」—— 分享链接此刻不可用。 */}
                     <span
                       className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-[3px] text-[11px] font-medium ${
-                        wf.is_published
-                          ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"
-                          : "bg-slate-100 text-slate-600 dark:bg-white/[0.07] dark:text-stone-300"
+                        wf.app && !wf.app.is_enabled
+                          ? "bg-slate-200 text-slate-500 dark:bg-white/[0.09] dark:text-stone-400"
+                          : !wf.is_published
+                          ? "bg-slate-100 text-slate-600 dark:bg-white/[0.07] dark:text-stone-300"
+                          : wf.has_unpublished_changes
+                            ? "bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300"
+                            : "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"
                       }`}
                     >
                       <span
                         className={`h-1.5 w-1.5 rounded-full ${
-                          wf.is_published ? "bg-emerald-500" : "bg-slate-400 dark:bg-slate-400"
+                          wf.app && !wf.app.is_enabled
+                            ? "bg-slate-400"
+                            : !wf.is_published
+                            ? "bg-slate-400"
+                            : wf.has_unpublished_changes
+                              ? "bg-amber-500"
+                              : "bg-emerald-500"
                         }`}
                       />
-                      {wf.is_published ? `已发布 v${wf.version}` : "草稿"}
+                      {wf.app && !wf.app.is_enabled
+                        ? `已停用 · v${wf.version}`
+                        : wf.is_published
+                        ? `已发布 v${wf.version}${wf.has_unpublished_changes ? " · 有新改动" : ""}`
+                        : "草稿"}
                     </span>
                     {/* 时间只到分钟（多那 3 位秒是噪音）；tabular-nums 让各卡片数字等宽对齐 */}
                     <span className="ml-auto truncate text-[11px] tabular-nums text-slate-400 dark:text-stone-500">
@@ -624,6 +779,34 @@ export default function WorkflowsPage() {
           if (!v) setDeleteTarget(null);
         }}
         onDeleted={() => void load(debouncedKeyword, page)}
+      />
+
+      {/* 分享与接入：从卡片就地打开（链接/嵌入/渠道/配额/外观/反馈/运行记录） */}
+      <AppShareDialog
+        app={shareApp}
+        open={shareOpen}
+        onOpenChange={(v) => {
+          setShareOpen(v);
+          if (!v) setShareApp(null);
+        }}
+        onChanged={(updated) => {
+          if (!updated) return;
+          setShareApp(updated);
+          setList((prev) =>
+            prev.map((item) =>
+              item.app && item.app.id === updated.id
+                ? {
+                    ...item,
+                    app: {
+                      ...item.app,
+                      is_enabled: updated.is_enabled,
+                      has_token: updated.access_mode === "token",
+                    },
+                  }
+                : item,
+            ),
+          );
+        }}
       />
     </div>
   );

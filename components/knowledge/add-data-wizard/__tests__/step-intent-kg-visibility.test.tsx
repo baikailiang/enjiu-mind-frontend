@@ -11,6 +11,15 @@ import { createRoot, type Root } from "react-dom/client";
 import { useForm } from "react-hook-form";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// 默认值现在会把知识图谱 / 知识概览打开，两张卡里的深度思考模型下拉随之挂载；
+// Radix Select 会实例化 ResizeObserver，jsdom 里没有，补一个空实现
+class ResizeObserverMock {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+(globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = ResizeObserverMock;
+
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
   return {

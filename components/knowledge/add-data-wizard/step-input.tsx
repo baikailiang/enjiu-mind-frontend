@@ -36,6 +36,12 @@ interface StepInputProps {
   /** 上传文件 / 网页链接的切换状态由向导层持有：向导要据此决定展示几步 */
   mode: InputMode;
   onModeChange: (mode: InputMode) => void;
+  /** 从具体入口打开时锁定录入方式，不再展示三选一 */
+  hideModeSwitch?: boolean;
+  /** 每次只允许一个文件；选中后由外层直接提交 */
+  singleFile?: boolean;
+  /** 文件写入表单后触发（用于上传即导入） */
+  onFileSelected?: () => void;
 }
 
 /** 说明限额用的整数写法：formatFileSize 固定两位小数，「10.00 MB」读起来啰嗦 */
@@ -47,7 +53,7 @@ function sizeLimitLabel(bytes: number): string {
  * 四类模态的支持情况。格式列表与扩展名总数都从 utils 的白名单推导，
  * 以后加格式只改白名单一处；「能力」那一行写的是后端真实会做的事。
  */
-const MODALITY_CHIP_LIMIT = 6;
+const MODALITY_CHIP_LIMIT = 5;
 
 const MODALITIES: {
   key: string;
@@ -106,15 +112,14 @@ function ModalitySupport() {
   const grouped = extensionsByType();
 
   return (
-    <div className="glass-panel p-4">
-      <div className="mb-3 flex flex-wrap items-center gap-2">
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-brand-600 to-brand-500 px-2.5 py-1 text-xs font-semibold text-white shadow-sm">
-          <Sparkles className="h-3.5 w-3.5" />
+    <div className="rounded-xl border border-brand-100/70 bg-white/45 p-3.5 dark:border-white/10 dark:bg-white/[0.04]">
+      <div className="mb-2.5 flex flex-wrap items-center gap-2">
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-brand-600 to-brand-500 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm">
+          <Sparkles className="h-3 w-3" />
           多模态知识入库
         </span>
-        <span className="text-xs text-slate-500 dark:text-stone-400">
-          文档 · 图片 · 音频 · 视频 四类共 {supportedExtensionCount()} 种格式，
-          上传后自动识别类型并选择解析方式
+        <span className="text-[11px] text-slate-500 dark:text-stone-400">
+          文档 · 图片 · 音频 · 视频共 {supportedExtensionCount()} 种格式，自动识别解析方式
         </span>
       </div>
 
@@ -124,7 +129,7 @@ function ModalitySupport() {
           return (
             <div
               key={modality.key}
-              className="group relative overflow-hidden rounded-xl border border-white/60 dark:border-white/10 bg-white/70 dark:bg-white/10 p-3 transition-all duration-200 hover:-translate-y-0.5 hover:bg-white/90 dark:hover:bg-white/10 hover:shadow-warm"
+              className="group relative overflow-hidden rounded-lg border border-white/60 bg-white/70 p-2.5 transition-colors dark:border-white/10 dark:bg-white/10 hover:bg-white/90 dark:hover:bg-white/[0.08]"
             >
               {/* 顶部一道渐变色条，四类各一色，扫一眼就能区分 */}
               <span
@@ -134,11 +139,11 @@ function ModalitySupport() {
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <span
-                    className={`inline-flex rounded-md bg-gradient-to-br ${modality.accent} p-1.5 text-white shadow-sm`}
+                    className={`inline-flex rounded-md bg-gradient-to-br ${modality.accent} p-1 text-white shadow-sm [&>svg]:h-4 [&>svg]:w-4`}
                   >
                     {modality.icon}
                   </span>
-                  <span className="text-sm font-semibold text-slate-800 dark:text-stone-200">
+                  <span className="text-[13px] font-semibold text-slate-800 dark:text-stone-200">
                     {modality.label}
                   </span>
                 </div>
@@ -147,11 +152,11 @@ function ModalitySupport() {
                 </span>
               </div>
 
-              <p className="mt-2 text-[11px] font-medium leading-relaxed text-slate-500 dark:text-stone-400">
+              <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500 dark:text-stone-400">
                 {modality.ability}
               </p>
 
-              <div className="mt-2 flex flex-wrap gap-1">
+              <div className="mt-1.5 flex flex-wrap gap-1">
                 {formats.slice(0, MODALITY_CHIP_LIMIT).map((format) => (
                   <span
                     key={format}
@@ -262,7 +267,7 @@ function QaDocGuide() {
   ];
 
   return (
-    <div className="glass-panel space-y-3 p-4">
+    <div className="space-y-2.5 rounded-xl border border-brand-100/70 bg-white/45 p-3 dark:border-white/10 dark:bg-white/[0.04]">
       <div className="flex flex-wrap items-center gap-2">
         <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-100 dark:bg-brand-500/15 px-2.5 py-1 text-xs font-semibold text-brand-800 dark:text-brand-200">
           <MessagesSquare className="h-3.5 w-3.5" />
@@ -270,9 +275,9 @@ function QaDocGuide() {
         </span>
       </div>
 
-      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         {rules.map((rule) => (
-          <div key={rule.key} className="glass-inset flex items-start gap-2 p-3">
+          <div key={rule.key} className="glass-inset flex items-start gap-2 p-2.5">
             {rule.icon}
             <div className="space-y-1">
               <p className="text-[13px] font-medium text-slate-700 dark:text-stone-200">
@@ -292,19 +297,19 @@ function QaDocGuide() {
           <button
             type="button"
             onClick={downloadTemplate}
-            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-brand-700 transition-colors hover:bg-brand-50 dark:text-brand-300 dark:hover:bg-brand-500/15"
+            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-brand-700 transition-colors hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/40 dark:text-brand-300 dark:hover:bg-brand-500/15"
           >
             <Download className="h-3.5 w-3.5" />
             下载示例模板
           </button>
         </div>
-        <pre className="overflow-x-auto rounded-lg border border-white/60 dark:border-white/10 bg-white/70 dark:bg-white/10 p-3 text-[11px] leading-relaxed text-slate-600 dark:text-stone-300">
+        <pre className="overflow-x-auto rounded-lg border border-white/60 bg-white/70 p-2.5 text-[11px] leading-relaxed text-slate-600 dark:border-white/10 dark:bg-white/10 dark:text-stone-300">
           {QA_TEMPLATE_SAMPLE}
         </pre>
       </div>
 
       <p className="text-xs leading-relaxed text-slate-500 dark:text-stone-400">
-        导入后一组问答就是一条检索记录，问题和答案不会被拆开；不用再选切片策略。
+        导入后一组问答就是一条检索记录，问题和答案不会被拆开。
       </p>
     </div>
   );
@@ -314,10 +319,12 @@ function QaDocGuide() {
 function UploadZone({
   accept,
   hint,
+  multiple = true,
   onFiles,
 }: {
   accept: string;
   hint: string;
+  multiple?: boolean;
   onFiles: (files: FileList | null) => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -336,21 +343,21 @@ function UploadZone({
         onFiles(e.dataTransfer.files);
       }}
       onClick={() => inputRef.current?.click()}
-      className={`flex cursor-pointer flex-col items-center justify-center border-2 border-dashed p-8 transition-colors ${
+      className={`flex cursor-pointer flex-col items-center justify-center border-2 border-dashed px-10 py-28 transition-colors ${
         dragOver
           ? "border-brand-500 bg-brand-50/80 dark:bg-brand-500/15"
           : "border-brand-200 dark:border-brand-500/30 bg-white/50 dark:bg-white/10 hover:border-brand-400 dark:hover:border-brand-400/50 hover:bg-brand-50/50 dark:hover:bg-brand-500/15"
       }`}
     >
-      <UploadCloud className="mb-3 h-10 w-10 text-brand-500 dark:text-brand-400" />
-      <p className="text-sm font-medium text-slate-700 dark:text-stone-200">
+      <UploadCloud className="mb-5 h-24 w-24 text-brand-500 dark:text-brand-400" />
+      <p className="text-2xl font-medium text-slate-700 dark:text-stone-200">
         拖拽文件到此处，或点击上传
       </p>
-      <p className="mt-1.5 text-xs text-slate-400 dark:text-stone-500">{hint}</p>
+      <p className="mt-2.5 text-lg text-slate-400 dark:text-stone-500">{hint}</p>
       <input
         ref={inputRef}
         type="file"
-        multiple
+        multiple={multiple}
         accept={accept}
         className="hidden"
         onChange={(e) => onFiles(e.target.files)}
@@ -362,15 +369,19 @@ function UploadZone({
 /** 已添加的文件列表。两种上传形态共用 */
 function WizardFileList({
   files,
+  single = false,
   onRemove,
 }: {
   files: WizardFile[];
+  single?: boolean;
   onRemove: (id: string) => void;
 }) {
   if (files.length === 0) return null;
   return (
     <div className="space-y-2">
-      <p className="text-xs text-slate-500 dark:text-stone-400">已添加 {files.length} / {MAX_UPLOAD_FILES} 个文件</p>
+      <p className="text-xs text-slate-500 dark:text-stone-400">
+        {single ? "已选择 1 个文件" : `已添加 ${files.length} / ${MAX_UPLOAD_FILES} 个文件`}
+      </p>
       <div className="max-h-48 space-y-2 overflow-y-auto pr-1">
         {files.map((file) => (
           <div key={file.id} className="glass-inset flex items-center gap-3 p-2.5">
@@ -474,7 +485,15 @@ function ModeButton({
   );
 }
 
-export function StepInput({ control, setValue, mode, onModeChange }: StepInputProps) {
+export function StepInput({
+  control,
+  setValue,
+  mode,
+  onModeChange,
+  hideModeSwitch = false,
+  singleFile = false,
+  onFileSelected,
+}: StepInputProps) {
   const files = useWatch({ control, name: "files" });
   const url = useWatch({ control, name: "url" });
   const [rejectedFiles, setRejectedFiles] = useState<FileValidationError[]>([]);
@@ -501,12 +520,15 @@ export function StepInput({ control, setValue, mode, onModeChange }: StepInputPr
 
   async function handleFiles(fileList: FileList | null) {
     if (!fileList) return;
+    const incoming = Array.from(fileList);
+    // 上传即导入模式每次只处理一个文件：拖拽多个时只取第一个
+    const candidates = singleFile ? incoming.slice(0, 1) : incoming;
     const newFiles: WizardFile[] = [];
     const newErrors: FileValidationError[] = [];
     // 一次最多 MAX_UPLOAD_FILES 个：已经加满后多出来的部分不收，逐个说明原因
-    let room = Math.max(0, MAX_UPLOAD_FILES - files.length);
+    let room = Math.max(0, MAX_UPLOAD_FILES - (singleFile ? 0 : files.length));
 
-    for (const file of Array.from(fileList)) {
+    for (const file of candidates) {
       if (room === 0) {
         newErrors.push({
           fileName: file.name,
@@ -524,7 +546,9 @@ export function StepInput({ control, setValue, mode, onModeChange }: StepInputPr
     }
 
     if (newFiles.length > 0) {
-      setValue("files", [...files, ...newFiles], { shouldValidate: true });
+      const nextFiles = singleFile ? [newFiles[0]] : [...files, ...newFiles];
+      setValue("files", nextFiles, { shouldValidate: true });
+      onFileSelected?.();
     }
     if (newErrors.length > 0) {
       setRejectedFiles((prev) => [...prev, ...newErrors]);
@@ -549,41 +573,49 @@ export function StepInput({ control, setValue, mode, onModeChange }: StepInputPr
   }
 
   return (
-    <div className="space-y-6">
-      {/* 模式切换：三条上传路径，接受的文件类型与后续步骤都不一样 */}
-      <div className="flex flex-wrap gap-2">
-        <ModeButton
-          active={mode === "file"}
-          onClick={() => switchMode("file")}
-          icon={<UploadCloud className="h-4 w-4" />}
-          label="上传文件"
-        />
-        <ModeButton
-          active={mode === "qa"}
-          onClick={() => switchMode("qa")}
-          icon={<MessagesSquare className="h-4 w-4" />}
-          label="问答对文档"
-        />
-        <ModeButton
-          active={mode === "url"}
-          onClick={() => switchMode("url")}
-          icon={<Link className="h-4 w-4" />}
-          label="网页链接"
-        />
-      </div>
+    <div className="space-y-4">
+      {/* 模式切换：三条上传路径，接受的文件类型与后续步骤都不一样。
+          从「上传文件 / 问答对 / 网页」具体入口进来时锁定方式，不展示切换 */}
+      {!hideModeSwitch && (
+        <div className="flex flex-wrap gap-2">
+          <ModeButton
+            active={mode === "file"}
+            onClick={() => switchMode("file")}
+            icon={<UploadCloud className="h-4 w-4" />}
+            label="上传文件"
+          />
+          <ModeButton
+            active={mode === "qa"}
+            onClick={() => switchMode("qa")}
+            icon={<MessagesSquare className="h-4 w-4" />}
+            label="问答对文档"
+          />
+          <ModeButton
+            active={mode === "url"}
+            onClick={() => switchMode("url")}
+            icon={<Link className="h-4 w-4" />}
+            label="网页链接"
+          />
+        </div>
+      )}
 
       {mode === "file" && (
         <>
           <UploadZone
             accept={ACCEPTED_FILE_TYPES}
-            hint={`可一次混传多种类型，系统按文件类型自动选择解析方式；一次最多 ${MAX_UPLOAD_FILES} 个文件`}
+            multiple={!singleFile}
+            hint={
+              singleFile
+                ? "选择文件后立即上传并开始解析；每次仅支持 1 个文件"
+                : `可一次混传多种类型，系统按文件类型自动选择解析方式；一次最多 ${MAX_UPLOAD_FILES} 个文件`
+            }
             onFiles={handleFiles}
           />
 
           {/* 支持的模态与格式 */}
           <ModalitySupport />
 
-          <WizardFileList files={files} onRemove={removeFile} />
+          <WizardFileList files={files} single={singleFile} onRemove={removeFile} />
 
           <RejectedFileList errors={rejectedFiles} onDismiss={dismissRejected} />
         </>
@@ -593,31 +625,40 @@ export function StepInput({ control, setValue, mode, onModeChange }: StepInputPr
         <>
           <UploadZone
             accept={QA_ACCEPTED_TYPES}
-            hint={`支持 TXT / Excel / CSV；一次最多 ${MAX_UPLOAD_FILES} 个文件`}
+            multiple={!singleFile}
+            hint={
+              singleFile
+                ? "选择文件后立即上传并开始解析；每次仅支持 1 个文件"
+                : `支持 TXT / Excel / CSV；一次最多 ${MAX_UPLOAD_FILES} 个文件`
+            }
             onFiles={handleFiles}
           />
 
           {/* 模板说明放在上传区下面：先让用户看到该往哪传，再讲清楚怎么写 */}
           <QaDocGuide />
 
-          <WizardFileList files={files} onRemove={removeFile} />
+          <WizardFileList files={files} single={singleFile} onRemove={removeFile} />
 
           <RejectedFileList errors={rejectedFiles} onDismiss={dismissRejected} />
         </>
       )}
 
       {mode === "url" && (
-        <div className="glass-panel space-y-3 p-5">
-          <div className="flex items-center gap-2">
-            <Globe className="h-5 w-5 text-brand-600 dark:text-brand-300" />
-            <Label className="text-base font-medium text-slate-700 dark:text-stone-200">网页链接</Label>
+        <div className="space-y-4">
+          <div className="space-y-2.5 rounded-xl border border-brand-100/70 bg-white/45 p-4 dark:border-white/10 dark:bg-white/[0.04]">
+            <div className="flex items-center gap-2">
+              <Globe className="h-4 w-4 text-brand-600 dark:text-brand-300" />
+              <Label className="text-sm font-medium text-slate-700 dark:text-stone-200">
+                网页链接
+              </Label>
+            </div>
+            <Input
+              placeholder="https://example.com 或 https://example.com/news/"
+              value={url}
+              onChange={(e) => setValue("url", e.target.value, { shouldValidate: true })}
+              className="h-10 text-sm"
+            />
           </div>
-          <Input
-            placeholder="https://example.com 或 https://example.com/news/"
-            value={url}
-            onChange={(e) => setValue("url", e.target.value, { shouldValidate: true })}
-            className="h-10 text-sm"
-          />
           <UrlConfig control={control} setValue={setValue} />
         </div>
       )}

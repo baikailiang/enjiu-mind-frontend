@@ -409,7 +409,7 @@ export function nodeMeta(type: string): NodeTypeMeta {
 
 /** LLM 支持的 provider（与后端 llm.py 的 VENDOR_DEFAULT_BASES 一致） */
 export const LLM_PROVIDERS: { value: string; label: string }[] = [
-  { value: "qwen", label: "通义千问 Qwen" },
+  { value: "qwen", label: "阿里百炼" },
   { value: "zhipu", label: "智谱 GLM" },
   { value: "deepseek", label: "DeepSeek" },
   { value: "moonshot", label: "Moonshot Kimi" },

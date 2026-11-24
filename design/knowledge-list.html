@@ -1,0 +1,732 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>知识库 · 恩久智脑</title>
+<style>
+  :root{
+    --board:#E8EAE3;
+    --sheet:#FBFAF5;
+    --ink:#17211D;
+    --soft:#5E6A63;
+    --rule:#D3D8CE;
+    --rule-strong:#B9C0B5;
+    --seal:#B23A2B;
+    --seal-dark:#8E2C1F;
+    --wash:#F1F1E8;
+    --serif:"Noto Serif SC","Songti SC","STSong","SimSun",serif;
+    --sans:"Inter","Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;
+    --mono:"IBM Plex Mono","JetBrains Mono",ui-monospace,Consolas,monospace;
+    --rail:248px;
+  }
+
+  *,*::before,*::after{box-sizing:border-box}
+  html,body{margin:0}
+  body{
+    background:var(--board);
+    color:var(--ink);
+    font-family:var(--sans);
+    font-size:14px;
+    line-height:1.5;
+    -webkit-font-smoothing:antialiased;
+    -moz-osx-font-smoothing:grayscale;
+  }
+  button{font:inherit;color:inherit}
+  /* .card 自己声明了 display:flex，会盖过 [hidden] 的 UA 样式，这里显式兜住 */
+  [hidden]{display:none!important}
+  :focus-visible{outline:2px solid var(--seal);outline-offset:2px}
+
+  .app{
+    display:grid;
+    grid-template-columns:var(--rail) minmax(0,1fr);
+    min-height:100vh;
+  }
+
+  /* ── 分类栏 ─────────────────────────────────────────────── */
+  .rail{
+    position:sticky;
+    top:0;
+    height:100vh;
+    display:flex;
+    flex-direction:column;
+    gap:30px;
+    padding:26px 16px 18px;
+    border-right:1px solid var(--rule);
+  }
+  .brand{display:flex;align-items:center;gap:11px;padding:0 6px}
+  .brand-mark{
+    width:27px;height:27px;flex:none;
+    display:grid;place-items:center;
+    background:var(--seal);color:#fff;
+    font-family:var(--serif);font-size:14px;font-weight:600;
+    border-radius:2px;
+  }
+  .brand-text{display:flex;flex-direction:column;gap:2px;min-width:0}
+  .brand-name{font-size:13.5px;font-weight:600;letter-spacing:.02em}
+
+  .rail-block{display:flex;flex-direction:column;gap:6px;min-height:0}
+  .rail-head{
+    display:flex;align-items:center;justify-content:space-between;
+    padding:0 6px 6px 12px;
+  }
+  .rail-label{
+    font-family:var(--mono);font-size:9.5px;letter-spacing:.16em;
+    color:var(--soft);
+  }
+  .rail-add{
+    width:22px;height:22px;display:grid;place-items:center;
+    background:none;border:1px solid transparent;border-radius:2px;
+    color:var(--soft);cursor:pointer;
+    transition:color .15s ease,border-color .15s ease;
+  }
+  .rail-add:hover{color:var(--seal);border-color:var(--rule-strong)}
+  .rail-add svg{width:12px;height:12px}
+
+  .cats{display:flex;flex-direction:column;overflow-y:auto}
+  .cat{
+    display:flex;align-items:center;
+    padding:7px 10px 7px 10px;
+    border:0;border-left:2px solid transparent;
+    background:none;text-align:left;cursor:pointer;
+    color:var(--soft);font-size:13px;
+    border-radius:0 2px 2px 0;
+    transition:background-color .15s ease,color .15s ease;
+  }
+  .cat:hover{background:var(--wash);color:var(--ink)}
+  .cat[aria-pressed="true"]{
+    background:var(--wash);
+    border-left-color:var(--seal);
+    color:var(--ink);font-weight:600;
+  }
+  .cat-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .cat-count{
+    margin-left:auto;padding-left:10px;
+    font-family:var(--mono);font-size:10px;font-weight:400;
+    color:var(--soft);
+  }
+
+  .rail-foot{
+    margin-top:auto;
+    display:flex;flex-direction:column;gap:5px;
+    padding:14px 6px 0 12px;
+    border-top:1px solid var(--rule);
+    font-family:var(--mono);font-size:9.5px;letter-spacing:.06em;
+    color:var(--soft);
+  }
+
+  /* ── 纸面 ───────────────────────────────────────────────── */
+  .sheet{background:var(--sheet);padding:0 40px}
+  .wrap{max-width:1240px;margin:0 auto;padding-bottom:56px}
+
+  .topbar{
+    display:flex;align-items:center;gap:24px;
+    min-height:64px;
+    border-bottom:1px solid var(--rule);
+  }
+  .crumbs{
+    font-family:var(--mono);font-size:10px;letter-spacing:.08em;
+    color:var(--soft);white-space:nowrap;
+  }
+  .crumbs b{font-weight:500;color:var(--ink)}
+  .top-actions{margin-left:auto;display:flex;align-items:center;gap:22px;min-width:0}
+
+  .search{
+    display:flex;align-items:center;gap:8px;
+    width:232px;
+    padding:5px 0;
+    border-bottom:1px solid var(--rule-strong);
+    transition:border-color .15s ease;
+  }
+  .search:focus-within{border-color:var(--seal)}
+  .search svg{width:13px;height:13px;flex:none;stroke:var(--soft);fill:none;stroke-width:1.6}
+  .search input{
+    width:100%;border:0;background:none;outline:none;
+    color:var(--ink);font-family:var(--sans);font-size:12.5px;
+  }
+  .search input::placeholder{color:var(--soft)}
+  .sr-only{
+    position:absolute;width:1px;height:1px;padding:0;margin:-1px;
+    overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0;
+  }
+
+  .btn-primary{
+    display:inline-flex;align-items:center;gap:7px;
+    height:33px;padding:0 14px;
+    background:var(--seal);color:#fff;border:0;border-radius:2px;
+    font-size:12.5px;font-weight:500;letter-spacing:.01em;
+    cursor:pointer;white-space:nowrap;
+    transition:background-color .15s ease;
+  }
+  .btn-primary:hover{background:var(--seal-dark)}
+  .btn-primary svg{width:12px;height:12px;stroke:currentColor;stroke-width:2;fill:none}
+
+  /* ── 标题区 ─────────────────────────────────────────────── */
+  .hero{padding:42px 0 0}
+  .hero-row{display:flex;align-items:flex-end;justify-content:space-between;gap:24px}
+  h1{
+    margin:0;
+    font-family:var(--serif);
+    font-size:clamp(32px,3.2vw,44px);
+    font-weight:600;
+    line-height:1;
+    letter-spacing:.01em;
+  }
+  .hero-count{
+    font-family:var(--mono);font-size:11px;font-weight:400;
+    color:var(--seal);letter-spacing:.08em;
+    vertical-align:super;
+    margin-left:10px;
+  }
+
+  .metrics{
+    display:flex;flex-wrap:wrap;gap:14px 44px;
+    margin:24px 0 0;padding:13px 0 15px;
+    border-top:1px solid var(--rule);
+    border-bottom:1px solid var(--rule);
+  }
+  .metric{display:flex;align-items:baseline;gap:9px}
+  .metric dt{
+    font-family:var(--mono);font-size:9.5px;letter-spacing:.14em;
+    color:var(--soft);
+  }
+  .metric dd{
+    margin:0;
+    font-family:var(--mono);font-size:13.5px;font-weight:500;
+    color:var(--ink);
+    font-variant-numeric:tabular-nums;
+  }
+
+  /* ── 工具条 ─────────────────────────────────────────────── */
+  .toolbar{
+    display:flex;align-items:center;justify-content:space-between;gap:16px;
+    padding:13px 0;
+  }
+  .result{
+    font-family:var(--mono);font-size:10px;letter-spacing:.08em;
+    color:var(--soft);
+    font-variant-numeric:tabular-nums;
+  }
+  .views{display:flex;gap:3px}
+  .view-btn{
+    width:27px;height:25px;display:grid;place-items:center;
+    background:none;border:1px solid transparent;border-radius:2px;
+    color:var(--soft);cursor:pointer;
+    transition:color .15s ease,border-color .15s ease;
+  }
+  .view-btn:hover{color:var(--ink)}
+  .view-btn[aria-pressed="true"]{color:var(--ink);border-color:var(--rule-strong)}
+  .view-btn svg{width:13px;height:13px;stroke:currentColor;stroke-width:1.5;fill:none}
+
+  /* ── 索引网格 ───────────────────────────────────────────── */
+  /* 发丝线靠相邻单元格的 1px 边框叠合而成（负外边距抵消），
+     这样任意数量的条目都不会在网格边缘留下"半张纸" */
+  .grid{
+    display:grid;
+    grid-template-columns:repeat(3,minmax(0,1fr));
+    padding-top:1px;
+  }
+  .card{
+    position:relative;
+    display:flex;flex-direction:column;
+    min-height:192px;
+    padding:20px 22px 16px;
+    border:1px solid var(--rule);
+    margin:-1px 0 0 -1px;
+    background:var(--sheet);
+    transition:background-color .16s ease,box-shadow .16s ease;
+  }
+  .card-link{position:absolute;inset:0;z-index:0;border-radius:1px}
+  .card-link:focus-visible{outline-offset:-2px}
+  .card-top,.card-title,.card-desc,.card-foot{position:relative;z-index:1;pointer-events:none}
+  .more{position:relative;z-index:2;pointer-events:auto}
+  .card:hover{background:var(--wash);box-shadow:inset 0 2px 0 var(--seal)}
+  .card:focus-within{box-shadow:inset 0 2px 0 var(--seal)}
+
+  .card-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+  .glyph{
+    width:33px;height:33px;flex:none;
+    display:grid;place-items:center;
+    border:1px solid var(--rule-strong);border-radius:2px;
+    font-family:var(--serif);font-size:15.5px;font-weight:600;
+    color:var(--ink);
+    transition:border-color .16s ease,color .16s ease;
+  }
+  .card:hover .glyph,.card:focus-within .glyph{border-color:var(--seal);color:var(--seal)}
+
+  .more{
+    width:24px;height:24px;flex:none;
+    display:grid;place-items:center;
+    background:none;border:0;border-radius:2px;
+    color:var(--soft);cursor:pointer;
+    opacity:0;
+    transition:opacity .16s ease,color .15s ease,background-color .15s ease;
+  }
+  .card:hover .more,.card:focus-within .more,.more:focus-visible{opacity:1}
+  .more:hover{color:var(--ink);background:var(--board)}
+  .more svg{width:14px;height:14px;fill:currentColor}
+
+  .card-title{
+    margin:17px 0 0;
+    font-family:var(--serif);
+    font-size:18px;font-weight:600;line-height:1.4;
+    letter-spacing:.01em;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  }
+  .card-desc{
+    margin:5px 0 0;
+    font-size:12px;line-height:1.6;
+    color:var(--soft);
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  }
+  .card-foot{
+    margin-top:auto;
+    padding-top:18px;
+    display:flex;align-items:center;gap:7px;
+    font-family:var(--mono);font-size:10px;letter-spacing:.04em;
+    color:var(--soft);
+    font-variant-numeric:tabular-nums;
+  }
+  .card-cat{color:var(--ink)}
+  .sep{color:var(--rule-strong)}
+  .card-date{margin-left:auto}
+
+  .card--new{
+    display:flex;align-items:center;justify-content:center;gap:10px;
+    border:1px solid var(--rule);
+    margin:-1px 0 0 -1px;
+    background:transparent;
+    color:var(--soft);
+    font-size:13px;
+    cursor:pointer;
+    transition:background-color .16s ease,color .16s ease;
+  }
+  .card--new:hover{background:var(--wash);color:var(--seal)}
+  .card--new .plus{
+    width:26px;height:26px;display:grid;place-items:center;
+    border:1px solid currentColor;border-radius:2px;
+  }
+  .card--new svg{width:12px;height:12px;stroke:currentColor;stroke-width:1.5;fill:none}
+
+  .empty{
+    grid-column:1/-1;
+    display:none;
+    padding:60px 20px;
+    border:1px solid var(--rule);
+    margin:-1px 0 0 -1px;
+    text-align:center;
+    color:var(--soft);
+    font-size:12.5px;
+  }
+  .empty button{
+    margin-left:10px;padding:0;border:0;background:none;
+    color:var(--seal);font-size:12.5px;cursor:pointer;
+    border-bottom:1px solid currentColor;
+    line-height:1.2;
+  }
+  .grid.is-empty .empty{display:block}
+  .grid.is-empty .card,.grid.is-empty .card--new{display:none}
+
+  /* ── 列表视图：同一套网格线，改为横向索引 ─────────────── */
+  .grid.is-list{grid-template-columns:minmax(0,1fr)}
+  .grid.is-list .card{
+    display:grid;
+    grid-template-columns:36px minmax(0,1.5fr) minmax(0,1.1fr) auto 26px;
+    grid-template-areas:"glyph title desc foot more";
+    align-items:center;
+    column-gap:18px;
+    min-height:0;
+    padding:13px 18px;
+  }
+  .grid.is-list .card-top{display:contents}
+  .grid.is-list .glyph{grid-area:glyph;width:29px;height:29px;font-size:14px}
+  .grid.is-list .more{grid-area:more;opacity:1;justify-self:end}
+  .grid.is-list .card-title{grid-area:title;margin:0;font-size:15.5px;white-space:nowrap}
+  .grid.is-list .card-desc{grid-area:desc;margin:0;font-size:11.5px}
+  .grid.is-list .card-foot{grid-area:foot;margin:0;padding:0;gap:8px;white-space:nowrap}
+  .grid.is-list .card-date{margin-left:0}
+  .grid.is-list .card-date::before{content:"·";margin-right:8px;color:var(--rule-strong)}
+  .grid.is-list .card:hover{box-shadow:inset 2px 0 0 var(--seal)}
+  .grid.is-list .card--new{
+    grid-column:1/-1;
+    min-height:52px;
+    justify-content:flex-start;
+    padding-left:18px;
+  }
+
+  /* ── 入场：一次编排好的落下，别无谓动效 ───────────────── */
+  .card,.card--new{animation:rise .42s cubic-bezier(.22,.61,.36,1) both}
+  .card:nth-child(1),.card--new:nth-child(1){animation-delay:0ms}
+  .card:nth-child(2),.card--new:nth-child(2){animation-delay:40ms}
+  .card:nth-child(3){animation-delay:80ms}
+  .card:nth-child(4){animation-delay:120ms}
+  .card:nth-child(5){animation-delay:160ms}
+  .card:nth-child(6){animation-delay:200ms}
+  .card:nth-child(7){animation-delay:240ms}
+  .card:nth-child(8){animation-delay:280ms}
+  .card--new{animation-delay:320ms}
+  @keyframes rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+
+  @media (hover:none){
+    .more{opacity:1}
+  }
+
+  @media (prefers-reduced-motion:reduce){
+    *,*::before,*::after{animation:none!important;transition:none!important}
+  }
+
+  /* ── 响应式 ─────────────────────────────────────────────── */
+  @media (max-width:1180px){
+    :root{--rail:220px}
+    .sheet{padding:0 28px}
+    .grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .grid.is-list{grid-template-columns:minmax(0,1fr)}
+  }
+  @media (max-width:900px){
+    .app{grid-template-columns:minmax(0,1fr)}
+    .rail{
+      position:static;height:auto;
+      gap:16px;padding:16px 20px 0;
+      border-right:0;border-bottom:1px solid var(--rule);
+    }
+    .brand-sub{display:none}
+    .rail-head{padding-bottom:8px}
+    .cats{
+      flex-direction:row;gap:2px;overflow-x:auto;padding-bottom:10px;
+      scrollbar-width:none;
+      -webkit-mask-image:linear-gradient(to right,#000 calc(100% - 26px),transparent);
+      mask-image:linear-gradient(to right,#000 calc(100% - 26px),transparent);
+    }
+    .cats::-webkit-scrollbar{display:none}
+    .cat{
+      border-left:0;border-bottom:2px solid transparent;
+      padding:6px 10px;border-radius:2px 2px 0 0;white-space:nowrap;
+    }
+    .cat[aria-pressed="true"]{border-left-color:transparent;border-bottom-color:var(--seal)}
+    .rail-foot{display:none}
+    .more{opacity:1}
+    .sheet{padding:0 20px}
+    .topbar{min-height:58px}
+    .crumbs{display:none}
+    .top-actions{margin-left:0;width:100%;justify-content:space-between}
+    .hero{padding-top:30px}
+    .grid.is-list .card{grid-template-columns:32px minmax(0,1fr) auto 24px;grid-template-areas:"glyph title foot more" "glyph desc foot more";row-gap:2px}
+    .grid.is-list .card-desc{grid-area:desc}
+  }
+  @media (max-width:640px){
+    .sheet{padding:0 16px}
+    .search{width:auto;flex:1}
+    .btn-primary{padding:0 12px}
+    .hero-row{align-items:flex-start;flex-direction:column;gap:10px}
+    .hero-note{padding-bottom:0}
+    .metrics{gap:12px 28px}
+    .grid{grid-template-columns:minmax(0,1fr)}
+    .card{min-height:0;padding:18px 18px 14px}
+    .card-title{margin-top:14px;font-size:17px}
+    .card-foot{padding-top:14px}
+    .grid.is-list .card{
+      grid-template-columns:30px minmax(0,1fr) 24px;
+      grid-template-areas:"glyph title more" "glyph desc more" "glyph foot more";
+      column-gap:12px;
+    }
+    .grid.is-list .card-foot{grid-area:foot;padding-top:3px}
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <aside class="rail">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">恩</span>
+      <span class="brand-text">
+        <span class="brand-name">恩久智脑</span>
+      </span>
+    </div>
+
+    <div class="rail-block">
+      <div class="rail-head">
+        <span class="rail-label">分类</span>
+        <button type="button" class="rail-add" aria-label="新建分类" title="新建分类">
+          <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="currentColor" stroke-width="1.2"/></svg>
+        </button>
+      </div>
+      <nav class="cats" aria-label="知识库分类">
+        <button type="button" class="cat" data-cat="all" aria-pressed="true">
+          <span class="cat-name">全部</span><span class="cat-count">8</span>
+        </button>
+        <button type="button" class="cat" data-cat="教务" aria-pressed="false">
+          <span class="cat-name">教务</span><span class="cat-count">1</span>
+        </button>
+        <button type="button" class="cat" data-cat="科研" aria-pressed="false">
+          <span class="cat-name">科研</span><span class="cat-count">1</span>
+        </button>
+        <button type="button" class="cat" data-cat="招生" aria-pressed="false">
+          <span class="cat-name">招生</span><span class="cat-count">1</span>
+        </button>
+        <button type="button" class="cat" data-cat="信息化" aria-pressed="false">
+          <span class="cat-name">信息化</span><span class="cat-count">1</span>
+        </button>
+        <button type="button" class="cat" data-cat="人事" aria-pressed="false">
+          <span class="cat-name">人事</span><span class="cat-count">1</span>
+        </button>
+        <button type="button" class="cat" data-cat="实验室" aria-pressed="false">
+          <span class="cat-name">实验室</span><span class="cat-count">1</span>
+        </button>
+        <button type="button" class="cat" data-cat="图书馆" aria-pressed="false">
+          <span class="cat-name">图书馆</span><span class="cat-count">1</span>
+        </button>
+        <button type="button" class="cat" data-cat="客服" aria-pressed="false">
+          <span class="cat-name">客服</span><span class="cat-count">1</span>
+        </button>
+      </nav>
+    </div>
+
+    <div class="rail-foot">
+      <span>4.8 GB 已用</span>
+    </div>
+  </aside>
+
+  <main class="sheet">
+    <div class="wrap">
+
+      <header class="topbar">
+        <nav class="crumbs" aria-label="位置">知识中心&nbsp;&nbsp;/&nbsp;&nbsp;<b>知识库</b></nav>
+        <div class="top-actions">
+          <label class="search">
+            <span class="sr-only">搜索知识库</span>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.4"/><path d="M10.4 10.4 14 14"/></svg>
+            <input id="q" type="search" placeholder="搜索知识库" autocomplete="off">
+          </label>
+          <button type="button" class="btn-primary">
+            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10"/></svg>
+            新建知识库
+          </button>
+        </div>
+      </header>
+
+      <section class="hero">
+        <div class="hero-row">
+          <h1>知识库<span class="hero-count">08</span></h1>
+        </div>
+        <dl class="metrics">
+          <div class="metric"><dt>文档</dt><dd>207</dd></div>
+          <div class="metric"><dt>分类</dt><dd>07</dd></div>
+          <div class="metric"><dt>最近更新</dt><dd>20 小时前</dd></div>
+        </dl>
+      </section>
+
+      <div class="toolbar">
+        <span class="result" id="result" aria-live="polite">8 个知识库</span>
+        <div class="views" role="group" aria-label="切换视图">
+          <button type="button" class="view-btn" data-view="grid" aria-pressed="true" aria-label="网格视图" title="网格视图">
+            <svg viewBox="0 0 13 13" aria-hidden="true"><rect x="1" y="1" width="4.2" height="4.2"/><rect x="7.8" y="1" width="4.2" height="4.2"/><rect x="1" y="7.8" width="4.2" height="4.2"/><rect x="7.8" y="7.8" width="4.2" height="4.2"/></svg>
+          </button>
+          <button type="button" class="view-btn" data-view="list" aria-pressed="false" aria-label="列表视图" title="列表视图">
+            <svg viewBox="0 0 13 13" aria-hidden="true"><path d="M1 3h11M1 6.5h11M1 10h11"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <section class="grid" id="grid" aria-label="知识库">
+
+        <article class="card" data-cat="教务" data-name="教务规章与学籍管理" data-desc="学籍异动、考试安排、毕业审核">
+          <a class="card-link" href="#" aria-label="打开知识库 教务规章与学籍管理"></a>
+          <div class="card-top">
+            <span class="glyph" aria-hidden="true">教</span>
+            <button type="button" class="more" aria-label="教务规章与学籍管理的操作">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3" cy="8" r="1.1"/><circle cx="8" cy="8" r="1.1"/><circle cx="13" cy="8" r="1.1"/></svg>
+            </button>
+          </div>
+          <h2 class="card-title">教务规章与学籍管理</h2>
+          <p class="card-desc">学籍异动、考试安排、毕业审核</p>
+          <div class="card-foot">
+            <span class="card-cat">教务</span><span class="sep" aria-hidden="true">·</span><span>42 份</span>
+            <span class="card-date">2026.11.04</span>
+          </div>
+        </article>
+
+        <article class="card" data-cat="科研" data-name="科研项目申报指南" data-desc="申报指南、模板与评审要点">
+          <a class="card-link" href="#" aria-label="打开知识库 科研项目申报指南"></a>
+          <div class="card-top">
+            <span class="glyph" aria-hidden="true">科</span>
+            <button type="button" class="more" aria-label="科研项目申报指南的操作">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3" cy="8" r="1.1"/><circle cx="8" cy="8" r="1.1"/><circle cx="13" cy="8" r="1.1"/></svg>
+            </button>
+          </div>
+          <h2 class="card-title">科研项目申报指南</h2>
+          <p class="card-desc">申报指南、模板与评审要点</p>
+          <div class="card-foot">
+            <span class="card-cat">科研</span><span class="sep" aria-hidden="true">·</span><span>28 份</span>
+            <span class="card-date">2026.11.03</span>
+          </div>
+        </article>
+
+        <article class="card" data-cat="招生" data-name="招生咨询问答" data-desc="分数线、专业目录与录取规则">
+          <a class="card-link" href="#" aria-label="打开知识库 招生咨询问答"></a>
+          <div class="card-top">
+            <span class="glyph" aria-hidden="true">招</span>
+            <button type="button" class="more" aria-label="招生咨询问答的操作">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3" cy="8" r="1.1"/><circle cx="8" cy="8" r="1.1"/><circle cx="13" cy="8" r="1.1"/></svg>
+            </button>
+          </div>
+          <h2 class="card-title">招生咨询问答</h2>
+          <p class="card-desc">分数线、专业目录与录取规则</p>
+          <div class="card-foot">
+            <span class="card-cat">招生</span><span class="sep" aria-hidden="true">·</span><span>64 份</span>
+            <span class="card-date">2026.11.02</span>
+          </div>
+        </article>
+
+        <article class="card" data-cat="信息化" data-name="校园网络运维手册" data-desc="故障排查、账号与权限管理">
+          <a class="card-link" href="#" aria-label="打开知识库 校园网络运维手册"></a>
+          <div class="card-top">
+            <span class="glyph" aria-hidden="true">网</span>
+            <button type="button" class="more" aria-label="校园网络运维手册的操作">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3" cy="8" r="1.1"/><circle cx="8" cy="8" r="1.1"/><circle cx="13" cy="8" r="1.1"/></svg>
+            </button>
+          </div>
+          <h2 class="card-title">校园网络运维手册</h2>
+          <p class="card-desc">故障排查、账号与权限管理</p>
+          <div class="card-foot">
+            <span class="card-cat">信息化</span><span class="sep" aria-hidden="true">·</span><span>17 份</span>
+            <span class="card-date">2026.10.30</span>
+          </div>
+        </article>
+
+        <article class="card" data-cat="人事" data-name="人事制度汇编" data-desc="聘用、考核与职称评审">
+          <a class="card-link" href="#" aria-label="打开知识库 人事制度汇编"></a>
+          <div class="card-top">
+            <span class="glyph" aria-hidden="true">人</span>
+            <button type="button" class="more" aria-label="人事制度汇编的操作">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3" cy="8" r="1.1"/><circle cx="8" cy="8" r="1.1"/><circle cx="13" cy="8" r="1.1"/></svg>
+            </button>
+          </div>
+          <h2 class="card-title">人事制度汇编</h2>
+          <p class="card-desc">聘用、考核与职称评审</p>
+          <div class="card-foot">
+            <span class="card-cat">人事</span><span class="sep" aria-hidden="true">·</span><span>35 份</span>
+            <span class="card-date">2026.10.28</span>
+          </div>
+        </article>
+
+        <article class="card" data-cat="实验室" data-name="实验室安全规范" data-desc="危化品、设备与应急流程">
+          <a class="card-link" href="#" aria-label="打开知识库 实验室安全规范"></a>
+          <div class="card-top">
+            <span class="glyph" aria-hidden="true">实</span>
+            <button type="button" class="more" aria-label="实验室安全规范的操作">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3" cy="8" r="1.1"/><circle cx="8" cy="8" r="1.1"/><circle cx="13" cy="8" r="1.1"/></svg>
+            </button>
+          </div>
+          <h2 class="card-title">实验室安全规范</h2>
+          <p class="card-desc">危化品、设备与应急流程</p>
+          <div class="card-foot">
+            <span class="card-cat">实验室</span><span class="sep" aria-hidden="true">·</span><span>12 份</span>
+            <span class="card-date">2026.10.26</span>
+          </div>
+        </article>
+
+        <article class="card" data-cat="图书馆" data-name="图书馆资源检索" data-desc="数据库、文献传递与查收查引">
+          <a class="card-link" href="#" aria-label="打开知识库 图书馆资源检索"></a>
+          <div class="card-top">
+            <span class="glyph" aria-hidden="true">图</span>
+            <button type="button" class="more" aria-label="图书馆资源检索的操作">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3" cy="8" r="1.1"/><circle cx="8" cy="8" r="1.1"/><circle cx="13" cy="8" r="1.1"/></svg>
+            </button>
+          </div>
+          <h2 class="card-title">图书馆资源检索</h2>
+          <p class="card-desc">数据库、文献传递与查收查引</p>
+          <div class="card-foot">
+            <span class="card-cat">图书馆</span><span class="sep" aria-hidden="true">·</span><span>9 份</span>
+            <span class="card-date">2026.10.21</span>
+          </div>
+        </article>
+
+        <article class="card" data-cat="客服" data-name="硬件客服知识库" data-desc="设备报修与常见问题">
+          <a class="card-link" href="#" aria-label="打开知识库 硬件客服知识库"></a>
+          <div class="card-top">
+            <span class="glyph" aria-hidden="true">硬</span>
+            <button type="button" class="more" aria-label="硬件客服知识库的操作">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3" cy="8" r="1.1"/><circle cx="8" cy="8" r="1.1"/><circle cx="13" cy="8" r="1.1"/></svg>
+            </button>
+          </div>
+          <h2 class="card-title">硬件客服知识库</h2>
+          <p class="card-desc">设备报修与常见问题</p>
+          <div class="card-foot">
+            <span class="card-cat">客服</span><span class="sep" aria-hidden="true">·</span><span>0 份</span>
+            <span class="card-date">2026.10.19</span>
+          </div>
+        </article>
+
+        <button type="button" class="card--new">
+          <span class="plus" aria-hidden="true"><svg viewBox="0 0 10 10"><path d="M5 1v8M1 5h8"/></svg></span>
+          新建知识库
+        </button>
+
+        <div class="empty">
+          没有匹配的知识库<button type="button" id="clear">清除筛选</button>
+        </div>
+      </section>
+
+    </div>
+  </main>
+</div>
+
+<script>
+  const grid = document.getElementById('grid');
+  const cards = Array.from(grid.querySelectorAll('.card'));
+  const cats = Array.from(document.querySelectorAll('.cat'));
+  const input = document.getElementById('q');
+  const result = document.getElementById('result');
+  const clear = document.getElementById('clear');
+  let cat = 'all';
+  let q = '';
+
+  function apply() {
+    let shown = 0;
+    cards.forEach((card) => {
+      const okCat = cat === 'all' || card.dataset.cat === cat;
+      const hay = (card.dataset.name + card.dataset.desc).toLowerCase();
+      const okQ = !q || hay.includes(q);
+      const visible = okCat && okQ;
+      card.hidden = !visible;
+      if (visible) shown += 1;
+    });
+    result.textContent = shown + ' 个知识库';
+    grid.classList.toggle('is-empty', shown === 0);
+  }
+
+  cats.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      cat = btn.dataset.cat;
+      cats.forEach((c) => c.setAttribute('aria-pressed', String(c === btn)));
+      apply();
+    });
+  });
+
+  input.addEventListener('input', () => {
+    q = input.value.trim().toLowerCase();
+    apply();
+  });
+
+  clear.addEventListener('click', () => {
+    cat = 'all';
+    q = '';
+    input.value = '';
+    cats.forEach((c) => c.setAttribute('aria-pressed', String(c.dataset.cat === 'all')));
+    apply();
+    input.focus();
+  });
+
+  document.querySelectorAll('.view-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const isList = btn.dataset.view === 'list';
+      grid.classList.toggle('is-list', isList);
+      document.querySelectorAll('.view-btn').forEach((b) =>
+        b.setAttribute('aria-pressed', String(b === btn))
+      );
+    });
+  });
+</script>
+</body>
+</html>

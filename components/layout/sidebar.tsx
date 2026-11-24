@@ -4,17 +4,14 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   ArrowLeft,
-  Bot,
   BookOpen,
+  Bot,
   ChevronLeft,
   ChevronRight,
   Cpu,
   LayoutDashboard,
-  LayoutGrid,
-  LogOut,
-  MessagesSquare,
-  Settings,
-  User,
+  MessageSquare,
+  ShieldCheck,
   Workflow,
   Wrench,
 } from "lucide-react";
@@ -23,10 +20,19 @@ import Image from "next/image";
 import { cn } from "@/lib/utils";
 import { clearAuth, type AuthUser } from "@/lib/auth";
 import { useRouter } from "next/navigation";
-import { SidebarThemeToggle } from "@/components/theme/theme-toggle";
+import { AccountMenu } from "@/components/layout/account-menu";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { cachedOrgContext, loadOrgContext } from "@/lib/org-context";
 import { SETTINGS_SECTIONS, sectionVisibleFor, settingsHref } from "@/lib/settings-sections";
-import { getCurrentUser } from "@/lib/api";
+import { getCurrentUser, securityApprovalEventsUrl } from "@/lib/api";
+import { authToken } from "@/lib/api";
+import { streamSSE } from "@/components/workflow/sse";
+import { toast } from "sonner";
 import { APP_NAME } from "@/lib/brand";
 
 interface NavItem {
@@ -36,80 +42,85 @@ interface NavItem {
 }
 
 interface NavGroup {
-  title: string;
+  /** 分组标题；留空时该组不渲染标题（工作台就是这样，单项分组加标题只是噪音） */
+  title?: string;
   items: NavItem[];
 }
 
+/**
+ * 导航分组：3 段而不是 5 段。
+ *
+ * 原来「概览 / 知识中心 / 模型中心 / 管理」四个组各只有一项，分组标题比内容还占地方，
+ * 视觉节奏被切得很碎。改成：工作台独立（无标题）→ AI 应用 → 资源。
+ * 「系统设置」不属于业务导航，管理员从底部账号菜单进入。
+ */
+const NAV_ICON = "h-[18px] w-[18px]";
+
 const navGroups: NavGroup[] = [
   {
-    title: "概览",
     items: [
       {
         label: "工作台",
         href: "/dashboard",
-        icon: <LayoutDashboard className="h-5 w-5" />,
+        icon: <LayoutDashboard className={NAV_ICON} />,
       },
     ],
   },
   {
-    title: "AI 工作台",
+    // 聊天是「描述目标 → 自动规划执行」的 AI 应用，和固定编排的工作流同类，
+    // 放在工作台之下会让人误以为它只是工作台的一个子视图
+    title: "AI 应用",
     items: [
       {
-        label: "知识库问答",
-        href: "/rag-chat",
-        icon: <MessagesSquare className="h-5 w-5" />,
+        label: "聊天",
+        href: "/tasks",
+        icon: <MessageSquare className={NAV_ICON} />,
       },
       {
-        label: "数字员工",
+        label: "智能体",
         href: "/agents",
-        icon: <Bot className="h-5 w-5" />,
+        icon: <Bot className={NAV_ICON} />,
       },
       {
         label: "工作流",
         href: "/workflows",
-        icon: <Workflow className="h-5 w-5" />,
-      },
-      {
-        label: "智能体",
-        href: "/apps",
-        icon: <LayoutGrid className="h-5 w-5" />,
+        icon: <Workflow className={NAV_ICON} />,
       },
       {
         label: "技能",
         href: "/skills",
-        icon: <Wrench className="h-5 w-5" />,
+        icon: <Wrench className={NAV_ICON} />,
       },
     ],
   },
   {
-    title: "知识中心",
+    // 知识库与模型都是「可被别处引用的资源」，合成一组，
+    // 不再各自占一个只有一项的分组
+    title: "资源",
     items: [
       {
         label: "知识库",
         href: "/knowledge",
-        icon: <BookOpen className="h-5 w-5" />,
+        icon: <BookOpen className={NAV_ICON} />,
       },
-    ],
-  },
-  {
-    // 模型服务于整个平台（智能体、摘要、检索问答都用），不挂在知识中心底下，
-    // 否则会让人以为不建知识库就用不上
-    title: "模型中心",
-    items: [
+      // 模型服务于整个平台（智能体、摘要、检索问答都用），不挂在知识库底下，
+      // 否则会让人以为不建知识库就用不上
       {
         label: "模型",
         href: "/models",
-        icon: <Cpu className="h-5 w-5" />,
+        icon: <Cpu className={NAV_ICON} />,
       },
     ],
   },
   {
-    title: "管理",
+    // 安全是跨 AI 应用与资源的横向能力：总览、审批、审计放在同一个入口，
+    // 避免在聊天/任务/设置里各做一套。
+    title: "安全",
     items: [
       {
-        label: "系统设置",
-        href: "/settings",
-        icon: <Settings className="h-5 w-5" />,
+        label: "安全中心",
+        href: "/security",
+        icon: <ShieldCheck className={NAV_ICON} />,
       },
     ],
   },
@@ -121,7 +132,7 @@ const navGroups: NavGroup[] = [
  * **两种形态**：桌面（≥ lg）是常驻的静态栏，窄屏是滑入滑出的抽屉 ——
  * 抽屉的开关状态由外层的 `AppShell` 持有（遮罩、顶栏、这里三处都要读它）。
  *
- * **进入 `/settings` 之后侧边栏会整体换成设置菜单**（外观 / 用户 / 组织 / 角色 / 审计），
+ * **进入 `/settings` 之后侧边栏会整体换成设置菜单**（成员 / 组织 / 角色 / 审计），
  * 而不是在主菜单之外再塞一列页内导航 —— 后者会让「设置」看起来像另一个产品，
  * 也把内容区挤窄。菜单项定义在 `lib/settings-sections.ts`，与路由同源。
  *
@@ -140,6 +151,23 @@ export function Sidebar({
   const pathname = usePathname();
   const router = useRouter();
   const [collapsed, setCollapsed] = useState(false);
+  const [pendingApprovals, setPendingApprovals] = useState(0);
+
+  // 知识库详情页要尽量把横向空间让给三栏工作台：进入时自动折叠主菜单，
+  // 离开时只还原「因进入详情而自动折叠」的那一次，不覆盖用户自己手动折叠的选择。
+  const autoCollapsedRef = useRef(false);
+  useEffect(() => {
+    const isKnowledgeDetail = /^\/knowledge\/[^/]+$/.test(pathname);
+    if (isKnowledgeDetail) {
+      setCollapsed((current) => {
+        if (!current) autoCollapsedRef.current = true;
+        return true;
+      });
+    } else if (autoCollapsedRef.current) {
+      autoCollapsedRef.current = false;
+      setCollapsed(false);
+    }
+  }, [pathname]);
 
   /** 当前登录账号：登录接口只回 token 不回用户信息，这里单独问一次 /auth/me。
    *  放在 effect 里异步取（服务端渲染拿不到登录态，避免首帧不一致） */
@@ -155,6 +183,54 @@ export function Sidebar({
       });
     return () => {
       alive = false;
+    };
+  }, []);
+
+  // 安全中心的待审批角标：订阅 SSE，新审批到达时即时更新并提示
+  useEffect(() => {
+    let alive = true;
+    let controller: AbortController | null = null;
+    let timer: number | undefined;
+    const seen = new Set<number>();
+
+    const start = () => {
+      if (!alive) return;
+      controller = new AbortController();
+      void streamSSE(
+        securityApprovalEventsUrl(),
+        { method: "GET", token: authToken(), signal: controller.signal },
+        {
+          onEvent: (event, data) => {
+            if (event !== "approvals") return;
+            const count = Number((data as { count?: unknown }).count) || 0;
+            setPendingApprovals(count);
+            const rawItems = (data as { items?: unknown }).items;
+            const items = Array.isArray(rawItems)
+              ? (rawItems as Array<{ id: number; title?: string }>)
+              : [];
+            const fresh = items.filter((item) => !seen.has(item.id));
+            if (seen.size > 0 && fresh.length > 0) {
+              toast.info(`有 ${fresh.length} 条新的待审批事项`, {
+                description: fresh[0]?.title || "请到安全中心处理",
+              });
+            }
+            items.forEach((item) => seen.add(item.id));
+          },
+          onDone: () => {
+            if (alive) timer = window.setTimeout(start, 3000);
+          },
+          onError: () => {
+            if (alive) timer = window.setTimeout(start, 5000);
+          },
+        },
+      );
+    };
+
+    start();
+    return () => {
+      alive = false;
+      controller?.abort();
+      if (timer) window.clearTimeout(timer);
     };
   }, []);
 
@@ -203,7 +279,16 @@ export function Sidebar({
     if (!pathname.startsWith("/settings")) lastMainPath.current = pathname;
   }, [pathname]);
 
-  const visibleSections = SETTINGS_SECTIONS.filter((s) => sectionVisibleFor(s, orgCtx));
+  const visibleSections = SETTINGS_SECTIONS.filter(
+    (s) => !s.hiddenInNav && sectionVisibleFor(s, orgCtx),
+  );
+  const roleLabel = user?.is_superuser
+    ? "超级管理员"
+    : orgCtx?.tenant_role === "owner"
+      ? "组织所有者"
+      : orgCtx?.tenant_role === "admin"
+        ? "组织管理员"
+        : "普通成员";
 
   /** 模型中心菜单：平台超管或持有 model.read 才渲染。
    *  口径与后端 `_require_model_perm` 一致（判定轴是本组织角色） */
@@ -264,7 +349,8 @@ export function Sidebar({
       </div>
 
       {/* 导航 */}
-      <nav className="flex-1 overflow-y-auto py-3">
+      <nav className="flex-1 overflow-y-auto px-2 py-2.5">
+        <TooltipProvider delayDuration={180}>
         {inSettings ? (
           <div className="mb-2">
             {/* 返回 + 分区标题。箭头做成独立的方块按钮，与导航项区分开 ——
@@ -276,8 +362,8 @@ export function Sidebar({
               title={collapsed ? "返回" : undefined}
               aria-label="返回上一页"
               className={cn(
-                "group mx-2 mb-2 flex items-center gap-2.5 rounded-xl px-2 py-1.5 transition-colors hover:bg-white/70 dark:hover:bg-white/10",
-                collapsed && "lg:justify-center"
+                "group mb-2 flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 transition-colors hover:bg-white/70 dark:hover:bg-white/10",
+                collapsed && "lg:justify-center lg:px-0"
               )}
             >
               <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-brand-200/70 bg-white/80 text-brand-600 shadow-sm transition-colors group-hover:border-brand-300 group-hover:bg-brand-50 group-hover:text-brand-700 dark:border-brand-500/30 dark:bg-white/[0.06] dark:text-brand-300 dark:group-hover:border-brand-500/50 dark:group-hover:bg-brand-500/20">
@@ -285,7 +371,7 @@ export function Sidebar({
               </span>
               <span
                 className={cn(
-                  "text-base font-semibold text-brand-800 dark:text-brand-200",
+                  "text-[14px] font-semibold text-brand-800 dark:text-brand-200",
                   collapsed && "lg:hidden"
                 )}
               >
@@ -293,7 +379,7 @@ export function Sidebar({
               </span>
             </button>
 
-            <div className="mx-3 mb-2.5 border-t border-white/70 dark:border-white/10" />
+            <div className="mx-1 mb-2 h-px bg-brand-100/70 dark:bg-white/[0.08]" />
 
             {visibleSections.map((section) => {
               const Icon = section.icon;
@@ -305,117 +391,132 @@ export function Sidebar({
                   href={href}
                   onClick={() => onClose?.()}
                   title={collapsed ? section.label : undefined}
+                  aria-label={section.label}
                   aria-current={active ? "page" : undefined}
                   className={cn(
-                    "mx-2 mb-1 flex items-center gap-3 rounded-xl px-3 py-2.5 text-[15px] transition-colors",
+                    "relative mb-0.5 flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-[14px] transition-colors",
                     active
-                      ? "bg-brand-100/90 font-medium text-brand-800 shadow-sm dark:bg-brand-500/15 dark:text-brand-200"
-                      : "text-slate-600 hover:bg-white/70 hover:text-brand-800 dark:text-stone-300 dark:hover:bg-white/10 dark:hover:text-brand-200"
+                      ? "bg-brand-50 font-medium text-brand-800 dark:bg-brand-500/15 dark:text-brand-200"
+                      : "text-slate-600 hover:bg-white/70 hover:text-slate-900 dark:text-stone-300 dark:hover:bg-white/10 dark:hover:text-stone-100",
+                    collapsed && "lg:justify-center lg:px-0"
                   )}
                 >
+                  {active && (
+                    <span
+                      className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full bg-brand-600 dark:bg-brand-400"
+                      aria-hidden
+                    />
+                  )}
                   <span
                     className={cn(
-                      "shrink-0",
+                      "flex shrink-0 items-center justify-center",
                       active ? "text-brand-600 dark:text-brand-300" : "text-slate-400 dark:text-stone-500"
                     )}
                   >
-                    <Icon className="h-5 w-5" />
+                    <Icon className="h-[18px] w-[18px]" />
                   </span>
                   {/* 文案用「折叠时 lg:hidden」而不是「不折叠才渲染」：
                       窄屏抽屉恒为展开态，折叠只对桌面生效 */}
-                  <span className={cn(collapsed && "lg:hidden")}>{section.label}</span>
+                  <span className={cn("truncate", collapsed && "lg:hidden")}>{section.label}</span>
                 </Link>
               );
             })}
           </div>
         ) : (
-          visibleNavGroups.map((group) => (
-            <div key={group.title} className="mb-2">
-              <p
-                className={cn(
-                  "mb-1.5 px-4 text-xs font-medium uppercase tracking-wider text-brand-800/45 dark:text-brand-300/70",
-                  collapsed && "lg:hidden"
-                )}
-              >
-                {group.title}
-              </p>
+          visibleNavGroups.map((group, groupIndex) => (
+            <div key={group.title ?? "workspace"}>
+              {/* 分组之间用 1px 分隔线断句；第一组（工作台）不画线，避免顶部多一道横杠 */}
+              {groupIndex > 0 && (
+                <div className="mx-1 my-2.5 h-px bg-brand-100/70 dark:bg-white/[0.08]" />
+              )}
+              {group.title ? (
+                <p
+                  className={cn(
+                    "mb-1.5 px-2.5 text-[12px] font-medium tracking-[0.02em] text-slate-400 dark:text-stone-500",
+                    collapsed && "lg:hidden"
+                  )}
+                >
+                  {group.title}
+                </p>
+              ) : null}
               {group.items.map((item) => {
                 const active =
                   item.href === "/dashboard"
                     ? pathname === "/dashboard"
                     : pathname.startsWith(item.href);
-                return (
+                const link = (
                   <Link
                     key={item.href}
                     href={item.href}
                     onClick={() => onClose?.()}
-                    title={collapsed ? item.label : undefined}
+                    // 折叠后文字被 lg:hidden 隐藏，aria-label 才是这条链接的无障碍名称
+                    aria-label={item.label}
+                    aria-current={active ? "page" : undefined}
                     className={cn(
-                      "mx-2 mb-1 flex items-center gap-3 rounded-xl px-3 py-2.5 text-[15px] transition-colors",
+                      "relative flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-[14px] transition-colors",
                       active
-                        ? "bg-brand-100/90 font-medium text-brand-800 shadow-sm dark:bg-brand-500/15 dark:text-brand-200"
-                        : "text-slate-600 hover:bg-white/70 hover:text-brand-800 dark:text-stone-300 dark:hover:bg-white/10 dark:hover:text-brand-200"
+                        ? "bg-brand-50 font-medium text-brand-800 dark:bg-brand-500/15 dark:text-brand-200"
+                        : "text-slate-600 hover:bg-white/70 hover:text-slate-900 dark:text-stone-300 dark:hover:bg-white/10 dark:hover:text-stone-100",
+                      collapsed && "lg:justify-center lg:px-0"
                     )}
                   >
+                    {/* 选中标记：左侧 3px 竖条 + 浅底，比整块高亮克制，也不和内容区的选中态抢注意力 */}
+                    {active && (
+                      <span
+                        className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full bg-brand-600 dark:bg-brand-400"
+                        aria-hidden
+                      />
+                    )}
                     <span
                       className={cn(
-                        "shrink-0",
+                        "flex shrink-0 items-center justify-center",
                         active ? "text-brand-600 dark:text-brand-300" : "text-slate-400 dark:text-stone-500"
                       )}
                     >
                       {item.icon}
                     </span>
-                    <span className={cn(collapsed && "lg:hidden")}>{item.label}</span>
+                    <span className={cn("truncate", collapsed && "lg:hidden")}>{item.label}</span>
+                    {item.href === "/security" && pendingApprovals > 0 ? (
+                      <span
+                        className={cn(
+                          "ml-auto rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-white",
+                          collapsed && "lg:hidden"
+                        )}
+                      >
+                        {pendingApprovals > 99 ? "99+" : pendingApprovals}
+                      </span>
+                    ) : null}
                   </Link>
+                );
+                // 折叠成导轨后只剩图标，用 portal 气泡补名称（nav 是 overflow-y-auto，
+                // 直接在里面绝对定位会被裁掉）
+                if (!collapsed) return link;
+                return (
+                  <Tooltip key={item.href}>
+                    <TooltipTrigger asChild>{link}</TooltipTrigger>
+                    <TooltipContent side="right" sideOffset={10}>
+                      {item.label}
+                    </TooltipContent>
+                  </Tooltip>
                 );
               })}
             </div>
           ))
         )}
+        </TooltipProvider>
       </nav>
 
-      {/* 底部：主题切换 + 账号卡片（退出登录按钮悬停浮现） */}
+      {/* 底部：账号入口。个人偏好在弹框内，组织/平台管理通过「系统设置」进入。 */}
       <div className="border-t border-white/60 p-2 dark:border-white/10">
-        <SidebarThemeToggle collapsed={collapsed} />
-        {/* 账号卡片占用原来「退出登录」的位置；鼠标悬停在卡片上时退出登录按钮淡入。
-            窄屏是抽屉、没有 hover，所以按钮在窄屏常显；
-            桌面折叠（w-16）时按钮绝对居中盖在头像上，形成交叉淡入的切换感 */}
-        <div
-          title={collapsed ? user?.username : undefined}
-          className={cn(
-            "group relative flex items-center gap-2.5 rounded-xl border border-white/60 bg-white/50 px-2 py-2 transition-colors hover:border-brand-200/80 hover:bg-white/75 dark:border-white/10 dark:bg-white/5 dark:hover:border-brand-500/30 dark:hover:bg-white/[0.08]",
-            collapsed && "lg:justify-center lg:px-1.5"
-          )}
-        >
-          <span
-            className={cn(
-              "flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand-500 to-brand-700 text-sm font-semibold text-white shadow-sm ring-1 ring-inset ring-white/20 transition-opacity",
-              collapsed && "lg:group-hover:opacity-0"
-            )}
-          >
-            {user ? user.username.charAt(0).toUpperCase() : <User className="h-4 w-4" />}
-          </span>
-          <span className={cn("min-w-0 flex-1", collapsed && "lg:hidden")}>
-            <span className="block truncate text-sm font-medium text-slate-700 dark:text-stone-200">
-              {user?.username ?? "加载中…"}
-            </span>
-            <span className="block truncate text-xs text-slate-400 dark:text-stone-500">
-              {user && (user.is_superuser ? "超级管理员" : "普通用户")}
-            </span>
-          </span>
-          <button
-            onClick={handleLogout}
-            title="退出登录"
-            aria-label="退出登录"
-            className={cn(
-              "flex shrink-0 items-center justify-center rounded-lg p-1.5 text-slate-400 transition-opacity hover:bg-red-50/80 hover:text-red-600 focus-visible:opacity-100 dark:text-stone-400 dark:hover:bg-red-500/10 dark:hover:text-red-400",
-              collapsed && "lg:absolute lg:left-1/2 lg:top-1/2 lg:h-8 lg:w-8 lg:-translate-x-1/2 lg:-translate-y-1/2",
-              "lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
-            )}
-          >
-            <LogOut className="h-4 w-4" />
-          </button>
-        </div>
+        <AccountMenu
+          user={user}
+          roleLabel={roleLabel}
+          canManageSettings={visibleSections.length > 0}
+          collapsed={collapsed}
+          drawerOpen={mobileOpen}
+          onLogout={handleLogout}
+          onClose={onClose}
+        />
       </div>
 
       {/* 折叠按钮：只属于桌面常驻形态。窄屏是抽屉，没有「折叠」这回事 */}

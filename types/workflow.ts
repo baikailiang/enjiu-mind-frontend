@@ -503,6 +503,15 @@ export interface RunNodeState {
   step_logs?: NodeStepLog[];
 }
 
+/** 工作流的「发布部署」摘要：发布即上线，1:1 对应一条应用记录。 */
+export interface WorkflowAppBrief {
+  id: number;
+  slug: string;
+  version: number;
+  is_enabled: boolean;
+  has_token: boolean;
+}
+
 export interface WorkflowSummary {
   id: number;
   name: string;
@@ -515,6 +524,8 @@ export interface WorkflowSummary {
   published_at: string | null;
   created_at: string;
   updated_at: string;
+  /** 未发布时为空；发布后由后端补齐 */
+  app?: WorkflowAppBrief | null;
 }
 
 export interface WorkflowDetail extends WorkflowSummary {

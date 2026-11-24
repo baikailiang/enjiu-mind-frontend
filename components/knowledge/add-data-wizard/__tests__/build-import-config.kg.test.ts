@@ -38,8 +38,7 @@ const CAPABILITIES: CapabilityMap = new Map(
       cap("chunkStrategy", ["document", "image"]),
       cap("semanticSensitivity", ["document", "image"]),
       cap("maxChunkSize", ["document", "image"]),
-      cap("segmentLength", ["document", "image"]),
-      cap("overlapChars", ["document", "image"]),
+      cap("tableChunkSize", ["document", "image"]),
       cap("contentFormat", ["document"]),
       cap("enable_kg", ["document", "image", "audio", "video"]),
       cap("kg_model_id", ["document", "image", "audio", "video"]),
@@ -70,6 +69,29 @@ function file(type: WizardFile["type"], name: string): WizardFile {
 function form(overrides: Partial<WizardFormData>): WizardFormData {
   return { ...defaultValues, ...overrides };
 }
+
+describe("buildImportConfig · 切片参数自动化", () => {
+  it("文档导入不再携带任何切片参数，由后端自动决定", () => {
+    const config = buildImportConfig(
+      form({ files: [file("pdf", "方案.pdf")] }),
+      CAPABILITIES
+    );
+    expect(config).not.toHaveProperty("chunkStrategy");
+    expect(config).not.toHaveProperty("maxChunkSize");
+    expect(config).not.toHaveProperty("tableChunkSize");
+    expect(config).not.toHaveProperty("semanticSensitivity");
+  });
+
+  it("音视频只携带时间轴参数", () => {
+    const config = buildImportConfig(
+      form({ files: [file("audio", "讲座.mp3")] }),
+      CAPABILITIES
+    );
+    expect(config.timeInterval).toBe(defaultValues.timeInterval);
+    expect(config.overlapTime).toBe(defaultValues.overlapTime);
+    expect(config).not.toHaveProperty("chunkStrategy");
+  });
+});
 
 describe("buildImportConfig · 知识图谱与知识概览的模态覆盖", () => {
   it("只传音频时，勾选的知识图谱要进 config", () => {
@@ -137,12 +159,13 @@ describe("buildImportConfig · 知识图谱与知识概览的模态覆盖", () =
     expect(image.enable_kg).toBe(true);
   });
 
-  it("不勾知识图谱时不发键（保持旧行为，避免后端 400）", () => {
+  it("关闭知识图谱时显式告诉后端", () => {
     const config = buildImportConfig(
       form({ files: [file("audio", "a.mp3")], enableKg: false }),
       CAPABILITIES,
     );
-    expect(config).not.toHaveProperty("enable_kg");
+    // 后端「不传 = 开启」，关闭时必须发 false
+    expect(config.enable_kg).toBe(false);
     expect(config).not.toHaveProperty("kg_model_id");
   });
 
@@ -153,7 +176,10 @@ describe("buildImportConfig · 知识图谱与知识概览的模态覆盖", () =
     );
     expect(config.timeInterval).toBe(20);
     expect(config.overlapTime).toBe(3);
-    expect((config.advanced as Record<string, unknown>).videoMode).toBe("fast");
+    // 默认走深度模式（零配置导入时自动开启画面理解），这里只确认字段照发不丢
+    expect((config.advanced as Record<string, unknown>).videoMode).toBe(
+      defaultValues.advanced.videoMode,
+    );
   });
 
   it("纯链接导入不能带图谱键（后端 URL 白名单里没有，带了会 400）", () => {

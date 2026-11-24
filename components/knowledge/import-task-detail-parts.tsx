@@ -1,12 +1,20 @@
 "use client";
 
-import { useState } from "react";
-import { AlertCircle, AlignLeft, Check, CheckCircle2, Copy, Maximize2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import {
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+  AlignLeft,
+  Check,
+  Copy,
+  Eye,
+  FileCode2,
+  FileText,
+  Loader2,
+  Maximize2,
+} from "lucide-react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { Button } from "@/components/ui/button";
+import { detectFileType } from "@/components/knowledge/add-data-wizard/utils";
 import { cn } from "@/lib/utils";
 
 /**
@@ -31,6 +39,8 @@ export function Section({
   title,
   extra,
   children,
+  className,
+  divider = true,
 }: {
   icon: React.ReactNode;
   /** 图标色块的配色，跟着分区语义走 */
@@ -39,9 +49,17 @@ export function Section({
   /** 标题右侧的附加信息（计数、按钮等） */
   extra?: React.ReactNode;
   children: React.ReactNode;
+  className?: string;
+  /** 独立页面里每节自带卡片壳，不需要顶部那条分隔线 */
+  divider?: boolean;
 }) {
   return (
-    <section className="border-t border-brand-100/60 pt-4 dark:border-white/10">
+    <section
+      className={cn(
+        divider && "border-t border-brand-100/60 pt-4 dark:border-white/10",
+        className,
+      )}
+    >
       <div className="mb-2.5 flex items-center gap-2">
         <span
           className={cn("flex h-6 w-6 shrink-0 items-center justify-center rounded-lg", tone)}
@@ -61,220 +79,6 @@ export function EmptyHint({ text = "无" }: { text?: string }) {
   return <p className="text-sm text-slate-300 dark:text-stone-600">{text}</p>;
 }
 
-/* ── 弹窗头部 ───────────────────────────────────────────────────────────────── */
-
-/**
- * 结果详情弹窗的头部：图标 + 文件名（占标题位）+ 类型/大小与状态标签。
- *
- * 标题位放文件名而不是「结果详情」——用户点进来第一个要确认的就是「这是哪个文档」，
- * 而「结果详情」这四个字不含任何信息。标题位也不能空着：Radix 要求有 DialogTitle，
- * 读屏靠它报出这个弹窗是干什么的。
- */
-export function TaskDetailHeader({
-  filename,
-  meta,
-  failed,
-  icon,
-}: {
-  filename: string;
-  /** 类型 · 大小 这类副信息，为空时整块不渲染 */
-  meta?: string | null;
-  failed: boolean;
-  icon: React.ReactNode;
-}) {
-  return (
-    <DialogHeader className="shrink-0 border-b border-brand-100/70 px-5 pb-4 pr-12 pt-5 dark:border-white/10">
-      <div className="flex items-center gap-3">
-        <span
-          className={cn(
-            "flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-white ring-1 ring-inset ring-white/25",
-            failed
-              ? "bg-gradient-to-br from-rose-400 to-rose-600"
-              : "bg-gradient-to-br from-brand-500 to-brand-700",
-          )}
-          aria-hidden
-        >
-          {icon}
-        </span>
-        <div className="min-w-0 flex-1">
-          <DialogTitle className="truncate leading-tight" title={filename}>
-            {filename}
-          </DialogTitle>
-          <DialogDescription asChild>
-            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-              {meta && (
-                <span className="rounded-full bg-brand-50 px-2 py-0.5 text-[11px] font-medium text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">
-                  {meta}
-                </span>
-              )}
-              <span
-                className={cn(
-                  "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium",
-                  failed
-                    ? "bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-300"
-                    : "bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400",
-                )}
-              >
-                {failed ? (
-                  <AlertCircle className="h-3 w-3" aria-hidden />
-                ) : (
-                  <CheckCircle2 className="h-3 w-3" aria-hidden />
-                )}
-                {failed ? "导入失败" : "已完成"}
-              </span>
-            </div>
-          </DialogDescription>
-        </div>
-      </div>
-    </DialogHeader>
-  );
-}
-
-/* ── 概览指标 ───────────────────────────────────────────────────────────────── */
-
-export interface StatItem {
-  icon: React.ReactNode;
-  tone: string;
-  label: string;
-  value: React.ReactNode;
-  /** 缺数据时的说明；同组存在提示时，无提示项保留占位行对齐；全组无提示则不渲染占位行 */
-  hint?: string | null;
-  /** 整块可点击时传入；用于分块数量这类「点击进入管理」的指标 */
-  onClick?: () => void;
-  /** 可点击块悬停时的说明 */
-  title?: string;
-}
-
-/** 概览指标条：横向三格、竖线分隔，和知识库页顶部的概览区同一套语言 */
-export function StatStrip({ items }: { items: StatItem[] }) {
-  const hasHint = items.some((item) => item.hint != null);
-  // 只有两项时（文档/音频：分块 + 耗时）不再套三列网格，改成两张等宽横卡，
-  // 避免第三列空着、数字挤在左边。
-  if (items.length === 2) {
-    return (
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        {items.map((item) => {
-          const content = (
-            <>
-              <div className="flex min-w-0 items-center gap-2.5">
-                <span
-                  className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-lg", item.tone)}
-                  aria-hidden
-                >
-                  {item.icon}
-                </span>
-                <div className="min-w-0">
-                  <p className="truncate text-xs text-slate-500 dark:text-stone-400">
-                    {item.label}
-                  </p>
-                  {hasHint && (
-                    <p
-                      className={cn(
-                        "mt-0.5 truncate text-[11px]",
-                        item.hint ? "text-slate-400 dark:text-stone-500" : "text-transparent",
-                      )}
-                    >
-                      {item.hint ?? "·"}
-                    </p>
-                  )}
-                </div>
-              </div>
-              <span
-                className={cn(
-                  "shrink-0 text-2xl font-semibold leading-none tracking-tight tabular-nums text-brand-800 dark:text-brand-200",
-                  item.onClick &&
-                    "underline decoration-dotted underline-offset-4 group-hover:text-brand-600 dark:group-hover:text-brand-300",
-                )}
-              >
-                {item.value}
-              </span>
-            </>
-          );
-          const className = cn(
-            "flex items-center justify-between gap-4 rounded-xl border border-brand-100/70 bg-white/50 px-4 py-3.5 dark:border-brand-500/20 dark:bg-white/5",
-            item.onClick &&
-              "group w-full cursor-pointer text-left transition-colors hover:border-brand-300 hover:bg-white/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:ring-offset-2 dark:hover:border-brand-400/50 dark:hover:bg-white/10",
-          );
-          return item.onClick ? (
-            <button
-              key={item.label}
-              type="button"
-              onClick={item.onClick}
-              title={item.title}
-              className={className}
-            >
-              {content}
-            </button>
-          ) : (
-            <div key={item.label} className={className}>
-              {content}
-            </div>
-          );
-        })}
-      </div>
-    );
-  }
-
-  return (
-    <div className="grid grid-cols-1 divide-y divide-brand-100/70 sm:grid-cols-3 sm:divide-x sm:divide-y-0 overflow-hidden rounded-xl border border-brand-100/70 bg-white/50 dark:divide-brand-500/20 dark:border-brand-500/20 dark:bg-white/5">
-      {items.map((item) => {
-        const content = (
-          <>
-            <span className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-stone-400">
-              <span
-                className={cn("flex h-5 w-5 shrink-0 items-center justify-center rounded-md", item.tone)}
-                aria-hidden
-              >
-                {item.icon}
-              </span>
-              <span className="truncate">{item.label}</span>
-            </span>
-            <span
-              className={cn(
-                "text-xl font-semibold leading-none tracking-tight tabular-nums text-brand-800 dark:text-brand-200",
-                item.onClick &&
-                  "underline decoration-dotted underline-offset-4 group-hover:text-brand-600 dark:group-hover:text-brand-300",
-              )}
-            >
-              {item.value}
-            </span>
-            {hasHint && (
-              <span
-                className={cn(
-                  "text-[11px]",
-                  item.hint ? "text-slate-400 dark:text-stone-500" : "text-transparent",
-                )}
-              >
-                {item.hint ?? "·"}
-              </span>
-            )}
-          </>
-        );
-        const className = cn(
-          "flex flex-col gap-1 px-3.5 py-3",
-          item.onClick &&
-            "group w-full cursor-pointer text-left transition-colors hover:bg-white/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-400 dark:hover:bg-white/10",
-        );
-        return item.onClick ? (
-          <button
-            key={item.label}
-            type="button"
-            onClick={item.onClick}
-            title={item.title}
-            className={className}
-          >
-            {content}
-          </button>
-        ) : (
-          <div key={item.label} className={className}>
-            {content}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
 /* ── 正文查看器 ─────────────────────────────────────────────────────────────── */
 
 function formatChars(n: number): string {
@@ -282,15 +86,154 @@ function formatChars(n: number): string {
   return `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k 字`;
 }
 
+type MarkdownView = "rendered" | "source";
+
+export interface MarkdownOutlineItem {
+  id: string;
+  level: number;
+  title: string;
+}
+
+function softOutlineTitle(candidate: string): string | null {
+  const title = candidate.trim();
+  if (!title || title.length > 80 || title.includes("|")) return null;
+  // 目录行：`（一）职业面向\t1` / `…… 12`
+  if (/\t\s*\d+\s*$/.test(title) || /(?:\.{3,}|…{2,})\s*\d+\s*$/.test(title)) {
+    return null;
+  }
+  if (/[。；，,：:！？]$/.test(title)) {
+    return null;
+  }
+  return /^(?:[一二三四五六七八九十百]+、|[（(][一二三四五六七八九十百]+[）)]|\d+(?:\.\d+)*[、.．]?\s)/.test(
+    title,
+  )
+    ? title
+    : null;
+}
+
+function outlineLevel(title: string): number {
+  if (/^[一二三四五六七八九十百]+、/.test(title)) return 2;
+  if (/^[（(][一二三四五六七八九十百]+[）)]/.test(title)) return 3;
+  const number = title.match(/^(\d+(?:\.\d+){0,2})[、.．]?\s/);
+  return number ? Math.min(5, 3 + number[1].split(".").length - 1) : 3;
+}
+
+/**
+ * 从 Markdown 源码提取大纲，和渲染视图里的 heading id 使用同一套序号。
+ * 支持 `#` 标题和 `**（一）…**` 这类软标题；目录行不进入大纲。
+ */
+export function buildMarkdownOutline(text: string): MarkdownOutlineItem[] {
+  const items: MarkdownOutlineItem[] = [];
+  let inFence = false;
+  let index = 0;
+  for (const rawLine of text.split("\n")) {
+    const line = rawLine.trim();
+    if (/^(```|~~~)/.test(line)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence || !line) continue;
+
+    const heading = line.match(/^(#{1,6})\s+(.+?)\s*#*$/);
+    if (heading) {
+      index += 1;
+      items.push({
+        id: `md-heading-${index}`,
+        level: heading[1].length,
+        title: heading[2].trim(),
+      });
+      continue;
+    }
+
+    const bold = line.match(/^\*\*(.+?)\*\*/);
+    const title = softOutlineTitle(bold ? bold[1] : line);
+    if (!title) continue;
+    index += 1;
+    items.push({
+      id: `md-heading-${index}`,
+      level: outlineLevel(title),
+      title,
+    });
+  }
+  return items;
+}
+
 /**
  * Markdown / 转写文本查看器。
  *
- * 加了一条工具栏（行数、字数、复制）——原样一段 `<pre>` 看不出内容有多长，
- * 也没法只把正文复制走（顶部那个「复制全部」会把摘要一起带上）。
+ * 两种视图：**渲染**（默认，按 Markdown 语法排版，适合通读）与**原文**
+ * （保留 Markdown 源码，适合核对解析结果 / 复制给别处）。工具栏同时给行数、
+ * 字数与复制，复制永远复制原文。
+ *
+ * `imageSrcMap` 把 Markdown 里 `picture_N.png` 这类本地文件名映射到已取回的
+ * Blob URL —— docling 产出的图片链接指向解析目录，浏览器直接加载不到；没有
+ * 映射时降级成文件名小标签，避免整页破图。
  */
-export function MarkdownViewer({ text }: { text: string }) {
+export function MarkdownViewer({
+  text,
+  defaultView = "rendered",
+  imageSrcMap,
+  preserveLineBreaks = false,
+  onOutlineChange,
+}: {
+  text: string;
+  defaultView?: MarkdownView;
+  imageSrcMap?: Record<string, string>;
+  /**
+   * 转写文本每行是一条时间轴记录，Markdown 会把单个换行并成一段。
+   * 打开后按「硬换行」渲染，每行仍独立成行。
+   */
+  preserveLineBreaks?: boolean;
+  /** 渲染视图里识别出的大纲；没有标题时回调空数组，由外层决定是否展示 */
+  onOutlineChange?: (items: MarkdownOutlineItem[]) => void;
+}) {
+  const [view, setView] = useState<MarkdownView>(defaultView);
   const [copied, setCopied] = useState(false);
+  const renderedRef = useRef<HTMLDivElement | null>(null);
   const lineCount = text.split("\n").length;
+  const renderedText = preserveLineBreaks ? text.replace(/\n/g, "  \n") : text;
+
+  useEffect(() => {
+    if (view !== "rendered") {
+      onOutlineChange?.([]);
+      return;
+    }
+    const root = renderedRef.current;
+    if (!root) {
+      onOutlineChange?.([]);
+      return;
+    }
+    const nodes = root.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6,p");
+    const items: MarkdownOutlineItem[] = [];
+    let index = 0;
+    for (const node of Array.from(nodes)) {
+      let level = 0;
+      let title = "";
+      if (/^H[1-6]$/.test(node.tagName)) {
+        level = Number(node.tagName.slice(1));
+        title = node.textContent?.trim() ?? "";
+      } else {
+        // 文档里的 `**（一）…**` / `**1.…**` 是软标题，渲染成段落里的加粗文字；
+        // 大纲把它们也收进来，但没有标题时不会生成任何条目
+        const strong = node.querySelector(":scope > strong");
+        const candidateText =
+          strong && node.children.length === 1
+            ? strong.textContent
+            : node.children.length === 0
+              ? node.textContent
+              : null;
+        const candidate = candidateText ? softOutlineTitle(candidateText) : null;
+        if (!candidate) continue;
+        level = outlineLevel(candidate);
+        title = candidate;
+      }
+      if (!title) continue;
+      index += 1;
+      node.id = `md-heading-${index}`;
+      items.push({ id: node.id, level, title });
+    }
+    onOutlineChange?.(items);
+  }, [onOutlineChange, renderedText, view]);
 
   async function handleCopy() {
     try {
@@ -302,17 +245,59 @@ export function MarkdownViewer({ text }: { text: string }) {
     }
   }
 
+  function resolveImage(src?: string | null): string | null {
+    if (!src) return null;
+    const name = src.split(/[/\\]/).pop() ?? src;
+    return imageSrcMap?.[src] ?? imageSrcMap?.[name] ?? null;
+  }
+
   return (
     <div className="overflow-hidden rounded-xl border border-brand-100/70 bg-white/60 dark:border-white/10 dark:bg-black/20">
-      <div className="flex items-center gap-2 border-b border-brand-100/70 bg-white/50 px-3 py-1.5 dark:border-white/10 dark:bg-white/5">
+      <div className="flex flex-wrap items-center gap-2 border-b border-brand-100/70 bg-white/50 px-3 py-1.5 dark:border-white/10 dark:bg-white/5">
         <span className="flex items-center gap-1.5 text-[11px] tabular-nums text-slate-500 dark:text-stone-400">
           <AlignLeft className="h-3 w-3" aria-hidden />
           {lineCount} 行 · {formatChars(text.length)}
         </span>
+        <div
+          className="ml-auto inline-flex items-center gap-0.5 rounded-lg bg-slate-100/80 p-0.5 dark:bg-white/10"
+          role="tablist"
+          aria-label="正文展示方式"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === "rendered"}
+            onClick={() => setView("rendered")}
+            className={cn(
+              "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] transition-colors",
+              view === "rendered"
+                ? "bg-white text-brand-700 shadow-sm dark:bg-white/15 dark:text-brand-200"
+                : "text-slate-500 hover:text-slate-700 dark:text-stone-400 dark:hover:text-stone-200",
+            )}
+          >
+            <Eye className="h-3 w-3" aria-hidden />
+            渲染
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === "source"}
+            onClick={() => setView("source")}
+            className={cn(
+              "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] transition-colors",
+              view === "source"
+                ? "bg-white text-brand-700 shadow-sm dark:bg-white/15 dark:text-brand-200"
+                : "text-slate-500 hover:text-slate-700 dark:text-stone-400 dark:hover:text-stone-200",
+            )}
+          >
+            <FileCode2 className="h-3 w-3" aria-hidden />
+            原文
+          </button>
+        </div>
         <button
           type="button"
           onClick={() => void handleCopy()}
-          className="ml-auto inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-slate-500 transition-colors hover:bg-brand-50 hover:text-brand-700 dark:text-stone-400 dark:hover:bg-white/10 dark:hover:text-brand-300"
+          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-slate-500 transition-colors hover:bg-brand-50 hover:text-brand-700 dark:text-stone-400 dark:hover:bg-white/10 dark:hover:text-brand-300"
         >
           {copied ? (
             <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" aria-hidden />
@@ -322,10 +307,213 @@ export function MarkdownViewer({ text }: { text: string }) {
           {copied ? "已复制" : "复制"}
         </button>
       </div>
-      <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words px-3.5 py-3 font-mono text-xs leading-[1.75] text-slate-700 dark:text-stone-300">
+
+      {view === "rendered" ? (
+        <div
+          ref={renderedRef}
+          className="rag-markdown px-5 py-4 text-[14.5px] leading-[1.85] text-slate-700 dark:text-stone-200"
+        >
+          <ReactMarkdown
+            remarkPlugins={[remarkGfm]}
+            components={{
+              img: ({ src, alt }) => {
+                const resolved = resolveImage(src);
+                if (!resolved) {
+                  return (
+                    <span className="my-1 inline-flex items-center gap-1 rounded-lg border border-brand-100/70 bg-white/60 px-2 py-1 text-xs text-slate-500 dark:border-white/10 dark:bg-white/5 dark:text-stone-400">
+                      {alt || src || "图片"}
+                    </span>
+                  );
+                }
+                return (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={resolved}
+                    alt={alt ?? ""}
+                    className="my-2 max-h-[560px] w-auto max-w-full rounded-lg border border-brand-100/70 object-contain dark:border-white/10"
+                  />
+                );
+              },
+              a: ({ href, children }) => (
+                <a href={href} target="_blank" rel="noreferrer">
+                  {children}
+                </a>
+              ),
+              table: ({ children }) => (
+                <div className="my-3 overflow-x-auto">
+                  <table>{children}</table>
+                </div>
+              ),
+            }}
+          >
+            {renderedText}
+          </ReactMarkdown>
+        </div>
+      ) : (
+        <pre className="max-h-[75vh] overflow-auto whitespace-pre-wrap break-words px-3.5 py-3 font-mono text-xs leading-[1.75] text-slate-700 dark:text-stone-300">
+          {text}
+        </pre>
+      )}
+    </div>
+  );
+}
+
+/* ── 原文档预览 ─────────────────────────────────────────────────────────────── */
+
+export type SourcePreviewMode =
+  | "pdf"
+  | "image"
+  | "audio"
+  | "video"
+  | "markdown"
+  | "code"
+  | "unsupported";
+
+/**
+ * 原文档在浏览器里能怎么看。
+ *
+ * Office 文档浏览器读不了，只能下载后用本地应用打开，或改看解析后的 Markdown；
+ * 文本类再分「Markdown 正文」与「源码」两种渲染方式。
+ */
+export function sourcePreviewMode(filename: string): SourcePreviewMode {
+  const type = detectFileType(filename);
+  if (type === "pdf") return "pdf";
+  if (type === "image") return "image";
+  if (type === "audio") return "audio";
+  if (type === "video") return "video";
+  if (type === "text") {
+    const ext = filename.slice(filename.lastIndexOf(".")).toLowerCase();
+    return [".md", ".markdown", ".txt", ".adoc", ".asciidoc"].includes(ext)
+      ? "markdown"
+      : "code";
+  }
+  return "unsupported";
+}
+
+/**
+ * 原文档预览：按格式交给浏览器原生能力，拿不到内容的格式给可操作的兜底说明。
+ *
+ * `needsLoad` 用于大文件：打开页面时不整份下载，等用户主动点「加载预览」；
+ * `url` 是 pdf / 图片 / 音视频的 Blob URL，`text` 是文本类源码。
+ */
+export function SourcePreview({
+  filename,
+  mode,
+  url,
+  text,
+  loading = false,
+  error = null,
+  needsLoad = false,
+  onLoad,
+}: {
+  filename: string;
+  mode: SourcePreviewMode;
+  url: string | null;
+  text: string | null;
+  loading?: boolean;
+  error?: string | null;
+  needsLoad?: boolean;
+  onLoad?: () => void;
+}) {
+  if (mode === "unsupported") {
+    return (
+      <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-brand-200/80 bg-white/40 px-6 py-12 text-center dark:border-white/15 dark:bg-white/5">
+        <FileText className="h-8 w-8 text-slate-300 dark:text-stone-600" aria-hidden />
+        <p className="text-sm font-medium text-slate-600 dark:text-stone-300">
+          该格式无法在浏览器中直接预览
+        </p>
+        <p className="max-w-md text-xs leading-relaxed text-slate-400 dark:text-stone-500">
+          可下载原文件后用本地应用打开。
+        </p>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <p className="rounded-xl border border-rose-200/80 bg-rose-50/70 px-4 py-3 text-sm text-rose-600 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
+        {error}
+      </p>
+    );
+  }
+
+  if (needsLoad && !url && text === null) {
+    return (
+      <div className="flex flex-col items-center justify-center gap-2.5 rounded-xl border border-dashed border-brand-200/80 bg-white/40 px-6 py-12 text-center dark:border-white/15 dark:bg-white/5">
+        <p className="max-w-md text-sm leading-relaxed text-slate-500 dark:text-stone-400">
+          原文档较大，为避免打开页面就整份下载，预览需要手动加载
+        </p>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={loading}
+          onClick={onLoad}
+        >
+          {loading && <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" aria-hidden />}
+          {loading ? "加载中…" : "加载预览"}
+        </Button>
+      </div>
+    );
+  }
+
+  if (url) {
+    if (mode === "pdf") {
+      return (
+        <iframe
+          src={url}
+          title={filename}
+          className="h-[72vh] min-h-[420px] w-full rounded-xl border border-brand-100/70 bg-white dark:border-white/10"
+        />
+      );
+    }
+    if (mode === "image") {
+      return (
+        <div className="flex max-h-[72vh] items-center justify-center overflow-auto rounded-xl border border-brand-100/70 bg-white/50 p-3 dark:border-white/10 dark:bg-black/20">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={url}
+            alt={filename}
+            className="max-h-[70vh] max-w-full rounded-lg object-contain"
+          />
+        </div>
+      );
+    }
+    if (mode === "audio") {
+      return (
+        <div className="rounded-xl border border-brand-100/70 bg-white/50 p-5 dark:border-white/10 dark:bg-black/20">
+          <audio controls src={url} className="w-full" />
+        </div>
+      );
+    }
+    if (mode === "video") {
+      return (
+        <video
+          controls
+          src={url}
+          className="max-h-[72vh] w-full rounded-xl border border-brand-100/70 bg-black dark:border-white/10"
+        />
+      );
+    }
+  }
+
+  if (text !== null) {
+    if (mode === "markdown") {
+      const isPlainText = /\.(txt|adoc|asciidoc)$/i.test(filename);
+      return <MarkdownViewer text={text} preserveLineBreaks={isPlainText} />;
+    }
+    return (
+      <pre className="max-h-[72vh] overflow-auto whitespace-pre-wrap break-words rounded-xl border border-brand-100/70 bg-white/60 px-3.5 py-3 font-mono text-xs leading-[1.75] text-slate-700 dark:border-white/10 dark:bg-black/20 dark:text-stone-300">
         {text}
       </pre>
-    </div>
+    );
+  }
+
+  return (
+    <p className="flex items-center gap-1.5 py-6 text-sm text-slate-400 dark:text-stone-500">
+      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+      原文档加载中…
+    </p>
   );
 }
 
@@ -336,15 +524,20 @@ export interface Thumb {
   url: string;
 }
 
-/** 提取出的图片：悬停浮出放大提示，多出来的收成一张「+N」占位块 */
+/** 提取出的图片：悬停浮出放大提示，多出来的收成一张「+N」块（可继续加载） */
 export function ImageGrid({
   images,
   thumbs,
   onOpen,
+  onLoadMore,
+  loadingMore = false,
 }: {
   images: string[];
   thumbs: Thumb[];
   onOpen: (thumb: Thumb) => void;
+  /** 传了就把「+N」块做成可点击的继续加载入口 */
+  onLoadMore?: () => void;
+  loadingMore?: boolean;
 }) {
   const rest = images.length - thumbs.length;
   return (
@@ -369,12 +562,25 @@ export function ImageGrid({
           </span>
         </button>
       ))}
-      {rest > 0 && (
-        <div className="flex h-24 w-24 shrink-0 flex-col items-center justify-center rounded-xl border border-dashed border-brand-200/80 text-brand-500 dark:border-brand-500/30 dark:text-brand-300">
-          <span className="text-sm font-semibold tabular-nums">+{rest}</span>
-          <span className="mt-0.5 text-[10px] opacity-70">更多</span>
-        </div>
-      )}
+      {rest > 0 &&
+        (onLoadMore ? (
+          <button
+            type="button"
+            onClick={onLoadMore}
+            disabled={loadingMore}
+            className="flex h-24 w-24 shrink-0 flex-col items-center justify-center rounded-xl border border-dashed border-brand-200/80 text-brand-500 transition-colors hover:border-brand-400 hover:bg-brand-50/60 disabled:cursor-wait disabled:opacity-60 dark:border-brand-500/30 dark:text-brand-300 dark:hover:border-brand-400/60 dark:hover:bg-brand-500/10"
+          >
+            <span className="text-sm font-semibold tabular-nums">+{rest}</span>
+            <span className="mt-0.5 text-[10px] opacity-70">
+              {loadingMore ? "加载中…" : "加载更多"}
+            </span>
+          </button>
+        ) : (
+          <div className="flex h-24 w-24 shrink-0 flex-col items-center justify-center rounded-xl border border-dashed border-brand-200/80 text-brand-500 dark:border-brand-500/30 dark:text-brand-300">
+            <span className="text-sm font-semibold tabular-nums">+{rest}</span>
+            <span className="mt-0.5 text-[10px] opacity-70">更多</span>
+          </div>
+        ))}
     </div>
   );
 }

@@ -51,7 +51,7 @@ export function KbIconDisplay({ icon, name, size = "md", className }: KbIconDisp
     );
   }
   return (
-    <span className={`inline-flex items-center justify-center font-medium ${boxCls} ${colorCls}`}>
+    <span className={`inline-flex items-center justify-center font-semibold ${boxCls} ${colorCls}`}>
       {getFirstLetter(name)}
     </span>
   );

@@ -139,7 +139,7 @@ export function KbMemberDialog({
       const [rows, tenant, roleRows] = await Promise.all([
         listKbMembers(kbId),
         listTenantMembers().catch(() => [] as TenantMember[]),
-        // 只看知识库域的角色：模型角色不出现在知识库成员管理里
+        // 只看知识库域的角色：模型管理角色不出现在知识库成员管理里
         listRoles("kb").catch(() => [] as OrgRole[]),
       ]);
       setMembers(rows);

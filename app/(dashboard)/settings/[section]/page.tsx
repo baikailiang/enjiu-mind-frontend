@@ -4,11 +4,15 @@ import { notFound, useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ShieldCheck } from "lucide-react";
 
+import { OntologyManagement } from "@/components/settings/ontology-management";
+import { BrowserExtensionPanel } from "@/components/settings/browser-extension-panel";
 import { OrgManagement } from "@/components/settings/org-management";
 import { PermissionAuditList } from "@/components/settings/permission-audit";
 import { PlatformManagement } from "@/components/settings/platform-management";
 import { RoleManagement } from "@/components/settings/role-management";
+import { TaskGovernance } from "@/components/settings/task-governance";
 import { UserManagement } from "@/components/settings/user-management";
+import { MemoryCenter } from "@/components/settings/memory-center";
 import { ThemePreference } from "@/components/theme/theme-toggle";
 import { cachedOrgContext, loadOrgContext } from "@/lib/org-context";
 import {
@@ -35,10 +39,18 @@ export default function Page() {
     typeof params?.section === "string" ? params.section : SETTINGS_DEFAULT_KEY;
 
   /** 先用缓存同步起手，避免「加载中」闪一下；effect 再拉一次校正 */
-  const [ctx, setCtx] = useState<{ is_superuser: boolean; tenant_role: string | null } | null>(() => {
+  const [ctx, setCtx] = useState<{
+    is_superuser: boolean;
+    tenant_role: string | null;
+    tenant_id: number;
+  } | null>(() => {
     const cached = cachedOrgContext();
     return cached
-      ? { is_superuser: Boolean(cached.is_superuser), tenant_role: cached.tenant_role ?? null }
+      ? {
+          is_superuser: Boolean(cached.is_superuser),
+          tenant_role: cached.tenant_role ?? null,
+          tenant_id: cached.tenant_id,
+        }
       : null;
   });
 
@@ -48,8 +60,12 @@ export default function Page() {
       if (alive)
         setCtx(
           loaded
-            ? { is_superuser: Boolean(loaded.is_superuser), tenant_role: loaded.tenant_role ?? null }
-            : { is_superuser: false, tenant_role: null },
+            ? {
+                is_superuser: Boolean(loaded.is_superuser),
+                tenant_role: loaded.tenant_role ?? null,
+                tenant_id: loaded.tenant_id,
+              }
+            : { is_superuser: false, tenant_role: null, tenant_id: 0 },
         );
     });
     return () => {
@@ -108,8 +124,18 @@ export default function Page() {
   }
 
   if (section === "users") return <UserManagement />;
+  if (section === "browser") return <BrowserExtensionPanel />;
+  if (section === "memory") return <MemoryCenter />;
   if (section === "orgs") return <OrgManagement />;
   if (section === "roles") return <RoleManagement />;
+  if (section === "ontology")
+    return (
+      <OntologyManagement
+        tenantId={ctx.tenant_id}
+        isSuperuser={ctx.is_superuser}
+      />
+    );
   if (section === "platform") return <PlatformManagement />;
+  if (section === "task-governance") return <TaskGovernance />;
   return <PermissionAuditList />;
 }

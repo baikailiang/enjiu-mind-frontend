@@ -192,7 +192,7 @@ export function MemoryDialog({
             <span className="mx-0.5 font-semibold text-indigo-700 dark:text-indigo-300">
               「跨应用」
             </span>
-            的记忆会在同一组织的其他智能体里沿用。这里看不到其他用户的记忆。
+            的记忆会在同一组织的其他应用里沿用。这里看不到其他用户的记忆。
           </div>
 
           {error && (
@@ -390,7 +390,7 @@ export function MemoryDialog({
         open={deleteTarget !== null}
         onOpenChange={(next) => !next && setDeleteTarget(null)}
         title="删除这条记忆？"
-        description="删除后，下一轮对话不会再使用它；需要时可以重新告诉智能体。"
+        description="删除后，下一轮对话不会再使用它；需要时可以重新补充。"
         confirmText="删除"
         destructive
         busy={busy}
