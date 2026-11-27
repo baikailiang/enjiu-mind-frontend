@@ -12,6 +12,7 @@ import {
   LayoutDashboard,
   MessageSquare,
   ShieldCheck,
+  Sparkles,
   Workflow,
   Wrench,
 } from "lucide-react";
@@ -90,6 +91,11 @@ const navGroups: NavGroup[] = [
         label: "技能",
         href: "/skills",
         icon: <Wrench className={NAV_ICON} />,
+      },
+      {
+        label: "专家市场",
+        href: "/experts",
+        icon: <Sparkles className={NAV_ICON} />,
       },
     ],
   },

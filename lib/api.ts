@@ -10,15 +10,6 @@ import type {
   KnowledgeBaseListResponse,
   KnowledgeBaseStats,
   KnowledgeBaseUpdate,
-  KnowledgePlazaListResponse,
-  KnowledgePlazaEntryInfo,
-  KnowledgePlazaPublishPayload,
-  KnowledgePlazaTopic,
-  KnowledgePlazaAggregatedTopic,
-  KnowledgePlazaComment,
-  KnowledgePlazaDocSearchItem,
-  KnowledgePlazaDocument,
-  KnowledgePlazaReviewItem,
   KnowledgeChunk,
   KnowledgeChunkCreate,
   KnowledgeChunkList,
@@ -72,6 +63,13 @@ import type {
 } from "@/types/app-channel";
 import { clearAuth, type AuthUser } from "@/lib/auth";
 import { streamSSE } from "@/components/workflow/sse";
+import type {
+  ExpertEntitlement,
+  ExpertMarketItem,
+  ExpertMarketList,
+  ExpertRecommendation,
+  ExpertReviewList,
+} from "@/types/expert-market";
 
 // 默认走同源转发（见 next.config.mjs 的 rewrites）：浏览器只看到面板自己的域名，
 // 不产生跨域请求，也就不依赖后端 CORS 名单，分享出去的页面在别人机器上也能用。
@@ -251,326 +249,6 @@ export function listKnowledgeBases(params?: {
 
 export function listKnowledgeCategories(): Promise<KnowledgeCategory[]> {
   return request<KnowledgeCategory[]>("/knowledge/categories", { auth: true });
-}
-
-export function listKnowledgePlaza(params?: {
-  keyword?: string;
-  category_id?: number;
-  sort?: "recommended" | "latest" | "popular";
-  following?: boolean;
-  page?: number;
-  page_size?: number;
-}): Promise<KnowledgePlazaListResponse> {
-  const q = new URLSearchParams();
-  if (params?.keyword) q.set("keyword", params.keyword);
-  if (params?.category_id != null) q.set("category_id", String(params.category_id));
-  if (params?.sort) q.set("sort", params.sort);
-  if (params?.following) q.set("following", "true");
-  if (params?.page) q.set("page", String(params.page));
-  if (params?.page_size) q.set("page_size", String(params.page_size));
-  const qs = q.toString();
-  return request<KnowledgePlazaListResponse>(
-    `/knowledge/plaza${qs ? `?${qs}` : ""}`,
-    { auth: true },
-  );
-}
-
-export function getKnowledgePlazaEntry(
-  kbId: number,
-): Promise<KnowledgePlazaEntryInfo> {
-  return request<KnowledgePlazaEntryInfo>(`/knowledge/${kbId}/plaza`, {
-    auth: true,
-  });
-}
-
-export function listKnowledgePlazaTopics(
-  limit = 8,
-): Promise<{ items: KnowledgePlazaTopic[] }> {
-  return request<{ items: KnowledgePlazaTopic[] }>(
-    `/knowledge/plaza/topics?limit=${limit}`,
-    { auth: true },
-  );
-}
-
-export async function uploadKnowledgePlazaCover(
-  kbId: number,
-  file: File,
-): Promise<{ kb_id: number; cover_url: string }> {
-  const form = new FormData();
-  form.append("file", file, file.name);
-  const response = await fetch(apiUrl(`/knowledge/${kbId}/plaza/cover`), {
-    method: "POST",
-    headers: authToken()
-      ? { Authorization: `Bearer ${authToken()}` }
-      : undefined,
-    body: form,
-  });
-  if (!response.ok) {
-    let detail = "";
-    try {
-      const data = (await response.json()) as { detail?: unknown };
-      detail = typeof data.detail === "string" ? data.detail : "";
-    } catch {
-      // 非 JSON 错误体沿用状态码
-    }
-    throw new Error(detail || `封面上传失败 (${response.status})`);
-  }
-  return (await response.json()) as { kb_id: number; cover_url: string };
-}
-
-export function deleteKnowledgePlazaCover(
-  kbId: number,
-): Promise<{ kb_id: number; cover_url: null }> {
-  return request<{ kb_id: number; cover_url: null }>(
-    `/knowledge/${kbId}/plaza/cover`,
-    { method: "DELETE", auth: true },
-  );
-}
-
-export function fetchKnowledgePlazaCover(kbId: number): Promise<Blob> {
-  return request<Blob>(`/knowledge/${kbId}/plaza/cover`, {
-    auth: true,
-    raw: true,
-  });
-}
-
-export function adminUnpublishKnowledgePlaza(
-  kbId: number,
-  reason: string,
-): Promise<{ kb_id: number; status: string }> {
-  return request<{ kb_id: number; status: string }>(
-    `/knowledge/${kbId}/plaza/admin-unpublish`,
-    {
-      method: "POST",
-      auth: true,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ reason }),
-    },
-  );
-}
-
-export function listKnowledgePlazaAudit(
-  limit = 100,
-): Promise<{ items: { id: number; kb_id: number; action: string; actor_id?: number; reason: string; created_at?: string }[] }> {
-  return request(`/knowledge/plaza/audit?limit=${limit}`, { auth: true });
-}
-
-export function listKnowledgePlazaAggregatedTopics(
-  limit = 12,
-): Promise<{ items: KnowledgePlazaAggregatedTopic[] }> {
-  return request<{ items: KnowledgePlazaAggregatedTopic[] }>(
-    `/knowledge/plaza/topics/aggregated?limit=${limit}`,
-    { auth: true },
-  );
-}
-
-export function listKnowledgePlazaDocuments(
-  limit = 8,
-): Promise<{ items: KnowledgePlazaDocument[] }> {
-  return request<{ items: KnowledgePlazaDocument[] }>(
-    `/knowledge/plaza/documents?limit=${limit}`,
-    { auth: true },
-  );
-}
-
-export function searchKnowledgePlazaDocuments(
-  keyword: string,
-  limit = 20,
-): Promise<{ items: KnowledgePlazaDocSearchItem[] }> {
-  const q = new URLSearchParams({ keyword, limit: String(limit) });
-  return request<{ items: KnowledgePlazaDocSearchItem[] }>(
-    `/knowledge/plaza/documents/search?${q.toString()}`,
-    { auth: true },
-  );
-}
-
-export function recordKnowledgePlazaDocumentView(
-  kbId: number,
-  taskId: string,
-): Promise<{ task_id: string; view_count: number }> {
-  return request<{ task_id: string; view_count: number }>(
-    `/knowledge/plaza/documents/${encodeURIComponent(taskId)}/view?kb_id=${kbId}`,
-    { method: "POST", auth: true },
-  );
-}
-
-export function listKnowledgePlazaRecommendations(
-  limit = 6,
-): Promise<{ items: KnowledgePlazaListResponse["items"] }> {
-  return request<{ items: KnowledgePlazaListResponse["items"] }>(
-    `/knowledge/plaza/recommendations?limit=${limit}`,
-    { auth: true },
-  );
-}
-
-export function listKnowledgePlazaReviewQueue(): Promise<{
-  items: KnowledgePlazaReviewItem[];
-}> {
-  return request<{ items: KnowledgePlazaReviewItem[] }>(
-    "/knowledge/plaza/review-queue",
-    { auth: true },
-  );
-}
-
-export function submitKnowledgePlazaReview(
-  kbId: number,
-  payload: KnowledgePlazaPublishPayload & { note?: string } = {},
-): Promise<{ kb_id: number; status: string }> {
-  return request<{ kb_id: number; status: string }>(
-    `/knowledge/${kbId}/plaza/submit-review`,
-    {
-      method: "POST",
-      auth: true,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        summary: payload.summary ?? "",
-        tags: payload.tags ?? [],
-        featured_weight: payload.featured_weight ?? 0,
-        note: payload.note ?? "",
-      }),
-    },
-  );
-}
-
-export function approveKnowledgePlazaReview(
-  kbId: number,
-  reason = "",
-): Promise<{ kb_id: number; status: string }> {
-  return request<{ kb_id: number; status: string }>(
-    `/knowledge/${kbId}/plaza/review/approve`,
-    {
-      method: "POST",
-      auth: true,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ reason }),
-    },
-  );
-}
-
-export function rejectKnowledgePlazaReview(
-  kbId: number,
-  reason: string,
-): Promise<{ kb_id: number; status: string }> {
-  return request<{ kb_id: number; status: string }>(
-    `/knowledge/${kbId}/plaza/review/reject`,
-    {
-      method: "POST",
-      auth: true,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ reason }),
-    },
-  );
-}
-
-export function toggleKnowledgePlazaReaction(
-  kbId: number,
-  kind: "like" | "favorite",
-): Promise<{
-  kind: string;
-  active: boolean;
-  like_count: number;
-  favorite_count: number;
-}> {
-  return request(`/knowledge/${kbId}/plaza/${kind}`, {
-    method: "POST",
-    auth: true,
-  });
-}
-
-export function listKnowledgePlazaComments(
-  kbId: number,
-  page = 1,
-  pageSize = 20,
-): Promise<{
-  items: KnowledgePlazaComment[];
-  total: number;
-  page: number;
-  page_size: number;
-}> {
-  return request(
-    `/knowledge/${kbId}/plaza/comments?page=${page}&page_size=${pageSize}`,
-    { auth: true },
-  );
-}
-
-export function createKnowledgePlazaComment(
-  kbId: number,
-  content: string,
-): Promise<KnowledgePlazaComment> {
-  return request<KnowledgePlazaComment>(
-    `/knowledge/${kbId}/plaza/comments`,
-    {
-      method: "POST",
-      auth: true,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content }),
-    },
-  );
-}
-
-export function deleteKnowledgePlazaComment(
-  kbId: number,
-  commentId: number,
-): Promise<{ kb_id: number; deleted: boolean }> {
-  return request<{ kb_id: number; deleted: boolean }>(
-    `/knowledge/${kbId}/plaza/comments/${commentId}`,
-    { method: "DELETE", auth: true },
-  );
-}
-
-export function publishKnowledgeToPlaza(
-  kbId: number,
-  payload: KnowledgePlazaPublishPayload = {},
-): Promise<{ kb_id: number; status: string }> {
-  return request<{ kb_id: number; status: string }>(
-    `/knowledge/${kbId}/plaza/publish`,
-    {
-      method: "POST",
-      auth: true,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        summary: payload.summary ?? "",
-        tags: payload.tags ?? [],
-        featured_weight: payload.featured_weight ?? 0,
-      }),
-    },
-  );
-}
-
-export function unpublishKnowledgeFromPlaza(
-  kbId: number,
-): Promise<{ kb_id: number; status: string }> {
-  return request<{ kb_id: number; status: string }>(
-    `/knowledge/${kbId}/plaza/unpublish`,
-    { method: "POST", auth: true },
-  );
-}
-
-export function followKnowledgePlaza(
-  kbId: number,
-): Promise<{ kb_id: number; is_following: boolean; follow_count: number }> {
-  return request<{ kb_id: number; is_following: boolean; follow_count: number }>(
-    `/knowledge/${kbId}/plaza/follow`,
-    { method: "POST", auth: true },
-  );
-}
-
-export function unfollowKnowledgePlaza(
-  kbId: number,
-): Promise<{ kb_id: number; is_following: boolean; follow_count: number }> {
-  return request<{ kb_id: number; is_following: boolean; follow_count: number }>(
-    `/knowledge/${kbId}/plaza/follow`,
-    { method: "DELETE", auth: true },
-  );
-}
-
-export function recordKnowledgePlazaView(
-  kbId: number,
-): Promise<{ kb_id: number; view_count: number }> {
-  return request<{ kb_id: number; view_count: number }>(
-    `/knowledge/${kbId}/plaza/view`,
-    { method: "POST", auth: true },
-  );
 }
 
 export function createKnowledgeCategory(payload: {
@@ -5265,4 +4943,115 @@ export function getSkillDeliveryStatus(): Promise<SkillDeliveryStatus> {
 
 export function securityApprovalEventsUrl(): string {
   return apiUrl("/security/approvals/events");
+}
+
+// ── 专家市场（P2 管理面） ─────────────────────────────────────────────
+
+export function listExpertMarket(params: {
+  q?: string;
+  category?: string;
+  sort?: string;
+  page?: number;
+  page_size?: number;
+} = {}): Promise<ExpertMarketList> {
+  const search = new URLSearchParams();
+  if (params.q?.trim()) search.set("q", params.q.trim());
+  if (params.category?.trim()) search.set("category", params.category.trim());
+  search.set("sort", params.sort || "updated");
+  search.set("page", String(params.page || 1));
+  search.set("page_size", String(params.page_size || 50));
+  const qs = search.toString();
+  return request<ExpertMarketList>(`/expert-market${qs ? `?${qs}` : ""}`, { auth: true });
+}
+
+export function listExpertReviews(
+  status = "pending",
+  page = 1,
+  pageSize = 20,
+): Promise<ExpertReviewList> {
+  const search = new URLSearchParams({
+    status,
+    page: String(page),
+    page_size: String(pageSize),
+  });
+  return request<ExpertReviewList>(`/expert-market/reviews?${search.toString()}`, { auth: true });
+}
+
+export function approveExpertVersion(versionId: number, note = ""): Promise<unknown> {
+  return request<unknown>(`/expert-market/versions/${versionId}/approve`, {
+    method: "POST",
+    auth: true,
+    body: JSON.stringify({ note }),
+  });
+}
+
+export function rejectExpertVersion(versionId: number, note = ""): Promise<unknown> {
+  return request<unknown>(`/expert-market/versions/${versionId}/reject`, {
+    method: "POST",
+    auth: true,
+    body: JSON.stringify({ note }),
+  });
+}
+
+export function disableExpertItem(bundle: string): Promise<ExpertMarketItem> {
+  return request<ExpertMarketItem>(`/expert-market/items/${encodeURIComponent(bundle)}/disable`, {
+    method: "POST",
+    auth: true,
+  });
+}
+
+export function listExpertEntitlements(bundle: string): Promise<{ items: ExpertEntitlement[] }> {
+  return request<{ items: ExpertEntitlement[] }>(
+    `/expert-market/items/${encodeURIComponent(bundle)}/entitlements`,
+    { auth: true },
+  );
+}
+
+export function grantExpertEntitlement(
+  bundle: string,
+  body: { kind: string; user_id?: number; expires_at?: string; source?: string },
+): Promise<{ id: number; bundle: string; kind: string; user_id: number | null }> {
+  return request(`/expert-market/items/${encodeURIComponent(bundle)}/entitlements`, {
+    method: "POST",
+    auth: true,
+    body: JSON.stringify(body),
+  });
+}
+
+export function revokeExpertEntitlement(id: number): Promise<{ deleted: boolean }> {
+  return request<{ deleted: boolean }>(`/expert-market/entitlements/${id}`, {
+    method: "DELETE",
+    auth: true,
+  });
+}
+
+export function listExpertRecommendations(scenario = ""): Promise<{
+  items: ExpertRecommendation[];
+  scenario: string;
+}> {
+  const search = new URLSearchParams({ scenario, limit: "20" });
+  return request<{ items: ExpertRecommendation[]; scenario: string }>(
+    `/expert-market/recommendations?${search.toString()}`,
+    { auth: true },
+  );
+}
+
+export function upsertExpertRecommendation(body: {
+  bundle: string;
+  scenario?: string;
+  priority?: number;
+  note?: string;
+}): Promise<{ id: number; bundle: string; scenario: string; priority: number; note: string }> {
+  return request("/expert-market/recommendations", {
+    method: "POST",
+    auth: true,
+    body: JSON.stringify(body),
+  });
+}
+
+export function deleteExpertRecommendation(id: number): Promise<{ deleted: boolean }> {
+  return request<{ deleted: boolean }>(`/expert-market/recommendations/${id}`, {
+    method: "DELETE",
+    auth: true,
+  });
 }

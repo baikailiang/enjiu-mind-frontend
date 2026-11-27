@@ -11,7 +11,6 @@ import {
   FileText,
   Folder,
   FolderPlus,
-  Globe,
   LayoutGrid,
   List as ListIcon,
   Lock,
@@ -42,7 +41,6 @@ import {
 import { Pagination } from "@/components/ui/pagination";
 import { ICONS, KbIconDisplay } from "@/components/knowledge/kb-icon";
 import { KbStats, formatCompact } from "@/components/knowledge/kb-stats";
-import { PlazaPublishDialog } from "@/components/knowledge/plaza-publish-dialog";
 import {
   VisibilityPicker,
   VISIBILITY_LABELS,
@@ -869,16 +867,12 @@ function VisibilityBadge({ visibility }: { visibility?: string | null }) {
 
 function KbCard({
   kb,
-  busy,
   onEdit,
   onDelete,
-  onPlazaToggle,
 }: {
   kb: KnowledgeBase;
-  busy?: boolean;
   onEdit: (kb: KnowledgeBase) => void;
   onDelete: (kb: KnowledgeBase) => void;
-  onPlazaToggle: (kb: KnowledgeBase) => void;
 }) {
   /** 卡片整体是个链接，所以按钮必须自己吞掉点击，否则会跳详情页 */
   function actionHandler(action: (kb: KnowledgeBase) => void) {
@@ -903,23 +897,6 @@ function KbCard({
           与详情页「成员管理 / 重建索引」直接隐藏的口径也自相矛盾。） */}
       {kb.can_manage && (
         <div className="absolute right-2 top-2 flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
-          {(!kb.visibility || kb.visibility === VISIBILITY_PUBLIC) && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={actionHandler(onPlazaToggle)}
-              aria-label={kb.plaza_status === "published" ? `从广场下架 ${kb.name}` : `发布到知识广场 ${kb.name}`}
-              title={kb.plaza_status === "published" ? "从知识广场下架" : "发布到知识广场"}
-              className={cn(
-                "rounded-md p-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 disabled:opacity-40",
-                kb.plaza_status === "published"
-                  ? "text-brand-600 hover:bg-brand-50 dark:text-brand-300 dark:hover:bg-brand-500/15"
-                  : "text-slate-400 hover:bg-brand-50 hover:text-brand-700 dark:text-stone-500 dark:hover:bg-brand-500/15 dark:hover:text-brand-300",
-              )}
-            >
-              <Globe className="h-3.5 w-3.5" />
-            </button>
-          )}
           <button
             type="button"
             onClick={actionHandler(onEdit)}
@@ -991,16 +968,12 @@ function KbCard({
 
 function KbTable({
   items,
-  busyKbId,
   onEdit,
   onDelete,
-  onPlazaToggle,
 }: {
   items: KnowledgeBase[];
-  busyKbId?: number | null;
   onEdit: (kb: KnowledgeBase) => void;
   onDelete: (kb: KnowledgeBase) => void;
-  onPlazaToggle: (kb: KnowledgeBase) => void;
 }) {
   function actionHandler(action: (kb: KnowledgeBase) => void) {
     return (e: React.MouseEvent, kb: KnowledgeBase) => {
@@ -1067,31 +1040,6 @@ function KbTable({
                 <td className="px-4 py-2.5">
                   {kb.can_manage ? (
                     <div className="flex items-center justify-end gap-0.5">
-                      {(!kb.visibility || kb.visibility === VISIBILITY_PUBLIC) && (
-                        <button
-                          type="button"
-                          disabled={busyKbId === kb.id}
-                          onClick={(e) => actionHandler(onPlazaToggle)(e, kb)}
-                          aria-label={
-                            kb.plaza_status === "published"
-                              ? `从广场下架 ${kb.name}`
-                              : `发布到知识广场 ${kb.name}`
-                          }
-                          title={
-                            kb.plaza_status === "published"
-                              ? "从知识广场下架"
-                              : "发布到知识广场"
-                          }
-                          className={cn(
-                            "rounded-md p-1.5 transition-colors disabled:opacity-40",
-                            kb.plaza_status === "published"
-                              ? "text-brand-600 hover:bg-brand-50 dark:text-brand-300 dark:hover:bg-brand-500/15"
-                              : "text-slate-400 hover:bg-brand-50 hover:text-brand-700 dark:text-stone-500 dark:hover:bg-brand-500/15 dark:hover:text-brand-300",
-                          )}
-                        >
-                          <Globe className="h-3.5 w-3.5" />
-                        </button>
-                      )}
                       <button
                         type="button"
                         onClick={(e) => actionHandler(onEdit)(e, kb)}
@@ -1214,8 +1162,6 @@ export default function KnowledgePage() {
   const [createPresetCategoryId, setCreatePresetCategoryId] = useState<number | null>(null);
   const [editingKb, setEditingKb] = useState<KnowledgeBase | null>(null);
   const [deletingKb, setDeletingKb] = useState<KnowledgeBase | null>(null);
-  const [plazaTarget, setPlazaTarget] = useState<KnowledgeBase | null>(null);
-  const [plazaDialogOpen, setPlazaDialogOpen] = useState(false);
   /** 自增一次强制重新拉取（增删之后用） */
   const [reloadKey, setReloadKey] = useState(0);
   /** 排序：updated 最近更新 / name 名称 / docs 文档数（交给接口，跨页有效） */
@@ -1348,11 +1294,6 @@ export default function KnowledgePage() {
     setCreatePresetCategoryId(null);
     setPage(1);
     setReloadKey((k) => k + 1);
-  }
-
-  function openPlazaDialog(kb: KnowledgeBase) {
-    setPlazaTarget(kb);
-    setPlazaDialogOpen(true);
   }
 
   /** 删除成功：留在当前筛选和页码上重新拉一次，让后面的数据补上来 */
@@ -1711,13 +1652,6 @@ export default function KnowledgePage() {
               </button>
             )}
           </div>
-          <Link
-            href="/knowledge/plaza"
-            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[10px] border border-brand-200/70 bg-white/80 px-3 text-[13px] font-medium text-brand-700 transition-colors hover:border-brand-300 hover:bg-brand-50 dark:border-white/10 dark:bg-white/5 dark:text-brand-300 dark:hover:bg-white/10"
-          >
-            <Globe className="h-4 w-4" aria-hidden />
-            知识广场
-          </Link>
           <Button
             size="sm"
             onClick={() => openCreateKb()}
@@ -1877,7 +1811,6 @@ export default function KnowledgePage() {
                       kb={kb}
                       onEdit={setEditingKb}
                       onDelete={setDeletingKb}
-                      onPlazaToggle={openPlazaDialog}
                     />
                   ))}
                 </div>
@@ -1886,7 +1819,6 @@ export default function KnowledgePage() {
                   items={items}
                   onEdit={setEditingKb}
                   onDelete={setDeletingKb}
-                  onPlazaToggle={openPlazaDialog}
                 />
               )}
             </div>
@@ -1941,18 +1873,6 @@ export default function KnowledgePage() {
           if (!v) setDeletingCategory(null);
         }}
         onDeleted={handleCategoryDeleted}
-      />
-
-      <PlazaPublishDialog
-        kb={plazaTarget}
-        open={plazaDialogOpen}
-        onOpenChange={(open) => {
-          setPlazaDialogOpen(open);
-          if (!open) setPlazaTarget(null);
-        }}
-        onSaved={() => {
-          setReloadKey((current) => current + 1);
-        }}
       />
     </div>
   );
