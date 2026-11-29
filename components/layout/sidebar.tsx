@@ -13,6 +13,7 @@ import {
   MessageSquare,
   ShieldCheck,
   Sparkles,
+  Store,
   Workflow,
   Wrench,
 } from "lucide-react";
@@ -91,6 +92,13 @@ const navGroups: NavGroup[] = [
         label: "技能",
         href: "/skills",
         icon: <Wrench className={NAV_ICON} />,
+      },
+      {
+        // 技能市场是面向桌面端分发的 ZIP 技能包（独立 /skill-market），
+        // 与上面的业务技能页互不影响，所以单列一个入口
+        label: "技能市场",
+        href: "/skill-market",
+        icon: <Store className={NAV_ICON} />,
       },
       {
         label: "专家市场",

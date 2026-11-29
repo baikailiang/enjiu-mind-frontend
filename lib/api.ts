@@ -70,6 +70,15 @@ import type {
   ExpertRecommendation,
   ExpertReviewList,
 } from "@/types/expert-market";
+import type {
+  SkillMarketConfig,
+  SkillMarketDetail,
+  SkillMarketInstallReportPayload,
+  SkillMarketInstallResult,
+  SkillMarketList,
+  SkillMarketPublishPayload,
+  SkillMarketPublishResult,
+} from "@/types/skill-market";
 
 // 默认走同源转发（见 next.config.mjs 的 rewrites）：浏览器只看到面板自己的域名，
 // 不产生跨域请求，也就不依赖后端 CORS 名单，分享出去的页面在别人机器上也能用。
@@ -5054,4 +5063,93 @@ export function deleteExpertRecommendation(id: number): Promise<{ deleted: boole
     method: "DELETE",
     auth: true,
   });
+}
+
+// ── 技能市场（独立 /skill-market：ZIP 技能包，根目录 SKILL.md） ──────────────
+//
+// 与上面的 `/skill-packs` 业务技能包是两套接口：这里是独立表、独立存储前缀，
+// 面向桌面端分发。写接口（publish）后端只放行组织管理员；
+// 平台公共技能（visibility=public）只有平台超管可发布。
+
+export function listSkillMarket(params: {
+  q?: string;
+  category?: string;
+  sort?: string;
+  page?: number;
+  page_size?: number;
+} = {}): Promise<SkillMarketList> {
+  const search = new URLSearchParams();
+  if (params.q?.trim()) search.set("q", params.q.trim());
+  if (params.category?.trim()) search.set("category", params.category.trim());
+  search.set("sort", params.sort || "updated");
+  search.set("page", String(params.page || 1));
+  // 后端上限 50，超出会被 422 拒掉
+  search.set("page_size", String(params.page_size || 20));
+  return request<SkillMarketList>(`/skill-market?${search.toString()}`, { auth: true });
+}
+
+export function getSkillMarketItem(slug: string): Promise<SkillMarketDetail> {
+  return request<SkillMarketDetail>(`/skill-market/items/${encodeURIComponent(slug)}`, {
+    auth: true,
+  });
+}
+
+/**
+ * 发布技能包（multipart）。
+ *
+ * 表单字段名与后端 `UploadFile` 参数一致：`package`（而非 file）。
+ * 不手动设置 Content-Type —— 交给浏览器带上 boundary。
+ */
+export function publishSkillMarketPackage(
+  payload: SkillMarketPublishPayload,
+): Promise<SkillMarketPublishResult> {
+  const form = new FormData();
+  form.append("package", payload.file);
+  form.append("changelog", payload.changelog ?? "");
+  form.append("visibility", payload.visibility ?? "tenant");
+  form.append("category", payload.category ?? "");
+  form.append("slug", payload.slug ?? "");
+  form.append("version", payload.version ?? "");
+  return request<SkillMarketPublishResult>("/skill-market/publish", {
+    method: "POST",
+    auth: true,
+    body: form,
+  });
+}
+
+/** 下载技能包 ZIP（不传 version 时取最新版本）。 */
+export async function downloadSkillMarketBundle(slug: string, version = ""): Promise<void> {
+  const target = version.trim();
+  const qs = target ? `?version=${encodeURIComponent(target)}` : "";
+  const blob = await request<Blob>(
+    `/skill-market/bundles/${encodeURIComponent(slug)}/download${qs}`,
+    { auth: true, raw: true },
+  );
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = target ? `${slug}-${target}.zip` : `${slug}.zip`;
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+
+/** 上报安装/卸载（桌面端调用；Web 管理面不使用）。 */
+export function reportSkillMarketInstall(
+  slug: string,
+  payload: SkillMarketInstallReportPayload = {},
+): Promise<SkillMarketInstallResult> {
+  return request<SkillMarketInstallResult>(
+    `/skill-market/items/${encodeURIComponent(slug)}/install-report`,
+    {
+      method: "POST",
+      auth: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+/** 技能市场运行配置（目录容量上限、停用清单、审批规则）。 */
+export function getSkillMarketConfig(): Promise<SkillMarketConfig> {
+  return request<SkillMarketConfig>("/skill-market/config", { auth: true });
 }
