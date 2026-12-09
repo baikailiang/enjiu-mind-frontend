@@ -30,7 +30,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cachedOrgContext, loadOrgContext } from "@/lib/org-context";
-import { SETTINGS_SECTIONS, sectionVisibleFor, settingsHref } from "@/lib/settings-sections";
+import { SETTINGS_SECTIONS, isOrgAdmin, sectionVisibleFor, settingsHref } from "@/lib/settings-sections";
 import { getCurrentUser, securityApprovalEventsUrl } from "@/lib/api";
 import { authToken } from "@/lib/api";
 import { streamSSE } from "@/components/workflow/sse";
@@ -296,6 +296,8 @@ export function Sidebar({
   const visibleSections = SETTINGS_SECTIONS.filter(
     (s) => !s.hiddenInNav && sectionVisibleFor(s, orgCtx),
   );
+  /** 学校管理端入口：与设置分区同一口径（平台超管或 owner/admin） */
+  const canManageAdmin = isOrgAdmin(orgCtx);
   const roleLabel = user?.is_superuser
     ? "超级管理员"
     : orgCtx?.tenant_role === "owner"
@@ -526,6 +528,7 @@ export function Sidebar({
           user={user}
           roleLabel={roleLabel}
           canManageSettings={visibleSections.length > 0}
+          canManageAdmin={canManageAdmin}
           collapsed={collapsed}
           drawerOpen={mobileOpen}
           onLogout={handleLogout}

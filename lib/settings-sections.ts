@@ -68,16 +68,31 @@ export function findSettingsSection(key: string | undefined): SettingsSection | 
   return SETTINGS_SECTIONS.find((s) => s.key === key);
 }
 
+export interface OrgRoleContext {
+  is_superuser: boolean;
+  tenant_role: string | null;
+}
+
+/**
+ * 组织管理员判定 —— 设置分区、客户端侧栏的管理入口、学校管理端守卫共用。
+ * 与后端 `require_org_admin` 同一条判定：
+ * 组织管理员 = 平台超管 或 本组织成员表里角色为 owner/admin。
+ */
+export function isOrgAdmin(ctx: OrgRoleContext | null | undefined): boolean {
+  if (!ctx) return false;
+  return Boolean(ctx.is_superuser) || ctx.tenant_role === "owner" || ctx.tenant_role === "admin";
+}
+
 /**
  * 某分区对当前用户是否可见。与后端 `require_org_admin` 同一条判定：
  * 组织管理员 = 平台超管 或 本组织成员表里角色为 owner/admin。
  */
 export function sectionVisibleFor(
   section: SettingsSection,
-  ctx: { is_superuser: boolean; tenant_role: string | null } | null | undefined,
+  ctx: OrgRoleContext | null | undefined,
 ): boolean {
   if (!ctx) return false;
   if (section.visibility === "everyone") return true;
   if (section.visibility === "platform") return Boolean(ctx.is_superuser);
-  return Boolean(ctx.is_superuser) || ctx.tenant_role === "owner" || ctx.tenant_role === "admin";
+  return isOrgAdmin(ctx);
 }

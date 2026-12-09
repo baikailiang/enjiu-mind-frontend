@@ -8,6 +8,7 @@ import {
   ChevronUp,
   LogOut,
   Puzzle,
+  School,
   Settings,
   User,
 } from "lucide-react";
@@ -70,6 +71,7 @@ export function AccountMenu({
   user,
   roleLabel,
   canManageSettings,
+  canManageAdmin,
   collapsed,
   drawerOpen = false,
   onLogout,
@@ -78,6 +80,8 @@ export function AccountMenu({
   user: AuthUser | null;
   roleLabel: string;
   canManageSettings: boolean;
+  /** 平台超管或本组织 owner/admin：显示学校管理端入口 */
+  canManageAdmin: boolean;
   collapsed: boolean;
   drawerOpen?: boolean;
   onLogout: () => void;
@@ -211,21 +215,34 @@ export function AccountMenu({
             </div>
           </div>
 
-          {canManageSettings ? (
+          {canManageSettings || canManageAdmin ? (
             <>
               <div className="mx-2 my-1 h-px bg-brand-100/70 dark:bg-white/10" />
               <div className="px-2">
                 <p className="mb-1 text-[10px] font-semibold tracking-[0.12em] text-slate-400 dark:text-stone-500">
                   管理
                 </p>
-                <MenuLink
-                  href="/settings"
-                  icon={Settings}
-                  label="系统设置"
-                  description="成员、角色、审计与平台配置"
-                  tone="amber"
-                  onSelect={closeAfterNavigate}
-                />
+                <div className="space-y-0.5">
+                  {canManageAdmin ? (
+                    <MenuLink
+                      href="/admin/orgs"
+                      icon={School}
+                      label="学校管理端"
+                      description="组织机构、成员、模型与审计"
+                      onSelect={closeAfterNavigate}
+                    />
+                  ) : null}
+                  {canManageSettings ? (
+                    <MenuLink
+                      href="/settings"
+                      icon={Settings}
+                      label="系统设置"
+                      description="成员、角色、审计与平台配置"
+                      tone="amber"
+                      onSelect={closeAfterNavigate}
+                    />
+                  ) : null}
+                </div>
               </div>
             </>
           ) : null}

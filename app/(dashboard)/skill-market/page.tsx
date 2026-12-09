@@ -678,7 +678,7 @@ function PublishSkillDialog({
   const [visibility, setVisibility] = useState<SkillMarketVisibility>("tenant");
   const [category, setCategory] = useState("");
   const [slug, setSlug] = useState("");
-  const [version, setVersion] = useState("1.0.0");
+  const [version, setVersion] = useState("");
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -690,7 +690,7 @@ function PublishSkillDialog({
     setVisibility("tenant");
     setCategory("");
     setSlug("");
-    setVersion("1.0.0");
+    setVersion("");
     setBusy(false);
     if (fileRef.current) fileRef.current.value = "";
   }, [open]);
@@ -789,7 +789,7 @@ function PublishSkillDialog({
                 id="skill-market-version"
                 value={version}
                 maxLength={32}
-                placeholder="1.0.0"
+                placeholder="留空使用包内版本"
                 onChange={(event) => setVersion(event.target.value)}
               />
               <p className="text-[11.5px] text-slate-400 dark:text-stone-500">
