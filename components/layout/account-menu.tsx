@@ -225,10 +225,10 @@ export function AccountMenu({
                 <div className="space-y-0.5">
                   {canManageAdmin ? (
                     <MenuLink
-                      href="/admin/orgs"
+                      href="/admin/models"
                       icon={School}
                       label="学校管理端"
-                      description="组织机构、成员、模型与审计"
+                      description="模型、连接器与审计"
                       onSelect={closeAfterNavigate}
                     />
                   ) : null}

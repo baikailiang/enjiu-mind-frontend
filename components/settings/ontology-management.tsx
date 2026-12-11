@@ -24,11 +24,8 @@ import {
   deleteOntologyEntry,
   deleteOntologyLink,
   getOntologyStatus,
-  importOntologySeed,
   listOntologyReleases,
-  listTenants,
   publishOntology,
-  seedOntology,
   updateOntologyEntry,
   type OntologyBrowse,
   type OntologyChangeItem,
@@ -36,7 +33,6 @@ import {
   type OntologyLinkKind,
   type OntologyRelease,
   type OntologyStatus,
-  type TenantInfo,
 } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import {
@@ -59,7 +55,6 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ConfirmDialog } from "@/components/settings/confirm-dialog";
-import { KgraphHealthCard } from "@/components/settings/kgraph-health-card";
 import {
   Chip,
   EmptyState,
@@ -334,15 +329,9 @@ function LinkOptions({
   );
 }
 
-export function OntologyManagement({
-  tenantId,
-  isSuperuser,
-}: {
-  tenantId: number;
-  isSuperuser: boolean;
-}) {
-  const [scope, setScope] = useState<number>(tenantId);
-  const [tenants, setTenants] = useState<TenantInfo[]>([]);
+export function OntologyManagement({ tenantId }: { tenantId: number }) {
+  // 学校端只有本组织一个范围（不再有平台/跨组织切换）
+  const scope = tenantId;
   const [browse, setBrowse] = useState<OntologyBrowse | null>(null);
   const [status, setStatus] = useState<OntologyStatus | null>(null);
   const [releases, setReleases] = useState<OntologyRelease[]>([]);
@@ -358,7 +347,6 @@ export function OntologyManagement({
 
   const [forceVectors, setForceVectors] = useState(false);
   const [strictVectors, setStrictVectors] = useState(true);
-  const [seedForce, setSeedForce] = useState(false);
 
   const [entryForm, setEntryForm] = useState<{
     def: EntityDef;
@@ -373,25 +361,6 @@ export function OntologyManagement({
     right: string;
   } | null>(null);
   const [linkDelete, setLinkDelete] = useState<{ def: LinkDef; row: OntologyRow } | null>(null);
-
-  useEffect(() => {
-    setScope(tenantId);
-  }, [tenantId]);
-
-  useEffect(() => {
-    if (!isSuperuser) return;
-    let alive = true;
-    void listTenants()
-      .then((items) => {
-        if (alive) setTenants(items);
-      })
-      .catch(() => {
-        if (alive) setTenants([]);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [isSuperuser]);
 
   const reload = useCallback(async () => {
     const seq = ++requestSeq.current;
@@ -428,24 +397,14 @@ export function OntologyManagement({
     setVisible(50);
   }, [scope, entityKind, linkKind]);
 
-  const scopeName = useMemo(() => {
-    if (scope === 0) return "平台词表";
-    const tenant = tenants.find((item) => item.id === scope);
-    if (tenant) return tenant.name;
-    return scope === tenantId ? "本组织" : `组织 #${scope}`;
-  }, [scope, tenants, tenantId]);
+  const scopeName = useMemo(() => "本组织", []);
 
   const currentEntity = ENTITY_DEFS.find((item) => item.kind === entityKind) ?? ENTITY_DEFS[0];
   const currentLink = LINK_DEFS.find((item) => item.kind === linkKind) ?? LINK_DEFS[0];
 
   const scopeLabel = useCallback(
-    (id: number) => {
-      if (id === 0) return "平台";
-      const tenant = tenants.find((item) => item.id === id);
-      if (tenant) return tenant.name;
-      return id === tenantId ? "本组织" : `组织 #${id}`;
-    },
-    [tenants, tenantId],
+    (id: number) => (id === 0 ? "平台" : id === tenantId ? "本组织" : `组织 #${id}`),
+    [tenantId],
   );
 
   const entityRows = useMemo(() => {
@@ -474,7 +433,7 @@ export function OntologyManagement({
     );
   }, [browse, currentLink, keyword, linkKind]);
 
-  const scopeEditable = scope !== 0 || isSuperuser;
+  const scopeEditable = true;
   const canEditRow = useCallback(
     (row: OntologyRow) => scopeEditable && Number(row.tenant_id ?? 0) === scope,
     [scope, scopeEditable],
@@ -622,35 +581,6 @@ export function OntologyManagement({
     }
   }
 
-  async function handleImportSeed() {
-    setBusy(true);
-    try {
-      const counts = await importOntologySeed();
-      toast.success(
-        `平台种子已导入：标准 ${counts.standards ?? 0}、岗位 ${counts.job_roles ?? 0}、技能 ${counts.skills ?? 0}、概念 ${counts.concepts ?? 0}`,
-      );
-      await reload();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "导入失败");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleSeedPublish() {
-    setBusy(true);
-    try {
-      const result = await seedOntology(seedForce);
-      toast.success(`平台种子已导入并发布：#${result.release_id}`);
-      if (result.warning) toast.warning(String(result.warning));
-      await reload();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "种子导入与发布失败");
-    } finally {
-      setBusy(false);
-    }
-  }
-
   const counts = status?.counts ?? {};
   const linkTotal =
     (counts.skill_role_links ?? 0) +
@@ -662,27 +592,9 @@ export function OntologyManagement({
       <Panel className="flex flex-wrap items-center gap-2 px-4 py-3">
         <Layers className="h-4 w-4 text-slate-400 dark:text-stone-500" aria-hidden />
         <span className="text-[13px] font-medium text-slate-500 dark:text-stone-400">管理范围</span>
-        {isSuperuser ? (
-          <Select value={String(scope)} onValueChange={(value) => setScope(Number(value))}>
-            <SelectTrigger className="h-9 w-[240px]">
-              <SelectValue placeholder="选择范围" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="0">平台词表（全平台共享）</SelectItem>
-              {tenants.map((tenant) => (
-                <SelectItem key={tenant.id} value={String(tenant.id)}>
-                  {tenant.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        ) : (
-          <Chip tone="brand">{scopeName}</Chip>
-        )}
+        <Chip tone="brand">{scopeName}</Chip>
         <span className="text-[12.5px] text-slate-400 dark:text-stone-500">
-          {scope === 0
-            ? "平台词条对所有组织可见，只有平台超管能修改"
-            : "可见范围 = 平台词条 + 本组织自定义词条"}
+          可见范围 = 平台词条 + 本组织自定义词条；平台词条只读
         </span>
         <Button
           type="button"
@@ -745,7 +657,6 @@ export function OntologyManagement({
             )}
           </Panel>
 
-          {isSuperuser ? <KgraphHealthCard /> : null}
         </TabsContent>
 
         <TabsContent value="vocabulary">
@@ -1069,44 +980,11 @@ export function OntologyManagement({
               </div>
               {!scopeEditable ? (
                 <p className="text-[12.5px] text-amber-600 dark:text-amber-300">
-                  当前范围只读：平台词条由平台超管发布，组织词条由本组织管理员发布。
+                  当前范围只读：词条由本组织管理员维护。
                 </p>
               ) : null}
             </div>
           </Panel>
-
-          {isSuperuser ? (
-            <Panel>
-              <PanelToolbar>
-                <Database className="h-4 w-4 text-slate-400 dark:text-stone-500" aria-hidden />
-                <span className="text-[15px] font-semibold text-slate-800 dark:text-stone-100">
-                  平台种子（仅超管）
-                </span>
-              </PanelToolbar>
-              <div className="flex flex-col gap-4 px-4 py-4">
-                <p className="text-[13px] leading-relaxed text-slate-500 dark:text-stone-400">
-                  写入内置的平台基础词表，适合首次部署或内置词条更新后使用。
-                </p>
-                <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
-                  <label className="flex items-center gap-2 text-[13px] text-slate-600 dark:text-stone-300">
-                    <Switch checked={seedForce} onCheckedChange={setSeedForce} />
-                    重算概念向量
-                  </label>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => void handleImportSeed()}
-                    disabled={busy}
-                  >
-                    仅导入词表（不发布）
-                  </Button>
-                  <Button type="button" onClick={() => void handleSeedPublish()} disabled={busy}>
-                    导入并发布
-                  </Button>
-                </div>
-              </div>
-            </Panel>
-          ) : null}
 
           <Panel>
             <PanelToolbar>

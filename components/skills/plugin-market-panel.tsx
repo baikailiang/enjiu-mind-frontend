@@ -23,7 +23,7 @@ import {
   pluginInstallEventsUrl,
   uninstallPlugin,
 } from "@/lib/api";
-import { streamSSE } from "@/components/workflow/sse";
+import { streamSSE } from "@/lib/sse";
 import type {
   PluginCard,
   PluginEngine,

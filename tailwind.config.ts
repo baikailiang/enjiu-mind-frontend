@@ -38,6 +38,15 @@ const config: Config = {
   				'Roboto',
   				'"Microsoft YaHei"',
   				'sans-serif'
+  			],
+  			// 学校管理端：与原型同一字体栈。中文与数字都走微软雅黑 UI（有 hinting，
+  			// 小字号锐利），不经过 Inter / Noto Sans SC 这类没有 hinting 的可变字体
+  			admin: [
+  				'"Microsoft YaHei UI"',
+  				'"PingFang SC"',
+  				'"Microsoft YaHei"',
+  				'system-ui',
+  				'sans-serif'
   			]
   		},
   		// 设计规范里的语义字号：页面/区块/卡片标题与正文各一档，

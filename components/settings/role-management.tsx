@@ -7,7 +7,6 @@ import {
   Check,
   Cpu,
   Crown,
-  Eye,
   FileText,
   Info,
   KeyRound,
@@ -40,7 +39,6 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ConfirmDialog } from "@/components/settings/confirm-dialog";
 import {
   Chip,
@@ -55,8 +53,7 @@ import {
 /**
  * 「新建角色」入口开关。
  *
- * 当前**关闭**：知识库角色（owner / editor）与模型管理角色（org_admin /
- * org_member）只提供内置角色，不开放自定义角色的新建入口。
+ * 当前**关闭**：知识库角色（owner / editor）只提供内置角色，不开放自定义角色的新建入口。
  * 关掉它同时收起两处入口 —— 面板工具条上的按钮，与卡片网格末尾的虚线「新建角色」卡片。
  *
  * 将来要恢复自定义角色，把这里置回 `true` 即可，创建抽屉与 `POST /org/roles`
@@ -64,11 +61,8 @@ import {
  */
 const CREATE_ROLE_ENABLED: boolean = false;
 
-/** 两个作用域的页签：文案与「在哪分配」的提示 */
-const SCOPE_TABS: { value: "kb" | "org"; label: string; hint: string }[] = [
-  { value: "kb", label: "知识库角色", hint: "知识库角色只承载知识库权限，在「知识库成员管理」中分配。" },
-  { value: "org", label: "模型管理角色", hint: "只承载模型中心权限，在「组织成员管理」中分配。" },
-];
+/** 角色作用域只剩知识库（模型管理权限已下线） */
+const SCOPE_HINT = "知识库角色只承载知识库权限，在「知识库成员管理」中分配。";
 
 /** 资源类型的中文标签 */
 const RESOURCE_LABEL: Record<string, string> = {
@@ -86,18 +80,14 @@ const RESOURCE_LABEL: Record<string, string> = {
  * 遇到未预置的角色码不会渲染成空白。
  */
 const BUILTIN_ROLE_TONE: Record<string, ChipTone> = {
-  owner: "brand",     // 顶级权限
-  editor: "green",    // 次权限
-  org_admin: "brand", // 模型管理员：模型全量权限
-  org_member: "gray", // 模型成员：仅可查看
+  owner: "brand",  // 顶级权限
+  editor: "green", // 次权限
 };
 
 /** role.code → 对应的 tailwind 文字色（用于卡片上的代码标识和描述），未命中走兜底 */
 const ROLE_CODE_COLOR: Record<string, string> = {
   owner: "text-brand-600 dark:text-brand-300",
   editor: "text-emerald-600 dark:text-emerald-300",
-  org_admin: "text-brand-600 dark:text-brand-300",
-  org_member: "text-slate-500 dark:text-stone-400",
 };
 
 /** 根据资源类型返回契合的图标 */
@@ -138,23 +128,6 @@ function getRoleVisual(code: string, isBuiltin: boolean) {
           activeBorder: "border-emerald-500 dark:border-emerald-400",
           activeBg: "bg-gradient-to-br from-emerald-50/80 via-white/85 to-emerald-50/20 dark:from-emerald-500/15 dark:via-white/[0.04] dark:to-transparent",
         };
-      // 模型管理角色：管理员（模型全量权限）用盾牌，成员（仅可查看）用眼睛
-      case "org_admin":
-        return {
-          icon: ShieldCheck,
-          badgeBg: "bg-brand-50 text-brand-600 border-brand-200/80 dark:bg-brand-500/15 dark:text-brand-300 dark:border-brand-500/30",
-          ringColor: "ring-brand-400/40 dark:ring-brand-400/30",
-          activeBorder: "border-brand-500 dark:border-brand-400",
-          activeBg: "bg-gradient-to-br from-brand-50/90 via-white/85 to-brand-50/30 dark:from-brand-500/15 dark:via-white/[0.04] dark:to-transparent",
-        };
-      case "org_member":
-        return {
-          icon: Eye,
-          badgeBg: "bg-slate-100 text-slate-600 border-slate-200/80 dark:bg-white/10 dark:text-stone-300 dark:border-white/15",
-          ringColor: "ring-slate-400/40 dark:ring-stone-400/30",
-          activeBorder: "border-slate-400 dark:border-stone-400",
-          activeBg: "bg-gradient-to-br from-slate-50/90 via-white/85 to-slate-100/30 dark:from-white/10 dark:via-white/[0.04] dark:to-transparent",
-        };
       default:
         return {
           icon: Shield,
@@ -189,7 +162,7 @@ function getRoleVisual(code: string, isBuiltin: boolean) {
  */
 export function RoleManagement() {
   /** 当前页签的作用域：决定拉哪些角色/权限，以及新建角色的归属域 */
-  const [scope, setScope] = useState<"kb" | "org">("kb");
+  const scope = "kb" as const;
   const [roles, setRoles] = useState<OrgRole[]>([]);
   const [permissions, setPermissions] = useState<PermissionDef[]>([]);
   const [loading, setLoading] = useState(true);
@@ -201,7 +174,7 @@ export function RoleManagement() {
   const [editorOpen, setEditorOpen] = useState(false);
   const [editing, setEditing] = useState<OrgRole | null>(null);
   /** 抽屉里正在编辑/新建的角色属于哪个域（编辑沿用角色自身 scope） */
-  const [editorScope, setEditorScope] = useState<"kb" | "org">("kb");
+  const [editorScope, setEditorScope] = useState<"kb">("kb");
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -326,37 +299,9 @@ export function RoleManagement() {
 
   return (
     <div className="flex flex-col gap-4">
-      {/* ── 作用域页签：知识库角色 / 模型管理角色 ─────────────────── */}
-      <div className="flex flex-col gap-2">
-        <Tabs value={scope} onValueChange={(v) => setScope(v as "kb" | "org")}>
-          <TabsList>
-            {SCOPE_TABS.map((t) => (
-              <TabsTrigger key={t.value} value={t.value}>
-                {t.label}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
-        {scope === "org" ? (
-          <div className="flex items-start gap-2.5 rounded-xl border border-brand-100/70 bg-brand-50/40 px-3.5 py-3 dark:border-brand-500/20 dark:bg-brand-500/[0.06]">
-            <span className="mt-px flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-white/80 text-brand-600 shadow-[0_1px_2px_rgba(20,30,50,0.05)] dark:bg-white/10 dark:text-brand-300">
-              <Info className="h-3.5 w-3.5" aria-hidden />
-            </span>
-            <div className="min-w-0 space-y-0.5">
-              <p className="text-[13px] font-medium text-brand-800 dark:text-brand-200">
-                模型管理角色只控制模型中心
-              </p>
-              <p className="text-[12.5px] leading-relaxed text-slate-600 dark:text-stone-300">
-                可查看、新增、编辑、删除模型；不影响知识库权限，也不限定任务和问答中可选的模型范围。
-              </p>
-            </div>
-          </div>
-        ) : (
-          <p className="text-[12.5px] leading-relaxed text-slate-500 dark:text-stone-400">
-            {SCOPE_TABS.find((t) => t.value === scope)?.hint}
-          </p>
-        )}
-      </div>
+      <p className="text-[12.5px] leading-relaxed text-slate-500 dark:text-stone-400">
+        {SCOPE_HINT}
+      </p>
 
       {/* ── 角色卡片总览面板 ───────────────────────────────────────── */}
       <Panel>

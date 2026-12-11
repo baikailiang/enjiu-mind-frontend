@@ -19,10 +19,10 @@ import { cachedOrgContext, loadOrgContext } from "@/lib/org-context";
  */
 export default function Page() {
   /** 先用缓存同步起手，避免「加载中」闪一下；effect 再拉一次校正 */
-  const [ctx, setCtx] = useState<{ is_superuser: boolean; tenant_role: string | null } | null>(() => {
+  const [ctx, setCtx] = useState<{ tenant_role: string | null } | null>(() => {
     const cached = cachedOrgContext();
     return cached
-      ? { is_superuser: Boolean(cached.is_superuser), tenant_role: cached.tenant_role ?? null }
+      ? { tenant_role: cached.tenant_role ?? null }
       : null;
   });
   const [tab, setTab] = useState("packs");
@@ -33,8 +33,8 @@ export default function Page() {
       if (!alive) return;
       setCtx(
         loaded
-          ? { is_superuser: Boolean(loaded.is_superuser), tenant_role: loaded.tenant_role ?? null }
-          : { is_superuser: false, tenant_role: null },
+          ? { tenant_role: loaded.tenant_role ?? null }
+          : { tenant_role: null },
       );
     });
     return () => {
@@ -42,7 +42,7 @@ export default function Page() {
     };
   }, []);
 
-  const isSuperuser = Boolean(ctx?.is_superuser);
+  const isSuperuser = false;
   // 能否**管理**（读对所有人开放，这里只决定管理动作的可用性）
   const canManage = isSuperuser || ctx?.tenant_role === "owner" || ctx?.tenant_role === "admin";
 

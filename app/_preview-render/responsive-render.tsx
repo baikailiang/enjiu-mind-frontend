@@ -6,7 +6,7 @@
  * 且「看着挤」和「真的溢出」是两回事）。
  *
  * 参数：
- *   ?page=dashboard|knowledge|models|workflows|rag-chat|skills|settings
+ *   ?page=dashboard|knowledge|rag-chat|skills|settings
  *   ?section=appearance|users|orgs|roles|audit   （仅 page=settings 时用）
  *   ?drawer=1                                     （展开窄屏抽屉）
  *
@@ -17,8 +17,6 @@ import { createRoot } from "react-dom/client";
 
 import DashboardPage from "@/app/(dashboard)/dashboard/page";
 import KnowledgePage from "@/app/(dashboard)/knowledge/page";
-import ModelsPage from "@/app/(dashboard)/models/page";
-import WorkflowsPage from "@/app/(dashboard)/workflows/page";
 import RagChatPage from "@/app/(dashboard)/rag-chat/page";
 import SkillsPage from "@/app/(dashboard)/skills/page";
 import SectionPage from "@/app/(dashboard)/settings/[section]/page";
@@ -41,7 +39,6 @@ function jsonResponse(data: unknown): Promise<Response> {
 const ORG_CONTEXT = {
   user_id: 1,
   tenant_id: 1,
-  is_superuser: true,
   org_scopes: [1],
   visibility_choices: [{ value: "PUBLIC_TENANT", label: "全租户可见" }],
 };
@@ -49,7 +46,6 @@ const ORG_CONTEXT = {
 /** 顺序有意义：更具体的路径必须先匹配（/knowledge/stats 在 /knowledge 之前） */
 const ROUTES: [string, unknown][] = [
   ["/org/context", ORG_CONTEXT],
-  ["/org/tenants", [{ id: 1, name: "默认租户", is_default: true }]],
   // 审计与用户都要有数据，否则量到的是空态、测不出表格/卡片的真实布局
   ["/org/permission-audit", {
     total: 3,
@@ -85,9 +81,9 @@ const ROUTES: [string, unknown][] = [
     recent_audit: [{ id: 1, action: "create_user", detail: {}, created_at: "2026-09-21T10:05:00" }],
   }],
   ["/users", [
-    { id: 1, username: "admin", is_active: true, is_superuser: true, tenant_id: 1, tenant_name: "默认租户", tenant_role: "owner", created_at: "2026-09-14T14:43:13", updated_at: "2026-09-14T14:43:13" },
-    { id: 2, username: "zhangwei", is_active: true, is_superuser: false, tenant_id: 1, tenant_name: "默认租户", tenant_role: "member", created_at: "2026-09-20T09:12:00", updated_at: "2026-09-20T09:12:00" },
-    { id: 3, username: "liyan", is_active: false, is_superuser: false, tenant_id: 1, tenant_name: "默认租户", tenant_role: null, created_at: "2026-09-21T10:05:00", updated_at: "2026-09-25T16:40:00" },
+    { id: 1, username: "admin", is_active: true, tenant_id: 1, tenant_name: "默认租户", tenant_role: "owner", created_at: "2026-09-14T14:43:13", updated_at: "2026-09-14T14:43:13" },
+    { id: 2, username: "zhangwei", is_active: true, tenant_id: 1, tenant_name: "默认租户", tenant_role: "member", created_at: "2026-09-20T09:12:00", updated_at: "2026-09-20T09:12:00" },
+    { id: 3, username: "liyan", is_active: false, tenant_id: 1, tenant_name: "默认租户", tenant_role: null, created_at: "2026-09-21T10:05:00", updated_at: "2026-09-25T16:40:00" },
   ]],
   ["/knowledge/stats", { kb_total: 0, doc_total: 0, doc_today: 0, total_size: 0, last_updated_at: null, doc_trend: [] }],
   ["/knowledge", { items: [], total: 0 }],
@@ -137,8 +133,6 @@ const section = query.get("section") ?? "appearance";
 const PATH_OF: Record<string, string> = {
   dashboard: "/dashboard",
   knowledge: "/knowledge",
-  models: "/models",
-  workflows: "/workflows",
   "rag-chat": "/rag-chat",
   skills: "/skills",
   settings: `/settings/${section}`,
@@ -148,8 +142,6 @@ __previewSetRoute(PATH_OF[page] ?? "/dashboard", page === "settings" ? { section
 function Content() {
   if (page === "settings") return <SectionPage />;
   if (page === "knowledge") return <KnowledgePage />;
-  if (page === "models") return <ModelsPage />;
-  if (page === "workflows") return <WorkflowsPage />;
   if (page === "rag-chat") return <RagChatPage />;
   if (page === "skills") return <SkillsPage />;
   return <DashboardPage />;

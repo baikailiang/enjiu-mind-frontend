@@ -27,42 +27,32 @@ import type {
 import type {
   AiModel,
   AiModelCreate,
+  AiModelDetail,
   AiModelListResponse,
   AiModelUpdate,
   ModelCatalog,
+  ModelListFilters,
+  ModelRoleGrantEntry,
+  ModelTenantAccessItem,
+  ModelTestRecord,
   ModelType,
 } from "@/types/model";
 import type {
-  WorkflowApp,
-  WorkflowAppChannel,
-  WorkflowAppCredentialPlatform,
-  WorkflowAppCredentialSession,
-  WorkflowAppCredentialStatus,
-  WorkflowAppDingTalkChannel,
-  WorkflowAppDingTalkTestResult,
-  WorkflowAppDingTalkUpdate,
-  WorkflowAppFeishuChannel,
-  WorkflowAppFeishuTestResult,
-  WorkflowAppFeishuUpdate,
-  WorkflowAppInputAsset,
-  WorkflowAppKnowledgeSource,
-  WorkflowAppMemory,
-  WorkflowAppRunResult,
-  WorkflowAppRunSummary,
-  WorkflowAppToken,
-  WorkflowAppAsset,
-  WorkflowAppShare,
-  WorkflowAppExecutionStep,
-  SharedConversation,
-} from "@/types/workflow-app";
+  ConnectorRecord,
+  ConnectorRoleGrantEntry,
+  ConnectorTestResult,
+} from "@/types/connector";
 import type {
-  ChannelTypeOption,
-  GenericChannel,
-  GenericChannelCreateInput,
-  GenericChannelUpdateInput,
-} from "@/types/app-channel";
+  ExpertRecord,
+  ExpertReferenceOption,
+} from "@/types/expert";
+import type {
+  SkillAdminRecord,
+  SkillRoleGrantEntry,
+  SkillVersionRecord,
+} from "@/types/skill-admin";
 import { clearAuth, type AuthUser } from "@/lib/auth";
-import { streamSSE } from "@/components/workflow/sse";
+import { streamSSE } from "@/lib/sse";
 import type {
   ExpertEntitlement,
   ExpertMarketItem,
@@ -102,7 +92,7 @@ function redactShareToken(url: string): string {
 
 /**
  * 拼一个完整的 API 地址。
- * SSE 是手写 fetch + ReadableStream 解析（见 components/workflow/sse.ts），
+ * SSE 是手写 fetch + ReadableStream 解析（见 lib/sse.ts），
  * 拿不到 request() 的封装，所以需要它来对齐 base 与 prefix。
  */
 export function apiUrl(path: string): string {
@@ -500,32 +490,12 @@ export interface TenantMember {
   user_id: number;
   username: string;
   role: string;
-  /** 该成员在本组织的「模型角色」code；null/缺省 = 未显式指定 → 回落组织角色映射 */
-  org_role_code?: string | null;
 }
 
 export function listTenantMembers(): Promise<TenantMember[]> {
   // 数据源是组织体系(tenant_members,成员管理建人时写入),不是工作流模块的
   // 工作空间表 —— 选人候选(组织架构/知识库成员)读错表会漏掉新建的成员
   return request<TenantMember[]>("/org/tenant-members", { auth: true });
-}
-
-/**
- * 给组织成员设置 / 清空「模型角色」。
- *
- * `orgRoleCode` 传 null 表示清空 —— 清空后该成员的模型权限回落组织角色映射
- * （owner/admin 全量、member 只读），与历史行为一致。只能用 `scope='org'` 的角色。
- */
-export function updateTenantMemberModelRole(
-  userId: number,
-  orgRoleCode: string | null,
-): Promise<void> {
-  return request<void>("/org/tenant-members", {
-    method: "PATCH",
-    auth: true,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ user_id: userId, org_role_code: orgRoleCode }),
-  });
 }
 
 export interface SkippedImportFile {
@@ -831,12 +801,6 @@ export function rejectAlignment(
   );
 }
 
-export interface PromotedAlignmentConcept {
-  concept_id: string;
-  concept_name: string;
-  /** false = 同名概念已存在，直接复用 */
-  created: boolean;
-}
 
 /**
  * 晋升：新建（或同名复用）全局标准概念并关联到知识点（POST .../promote）。
@@ -844,32 +808,6 @@ export interface PromotedAlignmentConcept {
  * 静态概念层全平台共享，后端限定**平台超级管理员**；向量服务不可用时返回 503，
  * 不会落一个没有 embedding 的概念。
  */
-export function promoteAlignment(
-  candidateId: number,
-  data: {
-    name: string;
-    category?: string;
-    standardId?: string;
-    remark?: string;
-  }
-): Promise<
-  PendingAlignmentCandidate & { concept: PromotedAlignmentConcept }
-> {
-  return request<
-    PendingAlignmentCandidate & { concept: PromotedAlignmentConcept }
-  >(`/kgraph/alignment/${candidateId}/promote`, {
-    method: "POST",
-    auth: true,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      name: data.name,
-      category: data.category ?? "通用",
-      standard_id: data.standardId || null,
-      remark: data.remark ?? "",
-    }),
-  });
-}
-
 // ── 智能问答（多模态 RAG）────────────────────────────────────────────────────
 
 /** 一条引用源的标准元数据（角标、溯源面板、播放器共用） */
@@ -2466,6 +2404,340 @@ export function listModels(modelType?: ModelType): Promise<AiModelListResponse> 
   return request<AiModelListResponse>(`/models${qs}`, { auth: true });
 }
 
+/**
+ * 管理端列表：按来源 / 授权 / 实际可用 / 关键词过滤。
+ *
+ * 与 `listModels(modelType?)` 并存而不是改签名 —— 后者被工作台、知识库向导等
+ * 多处按位置参数调用，保持原样最稳。
+ */
+export function listModelsFiltered(
+  filters: ModelListFilters = {},
+): Promise<AiModelListResponse> {
+  const params = new URLSearchParams();
+  if (filters.modelType) params.set("model_type", filters.modelType);
+  if (filters.source) params.set("source", filters.source);
+  if (filters.authorization) params.set("authorization", filters.authorization);
+  if (filters.enabled !== undefined) params.set("enabled", String(filters.enabled));
+  if (filters.q?.trim()) params.set("q", filters.q.trim());
+  const qs = params.toString();
+  return request<AiModelListResponse>(`/models${qs ? `?${qs}` : ""}`, { auth: true });
+}
+
+export function getModelDetail(id: number): Promise<AiModelDetail> {
+  return request<AiModelDetail>(`/models/${id}`, { auth: true });
+}
+
+/** 学校侧启停本组织模型（平台模型对学校侧只读，调用会 403） */
+export function setSchoolModelStatus(id: number, enabled: boolean): Promise<AiModel> {
+  return request<AiModel>(`/models/${id}/school-status`, {
+    method: "PUT",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ enabled }),
+  });
+}
+
+export function listModelTenantAccess(id: number): Promise<ModelTenantAccessItem[]> {
+  return request<ModelTenantAccessItem[]>(`/models/${id}/tenants`, { auth: true });
+}
+
+// ── 学校技能管理（/skills-admin） ─────────────────────────────────────────────
+
+export function listAdminSkills(params?: {
+  q?: string;
+  status?: "enabled" | "disabled";
+}): Promise<SkillAdminRecord[]> {
+  const qs = new URLSearchParams();
+  if (params?.q?.trim()) qs.set("q", params.q.trim());
+  if (params?.status) qs.set("status", params.status);
+  const suffix = qs.toString() ? `?${qs}` : "";
+  return request<SkillAdminRecord[]>(`/skills-admin${suffix}`, { auth: true });
+}
+
+export function importAdminSkill(file: File): Promise<SkillAdminRecord> {
+  const form = new FormData();
+  form.append("file", file);
+  return request<SkillAdminRecord>("/skills-admin/import", {
+    method: "POST",
+    auth: true,
+    body: form,
+  });
+}
+
+export function getAdminSkill(id: number): Promise<SkillAdminRecord> {
+  return request<SkillAdminRecord>(`/skills-admin/${id}`, { auth: true });
+}
+
+export function listSkillVersions(
+  id: number,
+  q?: string,
+): Promise<SkillVersionRecord[]> {
+  const qs = q?.trim() ? `?q=${encodeURIComponent(q.trim())}` : "";
+  return request<SkillVersionRecord[]>(`/skills-admin/${id}/versions${qs}`, {
+    auth: true,
+  });
+}
+
+export function activateSkillVersion(
+  id: number,
+  versionId: number,
+): Promise<SkillAdminRecord> {
+  return request<SkillAdminRecord>(
+    `/skills-admin/${id}/versions/${versionId}/activate`,
+    { method: "POST", auth: true },
+  );
+}
+
+export function setAdminSkillStatus(
+  id: number,
+  enabled: boolean,
+): Promise<SkillAdminRecord> {
+  return request<SkillAdminRecord>(`/skills-admin/${id}/status`, {
+    method: "PUT",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ enabled }),
+  });
+}
+
+export function getSkillRoleGrants(id: number): Promise<SkillRoleGrantEntry[]> {
+  return request<SkillRoleGrantEntry[]>(`/skills-admin/${id}/role-grants`, {
+    auth: true,
+  });
+}
+
+export function grantSkillRole(
+  id: number,
+  roleRef: string,
+): Promise<SkillRoleGrantEntry> {
+  return request<SkillRoleGrantEntry>(`/skills-admin/${id}/role-grants`, {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ role_ref: roleRef }),
+  });
+}
+
+export function revokeSkillRole(id: number, roleRef: string): Promise<void> {
+  return request<void>(
+    `/skills-admin/${id}/role-grants?role_ref=${encodeURIComponent(roleRef)}`,
+    { method: "DELETE", auth: true },
+  );
+}
+
+// ── 学校专家（/experts） ──────────────────────────────────────────────────────
+
+export function listExperts(q?: string): Promise<ExpertRecord[]> {
+  const qs = q?.trim() ? `?q=${encodeURIComponent(q.trim())}` : "";
+  return request<ExpertRecord[]>(`/experts${qs}`, { auth: true });
+}
+
+export function createExpert(name: string): Promise<ExpertRecord> {
+  return request<ExpertRecord>("/experts", {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+}
+
+export function getExpert(id: number): Promise<ExpertRecord> {
+  return request<ExpertRecord>(`/experts/${id}`, { auth: true });
+}
+
+export function updateExpert(
+  id: number,
+  data: {
+    name?: string;
+    description?: string;
+    instructions?: string;
+    skill_pack_id?: number | null;
+    knowledge_base_id?: number | null;
+    update_refs?: boolean;
+  },
+): Promise<ExpertRecord> {
+  return request<ExpertRecord>(`/experts/${id}`, {
+    method: "PUT",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+}
+
+export function setExpertStatus(
+  id: number,
+  enabled: boolean,
+): Promise<ExpertRecord> {
+  return request<ExpertRecord>(`/experts/${id}/status`, {
+    method: "PUT",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ enabled }),
+  });
+}
+
+export function listExpertSkillOptions(
+  expertId?: number,
+  q?: string,
+): Promise<ExpertReferenceOption[]> {
+  const params = new URLSearchParams();
+  if (q?.trim()) params.set("q", q.trim());
+  if (expertId) params.set("expert_id", String(expertId));
+  const qs = params.toString();
+  return request<ExpertReferenceOption[]>(
+    `/experts/references/skills${qs ? `?${qs}` : ""}`,
+    { auth: true },
+  );
+}
+
+export function listExpertKbOptions(
+  expertId?: number,
+  q?: string,
+): Promise<ExpertReferenceOption[]> {
+  const params = new URLSearchParams();
+  if (q?.trim()) params.set("q", q.trim());
+  if (expertId) params.set("expert_id", String(expertId));
+  const qs = params.toString();
+  return request<ExpertReferenceOption[]>(
+    `/experts/references/knowledge${qs ? `?${qs}` : ""}`,
+    { auth: true },
+  );
+}
+
+// ── 学校只读连接器（/connectors） ───────────────────────────────────────────
+
+export function listConnectors(q?: string): Promise<ConnectorRecord[]> {
+  const qs = q?.trim() ? `?q=${encodeURIComponent(q.trim())}` : "";
+  return request<ConnectorRecord[]>(`/connectors${qs}`, { auth: true });
+}
+
+export function getConnector(id: number): Promise<ConnectorRecord> {
+  return request<ConnectorRecord>(`/connectors/${id}`, { auth: true });
+}
+
+export function createConnector(data: {
+  name: string;
+  url: string;
+  credential?: string;
+}): Promise<ConnectorRecord> {
+  return request<ConnectorRecord>("/connectors", {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+}
+
+export function updateConnector(
+  id: number,
+  data: { name: string; url: string; credential?: string },
+): Promise<ConnectorRecord> {
+  return request<ConnectorRecord>(`/connectors/${id}`, {
+    method: "PUT",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+}
+
+export function setConnectorStatus(
+  id: number,
+  enabled: boolean,
+): Promise<ConnectorRecord> {
+  return request<ConnectorRecord>(`/connectors/${id}/status`, {
+    method: "PUT",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ enabled }),
+  });
+}
+
+export function testConnector(id: number): Promise<ConnectorTestResult> {
+  return request<ConnectorTestResult>(`/connectors/${id}/test`, {
+    method: "POST",
+    auth: true,
+  });
+}
+
+export function getConnectorRoleGrants(
+  id: number,
+): Promise<ConnectorRoleGrantEntry[]> {
+  return request<ConnectorRoleGrantEntry[]>(`/connectors/${id}/role-grants`, {
+    auth: true,
+  });
+}
+
+export function grantConnectorRole(
+  id: number,
+  roleRef: string,
+): Promise<ConnectorRoleGrantEntry> {
+  return request<ConnectorRoleGrantEntry>(`/connectors/${id}/role-grants`, {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ role_ref: roleRef }),
+  });
+}
+
+export function revokeConnectorRole(id: number, roleRef: string): Promise<void> {
+  return request<void>(
+    `/connectors/${id}/role-grants?role_ref=${encodeURIComponent(roleRef)}`,
+    { method: "DELETE", auth: true },
+  );
+}
+
+/** 模型角色授权矩阵（角色目录 + 已授权状态） */
+export function getModelRoleGrants(id: number): Promise<ModelRoleGrantEntry[]> {
+  return request<ModelRoleGrantEntry[]>(`/models/${id}/role-grants`, { auth: true });
+}
+
+/** 开放模型给角色（幂等） */
+export function grantModelRole(
+  id: number,
+  roleRef: string,
+): Promise<ModelRoleGrantEntry> {
+  return request<ModelRoleGrantEntry>(`/models/${id}/role-grants`, {
+    method: "POST",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ role_ref: roleRef }),
+  });
+}
+
+/** 撤回角色授权（幂等）。role_ref 走查询参数，避免特殊字符被路径截断 */
+export function revokeModelRole(id: number, roleRef: string): Promise<void> {
+  return request<void>(
+    `/models/${id}/role-grants?role_ref=${encodeURIComponent(roleRef)}`,
+    { method: "DELETE", auth: true },
+  );
+}
+
+/** 平台超管：授权 / 撤回某学校对企业模型的使用 */
+export function updateModelTenantAccess(
+  id: number,
+  tenantId: number,
+  authorized: boolean,
+): Promise<ModelTenantAccessItem> {
+  return request<ModelTenantAccessItem>(`/models/${id}/tenants/${tenantId}`, {
+    method: "PUT",
+    auth: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ authorized }),
+  });
+}
+
+/** 发起接入测试（同步等待被测服务响应） */
+export function testModel(id: number): Promise<ModelTestRecord> {
+  return request<ModelTestRecord>(`/models/${id}/test`, {
+    method: "POST",
+    auth: true,
+  });
+}
+
+export function listModelTestRecords(id: number): Promise<ModelTestRecord[]> {
+  return request<ModelTestRecord[]>(`/models/${id}/test-records`, { auth: true });
+}
+
 export function createModel(payload: AiModelCreate): Promise<AiModel> {
   return request<AiModel>("/models", {
     method: "POST",
@@ -2485,327 +2757,25 @@ export function updateModel(id: number, payload: AiModelUpdate): Promise<AiModel
   });
 }
 
-export function setDefaultModel(id: number): Promise<AiModel> {
-  return request<AiModel>(`/models/${id}/default`, { method: "POST", auth: true });
-}
-
-export function deleteModel(id: number): Promise<void> {
-  return request<void>(`/models/${id}`, { method: "DELETE", auth: true });
-}
-
-// =====================================================================
-// 工作流模块（完全隔离的新增区块，不改动上方任何既有逻辑）
-// =====================================================================
-import type {
-  CopilotSession,
-  GraphDSL,
-  MaxKBMigrationPreview,
-  NodeTestResult,
-  RunListResponse,
-  UpstreamVarSource,
-  WorkflowDetail,
-  WorkflowAppBrief,
-  WorkflowInputAsset,
-  WorkflowListResponse,
-  WorkflowRun,
-  WorkflowVersion,
-  WorkflowVersionDetail,
-} from "@/types/workflow";
-
-export interface WorkflowCreatePayload {
-  name: string;
-  description?: string;
-  icon?: string;
-  graph_dsl?: GraphDSL | null;
-}
-
-export interface WorkflowUpdatePayload {
-  name?: string;
-  description?: string;
-  icon?: string;
-  graph_dsl?: GraphDSL | null;
-  /** 「我这份草稿基于哪一版」。对不上后端返回 409（别处已改过）；不传则不校验 */
-  expected_revision?: number;
-}
-
-export function listWorkflows(params?: { keyword?: string; page?: number; page_size?: number }): Promise<WorkflowListResponse> {
-  const q = new URLSearchParams();
-  if (params?.keyword) q.set("keyword", params.keyword);
-  if (params?.page) q.set("page", String(params.page));
-  if (params?.page_size) q.set("page_size", String(params.page_size));
-  const qs = q.toString();
-  return request<WorkflowListResponse>(`/workflows${qs ? `?${qs}` : ""}`, { auth: true });
-}
-
-export function createWorkflow(payload: WorkflowCreatePayload): Promise<WorkflowDetail> {
-  return request<WorkflowDetail>("/workflows", {
-    method: "POST",
-    auth: true,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-}
-
-export interface MaxKBMigrationOptionsPayload {
-  include_globals?: string[];
-  tool_overrides?: Record<string, unknown>;
-}
-
-export function previewMaxKBMigration(
-  snapshot: Record<string, unknown>,
-  options: MaxKBMigrationOptionsPayload = {},
-): Promise<MaxKBMigrationPreview> {
-  return request<MaxKBMigrationPreview>("/workflows/maxkb/preview", {
-    method: "POST",
-    auth: true,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ snapshot, options }),
-  });
-}
-
-export interface MaxKBFetchPayload {
-  app_url: string;
-  base_url?: string;
-  token?: string;
-  username?: string;
-  password?: string;
-}
-
-export interface MaxKBFetchResult {
-  app_id: string;
-  name: string;
-  snapshot: Record<string, unknown>;
-}
-
-export function fetchMaxKBSnapshot(payload: MaxKBFetchPayload): Promise<MaxKBFetchResult> {
-  return request<MaxKBFetchResult>("/workflows/maxkb/fetch", {
-    method: "POST",
-    auth: true,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-}
-
-export function importMaxKBMigration(
-  snapshot: Record<string, unknown>,
-  payload: {
-    name?: string;
-    description?: string;
-    icon?: string;
-    options?: MaxKBMigrationOptionsPayload;
-  } = {},
-): Promise<WorkflowDetail> {
-  return request<WorkflowDetail>("/workflows/maxkb/import", {
-    method: "POST",
-    auth: true,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      snapshot,
-      name: payload.name,
-      description: payload.description,
-      icon: payload.icon,
-      options: payload.options ?? {},
-    }),
-  });
-}
-
-export function getWorkflow(id: number | string): Promise<WorkflowDetail> {
-  return request<WorkflowDetail>(`/workflows/${id}`, { auth: true });
-}
-
-export function updateWorkflow(id: number | string, payload: WorkflowUpdatePayload): Promise<WorkflowDetail> {
-  return request<WorkflowDetail>(`/workflows/${id}`, {
-    method: "PATCH",
-    auth: true,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-}
-
-export function deleteWorkflow(id: number): Promise<{ msg: string }> {
-  return request<{ msg: string }>(`/workflows/${id}`, { method: "DELETE", auth: true });
-}
-
-export function publishWorkflow(
-  id: number | string,
-  note = "",
-  options?: { expectedRevision?: number; expectedVersion?: number },
-): Promise<{ version: number; app?: WorkflowAppBrief }> {
-  return request<{ version: number; app?: WorkflowAppBrief }>(`/workflows/${id}/publish`, {
-    method: "POST",
-    auth: true,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      note,
-      expected_revision: options?.expectedRevision,
-      expected_version: options?.expectedVersion,
-    }),
-  });
-}
-
-export function listWorkflowVersions(id: number | string): Promise<WorkflowVersion[]> {
-  return request<WorkflowVersion[]>(`/workflows/${id}/versions`, { auth: true });
-}
-
-/** 单个版本的完整内容（含图快照）。列表只给摘要，展开时才拉这个。 */
-export function getWorkflowVersion(id: number | string, version: number): Promise<WorkflowVersionDetail> {
-  return request<WorkflowVersionDetail>(`/workflows/${id}/versions/${version}`, { auth: true });
-}
-
-export function rollbackWorkflow(id: number | string, version: number): Promise<WorkflowDetail> {
-  return request<WorkflowDetail>(`/workflows/${id}/versions/${version}/rollback`, { method: "POST", auth: true });
-}
-
-export function runWorkflow(
-  id: number | string,
-  payload: { inputs: Record<string, unknown>; source?: "draft" | "published" },
-): Promise<WorkflowRun> {
-  return request<WorkflowRun>(`/workflows/${id}/run`, {
-    method: "POST",
-    auth: true,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-}
-
-/**
- * 上传运行输入文件（文档 / 图片），返回可直接放进 `inputs` 的资产描述。
- *
- * 走独立上传端点（不经 `/workflows` 的 4MB DSL 闸门）；不要用
- * `runWorkflow` 直接传 File —— 运行请求体是 JSON，文件必须先进资产。
- */
-export function uploadWorkflowInput(
-  id: number | string,
-  kind: "document" | "image",
-  file: File,
-): Promise<WorkflowInputAsset> {
-  const form = new FormData();
-  form.append("kind", kind);
-  form.append("file", file);
-  return request<WorkflowInputAsset>(`/workflows/${id}/inputs`, {
-    method: "POST",
-    auth: true,
-    body: form,
-  });
-}
-
-// ── 工作流发布应用 ────────────────────────────────────────────────────────────
-
-export function listWorkflowApps(includeDisabled = false): Promise<WorkflowApp[]> {
-  return request<WorkflowApp[]>(
-    `/apps${includeDisabled ? "?include_disabled=true" : ""}`,
-    { auth: true },
-  );
-}
-
-export function getWorkflowApp(slug: string): Promise<WorkflowApp> {
-  return request<WorkflowApp>(`/apps/${encodeURIComponent(slug)}`, { auth: true });
-}
-
-/** 旧的 `/apps/<slug>` 地址跳转用：只取来源工作流 id，不返回应用配置。 */
-export function getWorkflowAppLink(
-  slug: string,
-): Promise<{ workflow_id: number }> {
-  return request<{ workflow_id: number }>(
-    `/apps/${encodeURIComponent(slug)}/workflow-link`,
-    { auth: true },
-  );
-}
-
-export function createWorkflowApp(payload: {
-  workflow_id: number;
-  name?: string;
-  description?: string;
-  icon?: string;
-}): Promise<WorkflowApp> {
-  return request<WorkflowApp>("/apps", {
-    method: "POST",
-    auth: true,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-}
-
-export function updateWorkflowApp(
-  id: number,
-  payload: {
-    name?: string;
-    description?: string;
-    icon?: string;
-    is_enabled?: boolean;
-    run_as_user_id?: number;
-    daily_run_limit?: number;
-    refresh_version?: boolean;
-    prologue?: string;
-    theme_color?: string;
-    logo_url?: string;
-    background_url?: string;
-    user_avatar_url?: string;
-    assistant_avatar_url?: string;
-    disclaimer_text?: string;
-    show_source?: boolean;
-    show_history?: boolean;
-    show_reasoning?: boolean;
-    header_text_color?: string;
-    locale?: "zh-CN" | "en-US";
-    show_user_avatar?: boolean;
-    show_assistant_avatar?: boolean;
-    float_icon_url?: string;
-    float_position?: {
-      side: "left" | "right";
-      offsetX: number;
-      vside: "top" | "bottom";
-      offsetY: number;
-    };
-    float_draggable?: boolean;
-    show_execution_detail?: boolean;
-    guide_image_url?: string;
-    show_guide_image?: boolean;
-    allow_share_conversation?: boolean;
-    access_code?: string;
-    whitelist_enabled?: boolean;
-    whitelist?: string[];
-    client_daily_limit?: number;
-  },
-): Promise<WorkflowApp> {
-  return request<WorkflowApp>(`/apps/${id}`, {
-    method: "PATCH",
-    auth: true,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-}
-
-export function deleteWorkflowApp(id: number): Promise<{ msg: string }> {
-  return request<{ msg: string }>(`/apps/${id}`, { method: "DELETE", auth: true });
-}
-
-/** 生成公开访问令牌；明文只返回这一次，旧令牌立即失效。 */
-export function issueWorkflowAppToken(id: number): Promise<WorkflowAppToken> {
-  return request<WorkflowAppToken>(`/apps/${id}/token`, {
-    method: "POST",
-    auth: true,
-  });
-}
-
-export function revokeWorkflowAppToken(id: number): Promise<WorkflowApp> {
-  return request<WorkflowApp>(`/apps/${id}/token`, {
-    method: "DELETE",
-    auth: true,
-  });
-}
-
-export function listWorkflowAppRuns(
-  id: number,
-  limit = 50,
-): Promise<WorkflowAppRunSummary[]> {
-  return request<WorkflowAppRunSummary[]>(
-    `/apps/${id}/runs?limit=${encodeURIComponent(String(limit))}`,
-    { auth: true },
-  );
-}
-
-export interface PlatformMemory extends WorkflowAppMemory {
+/** 平台级长期记忆（管理页列表项） */
+export interface PlatformMemory {
+  id: string;
+  content: string;
+  type: string;
+  type_label: string;
+  scope: string;
+  task_id: string;
+  entity: string;
+  confidence: number | null;
+  /** 置信度偏低：下一轮对话里会以「待确认」使用 */
+  uncertain: boolean;
+  /** 生命周期状态；管理页只返回生效中的记忆 */
+  status: string;
+  /** 同槽位知识类记忆并存且尚未确认采用哪条 */
+  conflict: boolean;
+  revision: number;
+  source: string;
+  created_at: string | null;
   source_type: string;
   source_id: string;
 }
@@ -2863,709 +2833,17 @@ export function resolvePlatformMemory(
   );
 }
 
-export function listWorkflowAppMemories(id: number): Promise<WorkflowAppMemory[]> {
-  return request<WorkflowAppMemory[]>(`/apps/${id}/memories`, { auth: true });
-}
-
-export function updateWorkflowAppMemory(
-  id: number,
-  memoryId: string,
-  content: string,
-): Promise<{ msg: string }> {
-  return request<{ msg: string }>(
-    `/apps/${id}/memories/${encodeURIComponent(memoryId)}`,
-    {
-      method: "PATCH",
-      auth: true,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content }),
-    },
-  );
-}
-
-export function deleteWorkflowAppMemory(
-  id: number,
-  memoryId: string,
-): Promise<{ msg: string }> {
-  return request<{ msg: string }>(
-    `/apps/${id}/memories/${encodeURIComponent(memoryId)}`,
-    { method: "DELETE", auth: true },
-  );
-}
-
-export function resolveWorkflowAppMemoryConflict(
-  id: number,
-  memoryId: string,
-): Promise<{ msg: string }> {
-  return request<{ msg: string }>(
-    `/apps/${id}/memories/${encodeURIComponent(memoryId)}/resolve`,
-    { method: "POST", auth: true },
-  );
-}
-
-export function uploadWorkflowAppInput(
-  slug: string,
-  kind: "document" | "image",
-  file: File,
-): Promise<WorkflowAppInputAsset> {
-  const form = new FormData();
-  form.append("kind", kind);
-  form.append("file", file);
-  return request<WorkflowAppInputAsset>(`/apps/${encodeURIComponent(slug)}/inputs`, {
-    method: "POST",
-    auth: true,
-    body: form,
-  });
-}
-
-export function runWorkflowApp(
-  slug: string,
-  inputs: Record<string, unknown>,
-  conversationId?: string,
-): Promise<WorkflowAppRunResult> {  return request<WorkflowAppRunResult>(`/apps/${encodeURIComponent(slug)}/run`, {
-    method: "POST",
-    auth: true,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      inputs,
-      ...(conversationId ? { conversation_id: conversationId } : {}),
-    }),
-  });
-}
-
-export function uploadWorkflowAppAsset(
-  id: number,
-  purpose:
-    | "logo"
-    | "background"
-    | "user_avatar"
-    | "assistant_avatar"
-    | "float_icon"
-    | "guide_image",
-  file: File,
-): Promise<WorkflowAppAsset> {
-  const form = new FormData();
-  form.append("purpose", purpose);
-  form.append("file", file);
-  return request<WorkflowAppAsset>(`/apps/${id}/assets`, {
-    method: "POST",
-    auth: true,
-    body: form,
-  });
-}
-
-export function deleteWorkflowAppAsset(
-  id: number,
-  purpose: string,
-): Promise<{ msg: string }> {
-  return request<{ msg: string }>(
-    `/apps/${id}/assets/${encodeURIComponent(purpose)}`,
-    { method: "DELETE", auth: true },
-  );
-}
-
-// ── 工作流应用 · 钉钉机器人接入（仅管理员） ──────────────────────────────────
-
-export function getWorkflowAppDingTalk(
-  id: number,
-): Promise<WorkflowAppDingTalkChannel> {
-  return request<WorkflowAppDingTalkChannel>(`/apps/${id}/dingtalk`, { auth: true });
-}
-
-export function saveWorkflowAppDingTalk(
-  id: number,
-  payload: WorkflowAppDingTalkUpdate,
-): Promise<WorkflowAppDingTalkChannel> {
-  return request<WorkflowAppDingTalkChannel>(`/apps/${id}/dingtalk`, {
-    method: "PUT",
-    auth: true,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-}
-
-export function deleteWorkflowAppDingTalk(id: number): Promise<{ msg: string }> {
-  return request<{ msg: string }>(`/apps/${id}/dingtalk`, {
-    method: "DELETE",
-    auth: true,
-  });
-}
-
-export function testWorkflowAppDingTalk(
-  id: number,
-): Promise<WorkflowAppDingTalkTestResult> {
-  return request<WorkflowAppDingTalkTestResult>(`/apps/${id}/dingtalk/test`, {
-    method: "POST",
-    auth: true,
-  });
-}
-
-// ── 工作流应用 · 飞书机器人接入（仅管理员） ──────────────────────────────────
-
-export function getWorkflowAppFeishu(
-  id: number,
-): Promise<WorkflowAppFeishuChannel> {
-  return request<WorkflowAppFeishuChannel>(`/apps/${id}/feishu`, { auth: true });
-}
-
-export function saveWorkflowAppFeishu(
-  id: number,
-  payload: WorkflowAppFeishuUpdate,
-): Promise<WorkflowAppFeishuChannel> {
-  return request<WorkflowAppFeishuChannel>(`/apps/${id}/feishu`, {
-    method: "PUT",
-    auth: true,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-}
-
-export function deleteWorkflowAppFeishu(id: number): Promise<{ msg: string }> {
-  return request<{ msg: string }>(`/apps/${id}/feishu`, {
-    method: "DELETE",
-    auth: true,
-  });
-}
-
-export function testWorkflowAppFeishu(
-  id: number,
-): Promise<WorkflowAppFeishuTestResult> {
-  return request<WorkflowAppFeishuTestResult>(`/apps/${id}/feishu/test`, {
-    method: "POST",
-    auth: true,
-  });
-}
-
-// ── 工作流应用 · 扫码创建钉钉/飞书应用（仅管理员） ──────────────────────────
-
-export function startWorkflowAppCredentialSession(
-  id: number,
-  platform: WorkflowAppCredentialPlatform,
-): Promise<WorkflowAppCredentialSession> {
-  return request<WorkflowAppCredentialSession>(
-    `/apps/${id}/${platform}/create-app`,
-    { method: "POST", auth: true },
-  );
-}
-
-export function getWorkflowAppCredentialStatus(
-  id: number,
-  platform: WorkflowAppCredentialPlatform,
-  sessionId: string,
-): Promise<WorkflowAppCredentialStatus> {
-  return request<WorkflowAppCredentialStatus>(
-    `/apps/${id}/${platform}/create-app/${encodeURIComponent(sessionId)}`,
-    { auth: true },
-  );
-}
-
-export function cancelWorkflowAppCredentialSession(
-  id: number,
-  platform: WorkflowAppCredentialPlatform,
-  sessionId: string,
-): Promise<{ msg: string }> {
-  return request<{ msg: string }>(
-    `/apps/${id}/${platform}/create-app/${encodeURIComponent(sessionId)}`,
-    { method: "DELETE", auth: true },
-  );
-}
-
-export function listWorkflowAppChannels(
-  id: number,
-): Promise<WorkflowAppChannel[]> {
-  return request<WorkflowAppChannel[]>(`/apps/${id}/channels`, { auth: true });
-}
-
-// ── 公开应用（分享链接 / 嵌入页 / 单请求 API，不带登录态） ──────────────────
-
-export function getPublicWorkflowApp(token: string): Promise<WorkflowApp> {
-  return request<WorkflowApp>(`/public/apps/${encodeURIComponent(token)}`);
-}
-
-export interface PublicWorkflowAppInvokeOptions {
-  /** 服务端流式输出时的文本增量 */
-  onDelta?: (chunk: string, nodeId?: string) => void;
-  /** 模型思考过程增量（reasoning_content） */
-  onReasoning?: (chunk: string, nodeId?: string) => void;
-  onStatus?: (status: string) => void;
-  /** run.started 事件里的运行 ID（用于停止运行） */
-  onRunStarted?: (runId: number) => void;
-  signal?: AbortSignal;
-  /** 默认 auto：有最终结果节点且开启流式就走 SSE；条件分支自动跟随实际执行分支 */
-  mode?: "auto" | "json" | "stream";
-  /** 会话 id：用于同一会话的多轮上下文；不传则本次调用无记忆 */
-  conversationId?: string;
-  /** 重新生成：带上上一条回答的 record_id，服务端会覆盖该轮 */
-  reChatRecordId?: string;
-  /** 应用设置了访问口令时，先调用 authPublicApp 拿到的授权串 */
-  accessGrant?: string;
-}
-
-export interface PublicChatMessage {
-  role: "user" | "assistant";
-  content: string;
-  reasoning_content?: string;
-  knowledge_sources?: WorkflowAppKnowledgeSource[];
-  execution_steps?: WorkflowAppExecutionStep[];
-  record_id?: string;
-  status?: string;
-  created_at?: string;
-}
-
-/** 分享页/嵌入页读取会话历史（公开令牌，无需登录）。 */
-export async function fetchPublicMessages(
-  token: string,
-  conversationId: string,
-  grant = "",
-  limit = 30,
-): Promise<{ conversation_id: string; messages: PublicChatMessage[] }> {
-  const url = apiUrl(
-    `/public/apps/${encodeURIComponent(token)}/messages?conversation_id=${encodeURIComponent(
-      conversationId,
-    )}&limit=${limit}`,
-  );
-  let response: Response;
-  try {
-    response = await fetch(url, {
-      headers: grant ? { "X-App-Access-Token": grant } : undefined,
-    });
-  } catch {
-    throw new ApiError("网络连接失败，请稍后重试", 0);
-  }
-  if (!response.ok) {
-    let message = `请求失败 (${response.status})`;
-    try {
-      const data = (await response.json()) as { detail?: string };
-      if (typeof data.detail === "string") message = data.detail;
-    } catch {
-      // ignore
-    }
-    throw new ApiError(message, response.status);
-  }
-  return (await response.json()) as {
-    conversation_id: string;
-    messages: PublicChatMessage[];
-  };
-}
-
-/** 校验公开访问口令，换取 12 小时授权串。 */
-export async function authPublicApp(
-  token: string,
-  code: string,
-): Promise<{ grant: string; expires_at: number }> {
-  const response = await fetch(apiUrl(`/public/apps/${encodeURIComponent(token)}/auth`), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ code }),
-  });
-  if (!response.ok) {
-    let message = "访问口令不正确";
-    try {
-      const data = (await response.json()) as { detail?: string };
-      if (typeof data.detail === "string") message = data.detail;
-    } catch {
-      // ignore
-    }
-    throw new ApiError(message, response.status);
-  }
-  return (await response.json()) as { grant: string; expires_at: number };
-}
-
-/** 对一条回答点赞/点踩。 */
-export async function votePublicRecord(
-  token: string,
-  recordId: string,
-  vote: "like" | "dislike",
-  grant = "",
-  reason = "",
-): Promise<{ vote: string; counts: Record<string, number> }> {
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (grant) headers["X-App-Access-Token"] = grant;
-  const response = await fetch(
-    apiUrl(
-      `/public/apps/${encodeURIComponent(token)}/records/${encodeURIComponent(recordId)}/vote`,
-    ),
-    { method: "POST", headers, body: JSON.stringify({ vote, reason }) },
-  );
-  if (!response.ok) {
-    throw new ApiError(`反馈失败 (${response.status})`, response.status);
-  }
-  return (await response.json()) as { vote: string; counts: Record<string, number> };
-}
-
-/** 管理员查看回答反馈。 */
-export async function getWorkflowAppVotes(id: number): Promise<{
-  counts: Record<string, number>;
-  items: { record_id: string; vote: string; reason: string; created_at: string }[];
-}> {
-  return request(`/apps/${id}/votes`, { auth: true });
-}
-
-/** 分享当前对话：返回只读链接（7 天有效，关闭开关后失效）。 */
-export async function createPublicConversationShare(
-  token: string,
-  conversationId: string,
-  grant = "",
-): Promise<WorkflowAppShare> {
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (grant) headers["X-App-Access-Token"] = grant;
-  const response = await fetch(
-    apiUrl(`/public/apps/${encodeURIComponent(token)}/shares`),
-    { method: "POST", headers, body: JSON.stringify({ conversation_id: conversationId }) },
-  );
-  if (!response.ok) {
-    let message = `分享失败 (${response.status})`;
-    try {
-      const data = (await response.json()) as { detail?: string };
-      if (typeof data.detail === "string") message = data.detail;
-    } catch {
-      // ignore
-    }
-    throw new ApiError(message, response.status);
-  }
-  return (await response.json()) as WorkflowAppShare;
-}
-
-/** 读取只读分享的对话（分享链接本身就是凭据，无需应用令牌）。 */
-export async function fetchSharedConversation(
-  shareToken: string,
-): Promise<SharedConversation> {
-  const response = await fetch(
-    apiUrl(`/public/apps/shares/${encodeURIComponent(shareToken)}`),
-  );
-  if (!response.ok) {
-    throw new ApiError(
-      response.status === 404 ? "分享链接不存在或已失效" : `加载失败 (${response.status})`,
-      response.status,
-    );
-  }
-  return (await response.json()) as SharedConversation;
-}
-
-/** 停止公开应用的一次运行。 */
-export async function stopPublicRun(
-  token: string,
-  runId: number,
-  grant = "",
-): Promise<{ stopped: boolean; status: string }> {
-  const url = apiUrl(
-    `/public/apps/${encodeURIComponent(token)}/runs/${encodeURIComponent(String(runId))}/stop`,
-  );
-  const headers: Record<string, string> = {};
-  if (grant) headers["X-App-Access-Token"] = grant;
-  const response = await fetch(url, { method: "POST", headers });
-  if (!response.ok) {
-    throw new ApiError(`停止失败 (${response.status})`, response.status);
-  }
-  return (await response.json()) as { stopped: boolean; status: string };
-}
-
-interface ParsedSSEBlock {
-  event: string;
-  data: string;
-}
-
-function parseSSEBlock(block: string): ParsedSSEBlock | null {
-  let event = "";
-  const dataLines: string[] = [];
-  for (const line of block.split("\n")) {
-    if (!line || line.startsWith(":")) continue;
-    if (line.startsWith("event:")) event = line.slice(6).trim();
-    else if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
-  }
-  if (!event && dataLines.length === 0) return null;
-  return { event: event || "message", data: dataLines.join("\n") };
-}
-
-async function readInvokeEventStream(
-  response: Response,
-  options: PublicWorkflowAppInvokeOptions,
-): Promise<WorkflowAppRunResult> {
-  if (!response.body) throw new ApiError("服务端没有返回可读取的流", 0);
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder("utf-8");
-  let buffer = "";
-  let finalResult: WorkflowAppRunResult | null = null;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      let index: number;
-      while ((index = buffer.indexOf("\n\n")) >= 0) {
-        const block = buffer.slice(0, index);
-        buffer = buffer.slice(index + 2);
-        const parsed = parseSSEBlock(block);
-        if (!parsed) continue;
-        let data: Record<string, unknown>;
-        try {
-          data = JSON.parse(parsed.data) as Record<string, unknown>;
-        } catch {
-          continue;
-        }
-        if (parsed.event === "answer.delta") {
-          const chunk = typeof data.chunk === "string" ? data.chunk : "";
-          if (chunk) {
-            options.onDelta?.(
-              chunk,
-              typeof data.node_id === "string" ? data.node_id : undefined,
-            );
-          }
-        } else if (parsed.event === "reasoning.delta") {
-          const chunk = typeof data.chunk === "string" ? data.chunk : "";
-          if (chunk) {
-            options.onReasoning?.(
-              chunk,
-              typeof data.node_id === "string" ? data.node_id : undefined,
-            );
-          }
-        } else if (parsed.event === "run.started") {
-          options.onStatus?.("running");
-          const runId = Number(data.run_id);
-          if (Number.isFinite(runId) && runId > 0) options.onRunStarted?.(runId);
-        } else if (
-          parsed.event === "run.completed" ||
-          parsed.event === "run.failed" ||
-          parsed.event === "run.stopped"
-        ) {
-          finalResult = data as unknown as WorkflowAppRunResult;
-          if (typeof data.status === "string") options.onStatus?.(data.status);
-        }
-      }
-    }
-  } catch (err) {
-    if ((err as Error)?.name === "AbortError") throw err;
-    throw new ApiError("读取运行结果流中断，请稍后重试", 0);
-  } finally {
-    try {
-      reader.releaseLock();
-    } catch {
-      // ignore
-    }
-  }
-  if (!finalResult) throw new ApiError("运行连接已结束，但没有收到最终结果", 0);
-  return finalResult;
-}
-
-/**
- * 单请求调用公开应用：参数和文件一次提交，服务端自动返回 JSON 或 SSE。
- */
-export async function invokePublicWorkflowApp(
-  token: string,
-  inputs: Record<string, unknown>,
-  files: Record<string, File[]> = {},
-  options: PublicWorkflowAppInvokeOptions = {},
-): Promise<WorkflowAppRunResult> {
-  const hasFiles = Object.values(files).some((list) => list.length > 0);
-  const headers: Record<string, string> = {
-    Accept: "text/event-stream, application/json",
-  };
-  if (options.accessGrant) headers["X-App-Access-Token"] = options.accessGrant;
-  let body: BodyInit;
-  if (hasFiles) {
-    const form = new FormData();
-    form.append("inputs", JSON.stringify(inputs));
-    for (const [name, list] of Object.entries(files)) {
-      for (const file of list) form.append(name, file);
-    }
-    body = form;
-  } else {
-    headers["Content-Type"] = "application/json";
-    body = JSON.stringify({ inputs });
-  }
-
-  const mode = options.mode && options.mode !== "auto" ? options.mode : "";
-  const params = new URLSearchParams();
-  if (mode) params.set("mode", mode);
-  if (options.conversationId) {
-    params.set("conversation_id", options.conversationId);
-  }
-  if (options.reChatRecordId) {
-    params.set("re_chat", "true");
-    params.set("chat_record_id", options.reChatRecordId);
-  }
-  const query = params.toString() ? `?${params.toString()}` : "";
-  const url = apiUrl(
-    `/public/apps/${encodeURIComponent(token)}/invoke${query}`,
-  );
-
-  let response: Response;
-  try {
-    response = await fetch(url, {
-      method: "POST",
-      headers,
-      body,
-      signal: options.signal,
-    });
-  } catch (err) {
-    if ((err as Error)?.name === "AbortError") throw err;
-    throw new ApiError(`网络连接失败：POST ${redactShareToken(url)} 没有拿到任何响应`, 0);
-  }
-
-  if (!response.ok) {
-    let message = `请求失败 (${response.status})`;
-    try {
-      const data = (await response.json()) as { detail?: string };
-      if (typeof data.detail === "string") message = data.detail;
-    } catch {
-      // ignore
-    }
-    throw new ApiError(message, response.status);
-  }
-
-  const contentType = response.headers.get("content-type") || "";
-  if (contentType.includes("application/json")) {
-    return (await response.json()) as WorkflowAppRunResult;
-  }
-  if (contentType.includes("text/event-stream")) {
-    return readInvokeEventStream(response, options);
-  }
-  throw new ApiError("服务端返回了不支持的内容类型", 0);
-}
-
-/** 创建 AI 编排会话：后端同时创建草稿工作流，前端拿到 workflow_id 后跳转。 */
-export function createCopilotSession(
-  prompt: string,
-  clientSessionId: string,
-  options?: { workflowId?: number; mode?: "create" | "edit"; scopeNodeId?: string | null },
-): Promise<CopilotSession> {
-  return request<CopilotSession>("/workflows/copilot/sessions", {
-    method: "POST",
-    auth: true,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      prompt,
-      client_session_id: clientSessionId,
-      mode: options?.mode ?? (options?.workflowId ? "edit" : "create"),
-      workflow_id: options?.workflowId,
-      scope_node_id: options?.scopeNodeId || undefined,
-    }),
-  });
-}
-
-export function getCopilotSession(id: number | string): Promise<CopilotSession> {
-  return request<CopilotSession>(`/workflows/copilot/sessions/${id}`, { auth: true });
-}
-
-export function postCopilotMessage(
-  id: number | string,
-  prompt: string,
-  scopeNodeId?: string | null,
-): Promise<CopilotSession> {
-  return request<CopilotSession>(`/workflows/copilot/sessions/${id}/messages`, {
-    method: "POST",
-    auth: true,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ prompt, scope_node_id: scopeNodeId || undefined }),
-  });
-}
-
-export function applyCopilotSession(id: number | string, expectedRevision?: number): Promise<{ revision: number }> {
-  return request<{ revision: number }>(`/workflows/copilot/sessions/${id}/apply`, {
-    method: "POST",
-    auth: true,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ expected_revision: expectedRevision }),
-  });
-}
-
-export function rejectCopilotSession(id: number | string): Promise<{ msg: string }> {
-  return request<{ msg: string }>(`/workflows/copilot/sessions/${id}/reject`, {
-    method: "POST",
-    auth: true,
-  });
-}
-
-export function stopCopilotSession(id: number | string): Promise<{ msg: string }> {
-  return request<{ msg: string }>(`/workflows/copilot/sessions/${id}/stop`, {
-    method: "POST",
-    auth: true,
-  });
-}
-
-export function undoCopilotTurn(id: number | string, turnNo: number): Promise<{ revision: number }> {
-  return request<{ revision: number }>(`/workflows/copilot/sessions/${id}/turns/${turnNo}/undo`, {
-    method: "POST",
-    auth: true,
-  });
-}
-
-/** SSE 地址（与 workflowRunStreamUrl 同口径，带完整 base + prefix）。 */
-export function copilotStreamUrl(id: number | string, afterSeq = 0): string {
-  const suffix = afterSeq > 0 ? `?after_seq=${afterSeq}` : "";
-  return apiUrl(`/workflows/copilot/sessions/${id}/stream${suffix}`);
-}
-
-export function listWorkflowRuns(id: number | string, page = 1, page_size = 20): Promise<RunListResponse> {
-  return request<RunListResponse>(`/workflows/${id}/runs?page=${page}&page_size=${page_size}`, { auth: true });
-}
-
-export function getWorkflowRun(id: number | string, runId: number): Promise<WorkflowRun> {
-  return request<WorkflowRun>(`/workflows/${id}/runs/${runId}`, { auth: true });
-}
-
-export function testWorkflowNode(payload: {
-  node_type: string;
-  data: Record<string, unknown>;
-  inputs?: Record<string, unknown>;
-  /** 图级配置（`features.global_variables`）。不传的话试跑图里没有全局变量声明，
-   *  赋值节点会报「目标变量未声明」、引用 `{{#_global.x#}}` 会报变量不存在 */
-  features?: Record<string, unknown>;
-}): Promise<NodeTestResult> {
-  return request<NodeTestResult>("/workflows/nodes/test", {
-    method: "POST",
-    auth: true,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-}
-
-/** 导出的 DSL 文本（YAML/JSON）。文本响应不能走 request()（它固定 res.json()），单独 fetch */
-export async function exportWorkflowDSLText(id: number | string, format: "yaml" | "json"): Promise<string> {
-  const token = typeof window !== "undefined" ? window.localStorage.getItem("enjiu_token") : null;
-  const url = `${API_BASE_URL}${API_PREFIX}/workflows/${id}/export?format=${format}`;
-  let res: Response;
-  try {
-    res = await fetch(url, {
-      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-    });
-  } catch (err) {
-    // 同 request()：把「连不上」和「服务端拒绝」区分开，别把 TypeError 直接甩给用户
-    throw new ApiError(
-      `网络连接失败：GET ${url} 没有拿到任何响应` +
-        `（浏览器原始报错：${(err as Error)?.message || "Failed to fetch"}）`,
-      0,
-    );
-  }
-  if (!res.ok) {
-    throw new ApiError(`导出失败 (${res.status})`, res.status);
-  }
-  return await res.text();
-}
-
-/** SSE 流地址（fetch 流式读取用，EventSource 也可直接用 GET 版本） */
-export function workflowRunStreamUrl(id: number | string): string {
-  return `${API_BASE_URL}${API_PREFIX}/workflows/${id}/run/stream`;
-}
-
-/** 运行级节点排错日志（可观测性） */
-export function getRunLogs(workflowId: number | string, runId: number): Promise<import("@/types/workflow").NodeExecutionLog[]> {
-  return request<import("@/types/workflow").NodeExecutionLog[]>(`/workflows/${workflowId}/runs/${runId}/logs`, { auth: true });
-}
-
 // ── 组织与租户上下文 ──────────────────────────────────────────────────────────
 
 export interface OrgContextInfo {
   user_id: number;
   tenant_id: number;
-  is_superuser: boolean;
+  /** 本组织名称，管理端面包屑首段展示用；旧缓存里可能没有 */
+  tenant_name?: string | null;
   /** 用户在本组织成员表里的角色（owner/admin/member）；null=未加入成员表。
    *  设置页据此决定「组织管理」分区是否对组织管理员开放 */
   tenant_role: string | null;
   org_scopes: number[];
-  /** 用户对模型中心持有的权限码：model.read/create/update/delete。
-   *  侧边栏「模型中心」菜单与模型页按钮据此显隐 */
-  model_permissions: string[];
   visibility_choices: { value: string; label: string }[];
 }
 
@@ -3688,20 +2966,15 @@ export interface OrgRole {
   name: string;
   description: string;
   is_builtin: boolean;
-  /** 作用域：kb=知识库角色（只在知识库成员管理中分配）；org=模型角色（只在组织成员管理中分配） */
-  scope: "kb" | "org";
+  /** 作用域：当前只剩 kb=知识库角色 */
+  scope: "kb";
   permissions: string[];
   /** 有多少条授权在用这个角色。>0 时删不掉 */
   usage_count: number;
 }
 
-/**
- * 角色列表。
- *
- * `scope` 过滤：`kb` 给「知识库成员」的角色下拉；`org` 给「组织成员」的模型角色下拉。
- * 不传则返回全部（按域拆开后一般不再需要全量）。
- */
-export function listRoles(scope?: "kb" | "org"): Promise<OrgRole[]> {
+/** 角色列表。scope=kb 只取知识库角色。 */
+export function listRoles(scope?: "kb"): Promise<OrgRole[]> {
   const qs = new URLSearchParams();
   if (scope) qs.set("scope", scope);
   const suffix = qs.toString() ? `?${qs}` : "";
@@ -3711,27 +2984,27 @@ export function listRoles(scope?: "kb" | "org"): Promise<OrgRole[]> {
 /** 权限目录里的一条 */
 export interface PermissionDef {
   code: string;
-  /** 资源类型：kb / document / model / workflow */
+  /** 资源类型：kb / document */
   resource: string;
   /** 动作：read / write / manage / delete */
   action: string;
   description: string;
 }
 
-/** 权限目录 —— 角色管理界面做「权限勾选矩阵」的数据源。按 scope 过滤到对应域 */
-export function listPermissions(scope?: "kb" | "org"): Promise<PermissionDef[]> {
+/** 权限目录 —— 角色管理界面做「权限勾选矩阵」的数据源。 */
+export function listPermissions(scope?: "kb"): Promise<PermissionDef[]> {
   const qs = new URLSearchParams();
   if (scope) qs.set("scope", scope);
   const suffix = qs.toString() ? `?${qs}` : "";
   return request<PermissionDef[]>(`/org/permissions${suffix}`, { auth: true });
 }
 
-/** 创建自定义角色（管理员）。`scope` 必带，取当前页签的域 */
+/** 创建自定义角色（管理员）。 */
 export function createRole(data: {
   code: string;
   name: string;
   description?: string;
-  scope: "kb" | "org";
+  scope: "kb";
   permissions: string[];
 }): Promise<OrgRole> {
   return request<OrgRole>("/org/roles", {
@@ -3773,35 +3046,6 @@ export function updateRole(
 // 只有初始化脚本建的 admin 一个人 —— 不先在这里建人，组织和知识库的选人
 // 下拉就永远是空的。
 
-export interface TenantInfo {
-  id: number;
-  name: string;
-  /** 备注：组织的用途 / 归属说明 */
-  description?: string;
-  /** 默认组织（存量数据归属）。新建成员时默认选它 */
-  is_default?: boolean;
-}
-
-/** 租户列表（管理员）。用户管理里的「归属租户」下拉用它 */
-export function listTenants(): Promise<TenantInfo[]> {
-  return request<TenantInfo[]>("/org/tenants", { auth: true });
-}
-
-/** 新建组织（平台运营，仅超管）。一所学校 / 一家企业一个组织 */
-export function createTenant(name: string, description: string): Promise<TenantInfo> {
-  return request<TenantInfo>("/org/tenants", {
-    method: "POST",
-    auth: true,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name, description }),
-  });
-}
-
-/** 删除组织（平台运营，仅超管）。组织必须没有任何成员、知识库、部门、工作流、导入任务。 */
-export function deleteTenant(tenantId: number): Promise<void> {
-  return request<void>(`/org/tenants/${tenantId}`, { method: "DELETE", auth: true });
-}
-
 /**
  * 平台用户（管理员视角）。
  *
@@ -3814,14 +3058,11 @@ export interface AdminUser {
   id: number;
   username: string;
   is_active: boolean;
-  is_superuser: boolean;
   /** 归属租户。null = 未分配（后端读取侧会兜底成默认租户） */
   tenant_id: number | null;
   tenant_name: string | null;
-  /** 在 wf_tenant_members 里的角色；null = 不在租户成员表里 */
+  /** 在 tenant_members 里的角色；null = 不在租户成员表里 */
   tenant_role: string | null;
-  /** 「模型角色」code（scope=org）；null/缺省 = 未指定 → 回落组织角色映射 */
-  org_role_code?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -3848,9 +3089,6 @@ export function createUser(data: {
   username: string;
   password: string;
   is_active?: boolean;
-  is_superuser?: boolean;
-  tenant_id?: number | null;
-  tenant_role?: "admin" | "member";
 }): Promise<AdminUser> {
   return request<AdminUser>("/users", {
     method: "POST",
@@ -3871,9 +3109,7 @@ export function updateUser(
   data: {
     password?: string;
     is_active?: boolean;
-    is_superuser?: boolean;
-    tenant_id?: number | null;
-  }
+    }
 ): Promise<AdminUser> {
   return request<AdminUser>(`/users/${userId}`, {
     method: "PATCH",
@@ -3939,33 +3175,7 @@ export interface KgraphVectorCheck {
   detail?: string;
 }
 
-export interface KgraphHealth {
-  driver?: string;
-  ok: boolean;
-  nodes?: number;
-  rels?: number;
-  degraded_reason?: string | null;
-  vector_check: KgraphVectorCheck;
-}
-
-/**
- * 图存储与概念向量的健康状态（`GET /kgraph/health`）。
- *
- * `refresh=true` 跳过服务端 5 分钟缓存强制重跑自检 —— 即卡片上的「重跑体检」。
- */
-export function getKgraphHealth(refresh = false): Promise<KgraphHealth> {
-  return request<KgraphHealth>(
-    `/kgraph/health${refresh ? "?refresh=true" : ""}`,
-    { auth: true },
-  );
-}
-
-// ── 知识图谱本体（DB 权威词表 → 图库静态层）─────────────────────────────────
-//
-// 所有写接口都只改 MySQL 词表，**必须发布**才会投影到 Neo4j；
-// `status` 接口按发布快照精确比对增删改，页面据此提示「有待发布修改」。
-// 范围：组织管理员固定本组织；平台超管可切换平台（tenant_id=0）或任意组织。
-
+/** 把选定范围的词表投影到图库静态层 */
 export type OntologyEntityKind =
   | "standards"
   | "job-roles"
@@ -4155,24 +3365,7 @@ export function listOntologyReleases(params?: {
 }
 
 /** 导入种子词表并发布（平台级，仅超管） */
-export function seedOntology(force = false): Promise<Record<string, number | string>> {
-  return request<Record<string, number | string>>("/kgraph/ontology/seed", {
-    method: "POST",
-    auth: true,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ force }),
-  });
-}
 
-/** 仅导入种子词表到 DB，不发布（平台级，仅超管） */
-export function importOntologySeed(): Promise<Record<string, number>> {
-  return request<Record<string, number>>("/kgraph/ontology/import", {
-    method: "POST",
-    auth: true,
-  });
-}
-
-/** 把选定范围的词表投影到图库静态层 */
 export function publishOntology(params: {
   tenantId: number;
   force?: boolean;
@@ -4508,45 +3701,6 @@ export async function downloadSkillPackZip(id: number, filename: string): Promis
   URL.revokeObjectURL(url);
 }
 
-/** 后端已注册的通用渠道类型（企业微信机器人等）及其能力。 */
-export function listChannelTypes(): Promise<ChannelTypeOption[]> {
-  return request<ChannelTypeOption[]>("/apps/channel-types", { auth: true });
-}
-
-export function listGenericChannels(appId: number | string): Promise<GenericChannel[]> {
-  return request<GenericChannel[]>(`/apps/${appId}/generic-channels`, { auth: true });
-}
-
-export function createGenericChannel(
-  appId: number | string,
-  payload: GenericChannelCreateInput,
-): Promise<GenericChannel> {
-  return request<GenericChannel>(`/apps/${appId}/generic-channels`, {
-    method: "POST",
-    auth: true,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-}
-
-export function updateGenericChannel(
-  channelId: number,
-  payload: GenericChannelUpdateInput,
-): Promise<GenericChannel> {
-  return request<GenericChannel>(`/apps/generic-channels/${channelId}`, {
-    method: "PATCH",
-    auth: true,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-}
-
-export function deleteGenericChannel(channelId: number): Promise<void> {
-  return request<void>(`/apps/generic-channels/${channelId}`, {
-    method: "DELETE",
-    auth: true,
-  });
-}
 
 // ── 浏览器插件安装与连接 ────────────────────────────────────────────────────
 

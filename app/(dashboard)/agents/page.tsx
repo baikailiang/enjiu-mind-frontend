@@ -688,7 +688,7 @@ export default function AgentsPage() {
       setIsAdmin(
         Boolean(
           ctx &&
-            (ctx.is_superuser ||
+            (
               ctx.tenant_role === "owner" ||
               ctx.tenant_role === "admin"),
         ),

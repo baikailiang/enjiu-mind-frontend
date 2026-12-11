@@ -8,7 +8,8 @@ import { Button } from "@/components/ui/button";
 import { ApiError, login } from "@/lib/api";
 import { getToken, saveToken } from "@/lib/auth";
 import { APP_NAME } from "@/lib/brand";
-import { resetOrgContext } from "@/lib/org-context";
+import { loadOrgContext, resetOrgContext } from "@/lib/org-context";
+import { isOrgAdmin } from "@/lib/settings-sections";
 import { cn } from "@/lib/utils";
 
 interface FormErrors {
@@ -66,10 +67,17 @@ const BARE_INPUT =
 export default function LoginPage() {
   const router = useRouter();
 
-  // 已登录用户直接进工作台，避免停在登录表单上重复登录。
+  // 已登录用户直接进对应首页：组织管理员进学校管理端，其余进权限说明页。
   // 退出登录时 clearAuth() 会先清 token 再跳这里，不会被这个 effect 弹回去。
   useEffect(() => {
-    if (getToken()) router.replace("/dashboard");
+    if (!getToken()) return;
+    let alive = true;
+    void loadOrgContext().then((ctx) => {
+      if (alive) router.replace(isOrgAdmin(ctx) ? "/admin" : "/no-access");
+    });
+    return () => {
+      alive = false;
+    };
   }, [router]);
 
   const [username, setUsername] = useState("");
@@ -111,9 +119,11 @@ export default function LoginPage() {
       const data = await login(username.trim(), password);
       saveToken(data.access_token);
       // 换账号登录必须清掉上一个账号的组织上下文缓存 —— 否则侧边栏会按
-      // 上一个账号的身份渲染（如普通管理员看到「平台运营」）
+      // 上一个账号的身份渲染（如普通管理员看到管理员入口）
       resetOrgContext();
-      router.push("/dashboard");
+      // 组织管理员（owner/admin）直接进学校管理端；普通成员进权限说明页
+      const ctx = await loadOrgContext();
+      router.push(isOrgAdmin(ctx) ? "/admin" : "/no-access");
       router.refresh();
     } catch (err) {
       if (err instanceof ApiError) {

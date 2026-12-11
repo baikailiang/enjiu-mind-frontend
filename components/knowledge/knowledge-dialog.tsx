@@ -37,7 +37,7 @@ import {
   isStreamComplete,
   isSvgDiagram,
 } from "@/components/knowledge/artifact-protocol";
-import { streamSSE } from "@/components/workflow/sse";
+import { streamSSE } from "@/lib/sse";
 import { useLlmModels } from "@/components/knowledge/use-llm-models";
 import { apiUrl, authToken, getImportTaskResult } from "@/lib/api";
 import type { AiModel } from "@/types/model";

@@ -206,7 +206,7 @@ export function AddDataWizard({
           }
           setValue("enableKg", false);
           setValue("enableOverview", false);
-          notes.push("模型中心不可用，增强能力将跳过");
+          notes.push("模型目录不可用，增强能力将跳过");
         }
       }
       if (openRef.current) setAutoNotes(notes);

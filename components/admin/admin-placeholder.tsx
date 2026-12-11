@@ -3,6 +3,7 @@ import { Construction } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { EmptyState, Panel } from "@/components/settings/section-ui";
+import { ADMIN_DEFAULT_HREF } from "@/lib/admin-nav";
 
 /**
  * 管理端「建设中」占位。
@@ -26,7 +27,7 @@ export function AdminPlaceholder({
         description={description}
         action={
           <Button asChild variant="outline">
-            <Link href="/admin/orgs">返回组织机构</Link>
+            <Link href={ADMIN_DEFAULT_HREF}>返回模型目录</Link>
           </Button>
         }
       />

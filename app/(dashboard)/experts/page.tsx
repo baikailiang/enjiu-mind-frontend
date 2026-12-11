@@ -61,10 +61,10 @@ function formatTime(value?: string | null) {
 }
 
 export default function ExpertMarketPage() {
-  const [ctx, setCtx] = useState<{ is_superuser: boolean; tenant_role: string | null } | null>(() => {
+  const [ctx, setCtx] = useState<{ tenant_role: string | null } | null>(() => {
     const cached = cachedOrgContext();
     return cached
-      ? { is_superuser: Boolean(cached.is_superuser), tenant_role: cached.tenant_role ?? null }
+      ? { tenant_role: cached.tenant_role ?? null }
       : null;
   });
   const [items, setItems] = useState<ExpertMarketItem[]>([]);
@@ -90,14 +90,14 @@ export default function ExpertMarketPage() {
     void loadOrgContext().then((loaded) => {
       if (!alive) return;
       setCtx(loaded
-        ? { is_superuser: Boolean(loaded.is_superuser), tenant_role: loaded.tenant_role ?? null }
-        : { is_superuser: false, tenant_role: null });
+        ? { tenant_role: loaded.tenant_role ?? null }
+        : { tenant_role: null });
     });
     return () => { alive = false; };
   }, []);
 
   const canManage = Boolean(
-    ctx && (ctx.is_superuser || ctx.tenant_role === "owner" || ctx.tenant_role === "admin"),
+    ctx && (ctx.tenant_role === "owner" || ctx.tenant_role === "admin"),
   );
 
   const load = useCallback(async () => {

@@ -107,10 +107,10 @@ function formatSize(bytes: number): string {
  * 平台公共技能（visibility=public）后端只放行平台超管，这里同步收紧下拉项。
  */
 export default function SkillMarketPage() {
-  const [ctx, setCtx] = useState<{ is_superuser: boolean; tenant_role: string | null } | null>(() => {
+  const [ctx, setCtx] = useState<{ tenant_role: string | null } | null>(() => {
     const cached = cachedOrgContext();
     return cached
-      ? { is_superuser: Boolean(cached.is_superuser), tenant_role: cached.tenant_role ?? null }
+      ? { tenant_role: cached.tenant_role ?? null }
       : null;
   });
   const [items, setItems] = useState<SkillMarketItem[]>([]);
@@ -142,8 +142,8 @@ export default function SkillMarketPage() {
       if (!alive) return;
       setCtx(
         loaded
-          ? { is_superuser: Boolean(loaded.is_superuser), tenant_role: loaded.tenant_role ?? null }
-          : { is_superuser: false, tenant_role: null },
+          ? { tenant_role: loaded.tenant_role ?? null }
+          : { tenant_role: null },
       );
     });
     return () => {
@@ -151,7 +151,7 @@ export default function SkillMarketPage() {
     };
   }, []);
 
-  const isSuperuser = Boolean(ctx?.is_superuser);
+  const isSuperuser = false;
   const canManage = isSuperuser || ctx?.tenant_role === "owner" || ctx?.tenant_role === "admin";
 
   /** 目录容量上限用于发布表单提示；失败不影响主流程 */

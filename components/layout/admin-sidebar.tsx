@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
  * 视觉对照原型 `教育OS.html` 的 `.adm-sidebar`：
  * - 224px 固定宽、深绿底 `#122E29`；
  * - 26px 品牌方块 + 两行品牌字（教育 OS / 学校管理端）；
- * - 8 项平铺、40px 行高、项间距 8px、7px 圆角、active 为 `#2C6B56` 实底；
+ * - 8 项平铺、40px 行高、项间距 13px、7px 圆角、active 为 `#2C6B56` 实底；
  * - 底部一条细分割线 +「‹ 退出管理端」。
  *
  * 窄屏下复用同一块侧栏做抽屉：由 `AdminShell` 控制 `mobileOpen`。
@@ -32,10 +32,12 @@ export function AdminSidebar({
   return (
     <aside
       className={cn(
-        "fixed inset-y-0 left-0 z-50 flex h-[100dvh] w-[224px] shrink-0 flex-col gap-5 overflow-y-auto bg-[#122E29] px-4 pb-5 pt-6 text-white transition-transform duration-300 lg:static lg:z-auto lg:translate-x-0 lg:shadow-none",
+        // 抽屉用 left 位移而不是 transform：transform 会把侧栏提成独立合成层，
+        // Chrome 在合成层里关掉 ClearType 次像素抗锯齿，侧栏文字会发虚
+        "fixed inset-y-0 z-50 flex h-[100dvh] w-[224px] shrink-0 flex-col gap-5 overflow-y-auto bg-[#122E29] px-4 pb-5 pt-6 text-white transition-[left] duration-300 lg:static lg:z-auto lg:shadow-none",
         mobileOpen
-          ? "translate-x-0 shadow-warm-lg"
-          : "-translate-x-full pointer-events-none lg:pointer-events-auto",
+          ? "left-0 shadow-warm-lg"
+          : "-left-[224px] pointer-events-none lg:pointer-events-auto",
       )}
     >
       {/* 品牌区：对应原型 .adm-brand / .adm-brand-mark / .adm-brand-text */}
@@ -50,7 +52,7 @@ export function AdminSidebar({
       </div>
 
       {/* 8 项平铺，没有分组标题、没有折叠二级 —— 与原型 MENU 一致 */}
-      <nav className="flex flex-col gap-[8px]" aria-label="学校管理端导航">
+      <nav className="flex flex-col gap-[13px]" aria-label="学校管理端导航">
         {ADMIN_NAV.map((item) => {
           const Icon = item.icon;
           const active =

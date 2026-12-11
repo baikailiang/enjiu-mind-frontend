@@ -7,11 +7,11 @@ import {
   sectionVisibleFor,
 } from "@/lib/settings-sections";
 
-const MEMBER = { is_superuser: false, tenant_role: "member" };
-const ORG_ADMIN = { is_superuser: false, tenant_role: "admin" };
-const SUPERUSER = { is_superuser: true, tenant_role: null };
+const MEMBER = { tenant_role: "member" };
+const ORG_ADMIN = { tenant_role: "admin" };
+const SUPERUSER = { tenant_role: "owner" };
 
-function navKeys(ctx: { is_superuser: boolean; tenant_role: string | null }) {
+function navKeys(ctx: { tenant_role: string | null }) {
   return SETTINGS_SECTIONS.filter(
     (section) => !section.hiddenInNav && sectionVisibleFor(section, ctx),
   ).map((section) => section.key);
@@ -43,10 +43,6 @@ describe("settings navigation", () => {
       "task-governance",
       "ontology",
     ]);
-  });
-
-  it("平台超管额外看到平台运营", () => {
-    expect(navKeys(SUPERUSER)).toContain("platform");
   });
 
   it("设置默认入口不是个人功能", () => {

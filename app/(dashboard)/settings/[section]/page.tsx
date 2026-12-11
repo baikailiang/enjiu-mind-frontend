@@ -8,7 +8,6 @@ import { OntologyManagement } from "@/components/settings/ontology-management";
 import { BrowserExtensionPanel } from "@/components/settings/browser-extension-panel";
 import { OrgManagement } from "@/components/settings/org-management";
 import { PermissionAuditList } from "@/components/settings/permission-audit";
-import { PlatformManagement } from "@/components/settings/platform-management";
 import { RoleManagement } from "@/components/settings/role-management";
 import { TaskGovernance } from "@/components/settings/task-governance";
 import { UserManagement } from "@/components/settings/user-management";
@@ -29,7 +28,7 @@ import {
  * （见 `components/layout/sidebar.tsx`）。所以这里不再写分区标题，
  * 每个分区卡片内部也不再重复一遍标题，标题只在一处出现。
  *
- * 权限口径与后端 require_org_admin 一致（/org/context 的 is_superuser +
+ * 权限口径与后端 require_org_admin 一致（/org/context 的 tenant_role +
  * tenant_role）：「组织管理」四个分区对组织管理员（owner/admin）与平台超管
  * 开放；「平台运营」只对超管开放；非管理员只看得到外观。
  */
@@ -40,14 +39,12 @@ export default function Page() {
 
   /** 先用缓存同步起手，避免「加载中」闪一下；effect 再拉一次校正 */
   const [ctx, setCtx] = useState<{
-    is_superuser: boolean;
     tenant_role: string | null;
     tenant_id: number;
   } | null>(() => {
     const cached = cachedOrgContext();
     return cached
       ? {
-          is_superuser: Boolean(cached.is_superuser),
           tenant_role: cached.tenant_role ?? null,
           tenant_id: cached.tenant_id,
         }
@@ -61,11 +58,10 @@ export default function Page() {
         setCtx(
           loaded
             ? {
-                is_superuser: Boolean(loaded.is_superuser),
                 tenant_role: loaded.tenant_role ?? null,
                 tenant_id: loaded.tenant_id,
               }
-            : { is_superuser: false, tenant_role: null, tenant_id: 0 },
+            : { tenant_role: null, tenant_id: 0 },
         );
     });
     return () => {
@@ -91,7 +87,7 @@ export default function Page() {
 
   if (section === "appearance") {
     const isManager =
-      ctx.is_superuser || ctx.tenant_role === "owner" || ctx.tenant_role === "admin";
+      ctx.tenant_role === "owner" || ctx.tenant_role === "admin";
     return (
       <section className="glass-panel p-5 sm:p-6">
         <ThemePreference />
@@ -113,7 +109,7 @@ export default function Page() {
         />
         <div>
           <p className="text-sm font-medium text-slate-700 dark:text-stone-200">
-            这个分区需要{meta?.visibility === "platform" ? "平台" : "组织"}管理员权限
+            这个分区需要组织管理员权限
           </p>
           <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-stone-400">
             当前账号没有相应的管理员权限。需要调整请联系平台管理员。
@@ -132,10 +128,8 @@ export default function Page() {
     return (
       <OntologyManagement
         tenantId={ctx.tenant_id}
-        isSuperuser={ctx.is_superuser}
       />
     );
-  if (section === "platform") return <PlatformManagement />;
   if (section === "task-governance") return <TaskGovernance />;
   return <PermissionAuditList />;
 }

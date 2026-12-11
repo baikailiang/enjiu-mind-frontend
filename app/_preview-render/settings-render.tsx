@@ -22,7 +22,6 @@ import { __previewSetRoute } from "./next-navigation-stub";
 const ORG_CONTEXT = {
   user_id: 1,
   tenant_id: 1,
-  is_superuser: true,
   org_scopes: [1],
   visibility_choices: [
     { value: "PUBLIC_TENANT", label: "全租户可见" },
@@ -37,9 +36,9 @@ const TENANTS = [
 ];
 
 const USERS = [
-  { id: 1, username: "admin", is_active: true, is_superuser: true, tenant_id: 1, tenant_name: "默认租户", tenant_role: "owner", created_at: "2026-09-14T14:43:13", updated_at: "2026-09-14T14:43:13" },
-  { id: 2, username: "zhangwei", is_active: true, is_superuser: false, tenant_id: 1, tenant_name: "默认租户", tenant_role: "member", created_at: "2026-09-20T09:12:00", updated_at: "2026-09-20T09:12:00" },
-  { id: 3, username: "liyan", is_active: false, is_superuser: false, tenant_id: 1, tenant_name: "默认租户", tenant_role: "member", created_at: "2026-09-21T10:05:00", updated_at: "2026-09-25T16:40:00" },
+  { id: 1, username: "admin", is_active: true, tenant_id: 1, tenant_name: "默认租户", tenant_role: "owner", created_at: "2026-09-14T14:43:13", updated_at: "2026-09-14T14:43:13" },
+  { id: 2, username: "zhangwei", is_active: true, tenant_id: 1, tenant_name: "默认租户", tenant_role: "member", created_at: "2026-09-20T09:12:00", updated_at: "2026-09-20T09:12:00" },
+  { id: 3, username: "liyan", is_active: false, tenant_id: 1, tenant_name: "默认租户", tenant_role: "member", created_at: "2026-09-21T10:05:00", updated_at: "2026-09-25T16:40:00" },
 ];
 
 const UNITS = [
@@ -75,7 +74,6 @@ const PERMISSIONS = [
   { code: "kb.read", resource: "kb", action: "read", description: "查看知识库及其内容" },
   { code: "kb.content.write", resource: "kb", action: "write", description: "上传文档、修改抓取配置、触发同步" },
   { code: "kb.manage", resource: "kb", action: "manage", description: "改名、删除知识库、管理成员" },
-  { code: "model.read", resource: "model", action: "read", description: "查看模型列表" },
 ];
 
 const AUDIT = {
@@ -85,7 +83,7 @@ const AUDIT = {
     { id: 4, actor_id: 1, actor_name: "admin", action: "update_user", target: "user:3", detail: { username: "liyan", fields: ["is_active"] }, created_at: "2026-09-30T09:58:02" },
     { id: 3, actor_id: 1, actor_name: "admin", action: "grant", target: "kb:7:user:3", detail: { role: "editor" }, created_at: "2026-09-29T15:02:41" },
     { id: 2, actor_id: 1, actor_name: "admin", action: "create_role", target: "role:7", detail: { code: "auditor", permissions: ["kb.read"] }, created_at: "2026-09-29T14:31:07" },
-    { id: 1, actor_id: 1, actor_name: "admin", action: "update_role", target: "role:7", detail: { code: "auditor", permissions: ["kb.read", "model.read"] }, created_at: "2026-09-28T11:05:00" },
+    { id: 1, actor_id: 1, actor_name: "admin", action: "update_role", target: "role:7", detail: { code: "auditor", permissions: ["kb.read"] }, created_at: "2026-09-28T11:05:00" },
   ],
 };
 
@@ -115,7 +113,6 @@ function jsonResponse(data: unknown): Promise<Response> {
 /** 顺序有意义：更具体的路径先匹配 */
 const ROUTES: [string, unknown][] = [
   ["/org/context", ORG_CONTEXT],
-  ["/org/tenants", TENANTS],
   ["/org/permission-audit", AUDIT],
   ["/org/permissions", PERMISSIONS],
   ["/org/roles", ROLES],
@@ -156,7 +153,7 @@ if (mode === "main") {
 
 // ?role=user 模拟非超管：只应看到「外观」，其余菜单项不渲染
 if (query.get("role") === "user") {
-  const asUser = { ...ORG_CONTEXT, is_superuser: false, org_scopes: [] };
+  const asUser = { ...ORG_CONTEXT, org_scopes: [] };
   try {
     window.localStorage.setItem("enjiu_org_context_v1", JSON.stringify(asUser));
   } catch {

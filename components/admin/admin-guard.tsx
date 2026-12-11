@@ -59,7 +59,7 @@ export function AdminGuard({ children }: { children: React.ReactNode }) {
     return (
       <Gate
         title="无法确认管理权限"
-        description="管理端需要读取当前账号的组织角色。请检查网络后刷新页面，或先返回工作台。"
+        description="管理端需要读取当前账号的组织角色。请检查网络后刷新页面。"
       />
     );
   }
@@ -68,7 +68,7 @@ export function AdminGuard({ children }: { children: React.ReactNode }) {
     return (
       <Gate
         title="需要学校管理员权限"
-        description="当前账号不是平台超级管理员，也不是本组织的所有者或管理员。需要调整请联系学校管理员。"
+        description="当前账号不是本组织的所有者或管理员。需要调整请联系组织管理员。"
       />
     );
   }
@@ -87,7 +87,7 @@ function Gate({ title, description }: { title: string; description: string }) {
           description={description}
           action={
             <Button asChild variant="outline">
-              <Link href="/dashboard">返回工作台</Link>
+              <Link href="/no-access">查看原因</Link>
             </Button>
           }
         />

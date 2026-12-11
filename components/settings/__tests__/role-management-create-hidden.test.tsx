@@ -33,24 +33,11 @@ const KB_ROLES: OrgRole[] = [
   },
 ];
 
-const ORG_ROLES: OrgRole[] = [
-  {
-    id: 9, code: "org_admin", name: "模型管理员", description: "模型中心全部权限",
-    is_builtin: true, scope: "org",
-    permissions: ["model.read", "model.create", "model.update", "model.delete"],
-    usage_count: 0,
-  },
-  {
-    id: 10, code: "org_member", name: "模型成员", description: "仅可查看模型",
-    is_builtin: true, scope: "org", permissions: ["model.read"], usage_count: 0,
-  },
-];
-
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
   return {
     ...actual,
-    listRoles: vi.fn(async (scope?: "kb" | "org") => (scope === "org" ? ORG_ROLES : KB_ROLES)),
+    listRoles: vi.fn(async () => KB_ROLES),
     listPermissions: vi.fn(async () => []),
     createRole: vi.fn(),
     updateRole: vi.fn(),
@@ -99,31 +86,7 @@ describe("角色管理：隐藏「新建角色」入口", () => {
     ].filter(Boolean);
   }
 
-  /** 按精确文案取页签：hint 段落里也含「知识库角色 / 模型管理角色」，不能用子串匹配 */
-  function tab(label: string): HTMLButtonElement {
-    const el = Array.from(
-      document.body.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
-    ).find((t) => t.textContent?.trim() === label);
-    expect(el, `应存在「${label}」页签`).toBeTruthy();
-    return el!;
-  }
-
-  /**
-   * 切页签。
-   *
-   * Radix 的 TabsTrigger 是在 `onMouseDown` 里调 `onValueChange` 的，
-   * 只 `.click()` 不会切 —— jsdom 里必须显式派发 mousedown（button=0）。
-   */
-  async function switchTo(label: string): Promise<void> {
-    const el = tab(label);
-    await act(async () => {
-      el.dispatchEvent(
-        new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }),
-      );
-    });
-  }
-
-  it("知识库角色页签下没有新建入口，且内置角色照常渲染", async () => {
+  it("知识库角色下没有新建入口，且内置角色照常渲染", async () => {
     await renderRoles();
 
     // 正面锚点：组件确实渲染出来了，后面的「没有」才不是空断言
@@ -132,16 +95,6 @@ describe("角色管理：隐藏「新建角色」入口", () => {
       expect(document.body.textContent, `应渲染内置角色「${name}」`).toContain(name);
     }
 
-    expect(newRoleEntrySignals()).toEqual([]);
-  });
-
-  it("模型管理角色页签下同样没有新建入口", async () => {
-    await renderRoles();
-
-    await switchTo("模型管理角色");
-
-    expect(document.body.textContent).toContain("模型管理员");
-    expect(document.body.textContent).toContain("模型成员");
     expect(newRoleEntrySignals()).toEqual([]);
   });
 });

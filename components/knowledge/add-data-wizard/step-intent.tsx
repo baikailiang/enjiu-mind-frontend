@@ -306,12 +306,12 @@ export function StepIntent({ control, setValue }: StepIntentProps) {
    * 开关安全。
    */
   const [isSuperuser, setIsSuperuser] = useState(() =>
-    Boolean(cachedOrgContext()?.is_superuser),
+    false,
   );
   useEffect(() => {
     let alive = true;
     void loadOrgContext().then((ctx) => {
-      if (alive) setIsSuperuser(Boolean(ctx?.is_superuser));
+      if (alive) setIsSuperuser(false);
     });
     return () => {
       alive = false;
@@ -773,7 +773,7 @@ export function StepIntent({ control, setValue }: StepIntentProps) {
                               className="shrink-0"
                               onClick={() => setNewModelOpen(true)}
                               disabled={!vlmTypeCatalog}
-                              title={vlmTypeCatalog ? "在模型中心新增一个视觉模型" : "厂商目录还没加载好"}
+                              title={vlmTypeCatalog ? "新增一个视觉模型" : "厂商目录还没加载好"}
                             >
                               <Plus className="mr-1 h-3.5 w-3.5" />
                               新增
@@ -1045,7 +1045,7 @@ export function StepIntent({ control, setValue }: StepIntentProps) {
                               className="shrink-0"
                               onClick={() => setNewModelOpen(true)}
                               disabled={!vlmTypeCatalog}
-                              title={vlmTypeCatalog ? "在模型中心新增一个视觉模型" : "厂商目录还没加载好"}
+                              title={vlmTypeCatalog ? "新增一个视觉模型" : "厂商目录还没加载好"}
                             >
                               <Plus className="mr-1 h-3.5 w-3.5" />
                               新增

@@ -5,15 +5,26 @@ import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
 
 import { getToken } from "@/lib/auth";
+import { loadOrgContext } from "@/lib/org-context";
+import { isOrgAdmin } from "@/lib/settings-sections";
 
 export default function RootPage() {
   const router = useRouter();
 
   // 登录态存在 localStorage，服务端渲染时读不到，只能在客户端分流：
-  // 已登录进工作台，未登录才去登录页。此前这里无条件 redirect("/login")，
-  // 导致登录后访问根路径又被丢回登录页。
+  // 组织管理员进学校管理端，普通成员进权限说明页，未登录才去登录页。
   useEffect(() => {
-    router.replace(getToken() ? "/dashboard" : "/login");
+    if (!getToken()) {
+      router.replace("/login");
+      return;
+    }
+    let alive = true;
+    void loadOrgContext().then((ctx) => {
+      if (alive) router.replace(isOrgAdmin(ctx) ? "/admin" : "/no-access");
+    });
+    return () => {
+      alive = false;
+    };
   }, [router]);
 
   return (

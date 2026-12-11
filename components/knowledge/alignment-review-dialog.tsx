@@ -24,7 +24,6 @@ import {
   ApiError,
   approveAlignment,
   getPendingAlignments,
-  promoteAlignment,
   rejectAlignment,
   type PendingAlignmentCandidate,
 } from "@/lib/api";
@@ -46,7 +45,7 @@ import {
 /** 一页拉多少条：队列是给人看的，翻页比一次拉几百条实用 */
 const PAGE_SIZE = 20;
 
-type BusyKind = "approve" | "reject" | "promote";
+type BusyKind = "approve" | "reject";
 
 export function AlignmentReviewDialog({
   kbId,
@@ -66,7 +65,6 @@ export function AlignmentReviewDialog({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [canReview, setCanReview] = useState(false);
-  const [isSuperuser, setIsSuperuser] = useState(false);
 
   const load = useCallback(
     (nextOffset: number) => {
@@ -113,13 +111,9 @@ export function AlignmentReviewDialog({
 
     const applyRole = (ctx: ReturnType<typeof cachedOrgContext>) => {
       if (!alive || !ctx) return;
-      // 复核动作限组织管理员 / 平台超管（与后端 OrgAdminDep 一致）；
+      // 复核动作限组织管理员（与后端 OrgAdminDep 一致）；
       // 队列本身所有可见知识库的成员都能看，只是不给会 403 的按钮
-      const isSuper = Boolean(ctx.is_superuser);
-      setIsSuperuser(isSuper);
-      setCanReview(Boolean(
-        isSuper || ctx.tenant_role === "owner" || ctx.tenant_role === "admin"
-      ));
+      setCanReview(ctx.tenant_role === "owner" || ctx.tenant_role === "admin");
     };
     const cached = cachedOrgContext();
     applyRole(cached);
@@ -222,7 +216,6 @@ export function AlignmentReviewDialog({
                   key={item.id}
                   item={item}
                   canReview={canReview}
-                  isSuperuser={isSuperuser}
                   onReviewed={handleReviewed}
                 />
               ))}
@@ -260,20 +253,15 @@ export function AlignmentReviewDialog({
 function ReviewItem({
   item,
   canReview,
-  isSuperuser,
   onReviewed,
 }: {
   item: PendingAlignmentCandidate;
   canReview: boolean;
-  isSuperuser: boolean;
   onReviewed: (message: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [selected, setSelected] = useState(item.candidates[0]?.concept_id ?? "");
   const [remark, setRemark] = useState("");
-  const [promoteOpen, setPromoteOpen] = useState(false);
-  const [promoteName, setPromoteName] = useState(item.text);
-  const [promoteCategory, setPromoteCategory] = useState("通用");
   const [busy, setBusy] = useState<BusyKind | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -308,22 +296,6 @@ function ReviewItem({
     }
   };
 
-  const handlePromote = async () => {
-    const name = promoteName.trim();
-    if (!name) {
-      setError("概念名称不能为空");
-      return;
-    }
-    if (await run("promote", () =>
-      promoteAlignment(item.id, {
-        name,
-        category: promoteCategory.trim() || "通用",
-        remark,
-      }))) {
-      onReviewed(`已晋升：「${name}」已写入标准概念库并建立关联`);
-    }
-  };
-
   return (
     <li className="rounded-xl border border-slate-200/80 bg-white/70 p-3 dark:border-white/10 dark:bg-white/5">
       <p className="text-sm font-medium text-slate-800 dark:text-stone-100">
@@ -349,7 +321,6 @@ function ReviewItem({
                   if (!canReview) return;
                   setSelected(candidate.concept_id);
                   setExpanded(true);
-                  setPromoteOpen(false);
                 }}
                 className={
                   active
@@ -396,40 +367,11 @@ function ReviewItem({
 
       {expanded && (
         <div className="mt-2.5 space-y-2 rounded-lg border border-slate-200/80 bg-slate-50/60 p-2.5 dark:border-white/10 dark:bg-white/5">
-          {promoteOpen ? (
-            <div className="grid gap-2 sm:grid-cols-2">
-              <label className="space-y-1">
-                <span className="text-[11px] font-medium text-slate-600 dark:text-stone-300">
-                  新概念名称
-                </span>
-                <Input
-                  aria-label="新概念名称"
-                  value={promoteName}
-                  maxLength={80}
-                  disabled={busy !== null}
-                  onChange={(event) => setPromoteName(event.target.value)}
-                />
-              </label>
-              <label className="space-y-1">
-                <span className="text-[11px] font-medium text-slate-600 dark:text-stone-300">
-                  分类
-                </span>
-                <Input
-                  aria-label="分类"
-                  value={promoteCategory}
-                  maxLength={64}
-                  disabled={busy !== null}
-                  onChange={(event) => setPromoteCategory(event.target.value)}
-                />
-              </label>
-            </div>
-          ) : (
-            <p className="text-[11px] leading-relaxed text-slate-500 dark:text-stone-400">
-              {item.candidates.length > 0
-                ? "选择一个候选概念后点「通过并关联」；都不合适可驳回或晋升为新概念。"
-                : "没有可关联的候选：可以驳回，或晋升为新概念补进标准库。"}
-            </p>
-          )}
+          <p className="text-[11px] leading-relaxed text-slate-500 dark:text-stone-400">
+            {item.candidates.length > 0
+              ? "选择一个候选概念后点「通过并关联」；都不合适可驳回。"
+              : "没有可关联的候选：可以驳回。"}
+          </p>
 
           <Input
             value={remark}
@@ -454,7 +396,6 @@ function ReviewItem({
               disabled={busy !== null}
               onClick={() => {
                 setExpanded(false);
-                setPromoteOpen(false);
                 setError(null);
               }}
             >
@@ -474,28 +415,6 @@ function ReviewItem({
               )}
               驳回
             </Button>
-            {isSuperuser && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={busy !== null}
-                onClick={() => {
-                  if (promoteOpen) {
-                    void handlePromote();
-                  } else {
-                    setPromoteOpen(true);
-                  }
-                }}
-              >
-                {busy === "promote" ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-                ) : (
-                  <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
-                )}
-                {promoteOpen ? "确认晋升" : "晋升为新概念"}
-              </Button>
-            )}
             <Button
               type="button"
               size="sm"
@@ -510,11 +429,6 @@ function ReviewItem({
               通过并关联
             </Button>
           </div>
-          {!isSuperuser && (
-            <p className="text-right text-[10px] text-slate-400 dark:text-stone-500">
-              晋升会写入全平台共享的标准概念库，仅平台超级管理员可操作
-            </p>
-          )}
         </div>
       )}
     </li>

@@ -8,13 +8,11 @@ import {
   Bot,
   ChevronLeft,
   ChevronRight,
-  Cpu,
   LayoutDashboard,
   MessageSquare,
   ShieldCheck,
   Sparkles,
   Store,
-  Workflow,
   Wrench,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -33,7 +31,7 @@ import { cachedOrgContext, loadOrgContext } from "@/lib/org-context";
 import { SETTINGS_SECTIONS, isOrgAdmin, sectionVisibleFor, settingsHref } from "@/lib/settings-sections";
 import { getCurrentUser, securityApprovalEventsUrl } from "@/lib/api";
 import { authToken } from "@/lib/api";
-import { streamSSE } from "@/components/workflow/sse";
+import { streamSSE } from "@/lib/sse";
 import { toast } from "sonner";
 import { APP_NAME } from "@/lib/brand";
 
@@ -69,7 +67,7 @@ const navGroups: NavGroup[] = [
     ],
   },
   {
-    // 聊天是「描述目标 → 自动规划执行」的 AI 应用，和固定编排的工作流同类，
+    // 聊天是「描述目标 → 自动规划执行」的 AI 应用，
     // 放在工作台之下会让人误以为它只是工作台的一个子视图
     title: "AI 应用",
     items: [
@@ -82,11 +80,6 @@ const navGroups: NavGroup[] = [
         label: "智能体",
         href: "/agents",
         icon: <Bot className={NAV_ICON} />,
-      },
-      {
-        label: "工作流",
-        href: "/workflows",
-        icon: <Workflow className={NAV_ICON} />,
       },
       {
         label: "技能",
@@ -108,21 +101,13 @@ const navGroups: NavGroup[] = [
     ],
   },
   {
-    // 知识库与模型都是「可被别处引用的资源」，合成一组，
-    // 不再各自占一个只有一项的分组
+    // 资源：知识库（模型登记已迁出旧模型中心，不再有独立入口）
     title: "资源",
     items: [
       {
         label: "知识库",
         href: "/knowledge",
         icon: <BookOpen className={NAV_ICON} />,
-      },
-      // 模型服务于整个平台（智能体、摘要、检索问答都用），不挂在知识库底下，
-      // 否则会让人以为不建知识库就用不上
-      {
-        label: "模型",
-        href: "/models",
-        icon: <Cpu className={NAV_ICON} />,
       },
     ],
   },
@@ -250,34 +235,18 @@ export function Sidebar({
 
   /** 非管理员只看得到「外观」，所以设置菜单要先问一次权限。
    *  用缓存同步起手，否则「成员/组织架构/角色/审计」会先不渲染、再突然冒出来。
-   *  管理员口径与后端 require_org_admin 一致：平台超管 或 本组织 owner/admin */
+   *  管理员口径与后端 require_org_admin 一致：本组织 owner/admin */
   const [orgCtx, setOrgCtx] = useState<{
-    is_superuser: boolean;
     tenant_role: string | null;
-    model_permissions: string[];
   } | null>(() => {
     const ctx = cachedOrgContext();
-    return ctx
-      ? {
-          is_superuser: Boolean(ctx.is_superuser),
-          tenant_role: ctx.tenant_role ?? null,
-          model_permissions: ctx.model_permissions ?? [],
-        }
-      : null;
+    return ctx ? { tenant_role: ctx.tenant_role ?? null } : null;
   });
   useEffect(() => {
     let alive = true;
     void loadOrgContext().then((ctx) => {
       if (alive)
-        setOrgCtx(
-          ctx
-            ? {
-                is_superuser: Boolean(ctx.is_superuser),
-                tenant_role: ctx.tenant_role ?? null,
-                model_permissions: ctx.model_permissions ?? [],
-              }
-            : { is_superuser: false, tenant_role: null, model_permissions: [] },
-        );
+        setOrgCtx(ctx ? { tenant_role: ctx.tenant_role ?? null } : { tenant_role: null });
     });
     return () => {
       alive = false;
@@ -298,27 +267,14 @@ export function Sidebar({
   );
   /** 学校管理端入口：与设置分区同一口径（平台超管或 owner/admin） */
   const canManageAdmin = isOrgAdmin(orgCtx);
-  const roleLabel = user?.is_superuser
-    ? "超级管理员"
-    : orgCtx?.tenant_role === "owner"
+  const roleLabel = orgCtx?.tenant_role === "owner"
       ? "组织所有者"
       : orgCtx?.tenant_role === "admin"
         ? "组织管理员"
         : "普通成员";
 
-  /** 模型中心菜单：平台超管或持有 model.read 才渲染。
-   *  口径与后端 `_require_model_perm` 一致（判定轴是本组织角色） */
-  const canReadModels =
-    Boolean(orgCtx?.is_superuser) ||
-    (orgCtx?.model_permissions ?? []).includes("model.read");
-
-  /** 按权限过滤主菜单项；过滤后为空的组（如只剩模型中心的组）整组不渲染 */
-  const visibleNavGroups = navGroups
-    .map((group) => ({
-      ...group,
-      items: group.items.filter((item) => item.href !== "/models" || canReadModels),
-    }))
-    .filter((group) => group.items.length > 0);
+  /** 过滤掉没有可见项的分组（如按权限整组隐藏） */
+  const visibleNavGroups = navGroups.filter((group) => group.items.length > 0);
 
   function handleLogout() {
     clearAuth();

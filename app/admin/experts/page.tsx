@@ -1,5 +1,7 @@
-import ExpertMarketPage from "@/app/(dashboard)/experts/page";
+"use client";
+
+import { ExpertsAdmin } from "@/components/admin/experts/experts-admin";
 
 export default function AdminExpertsPage() {
-  return <ExpertMarketPage />;
+  return <ExpertsAdmin />;
 }

@@ -18,11 +18,11 @@ import { cachedOrgContext, loadOrgContext } from "@/lib/org-context";
  * P0 不提供策略编辑，避免出现“页面上关了、引擎没关”的假开关。
  */
 export default function Page() {
-  const [ctx, setCtx] = useState<{ is_superuser: boolean; tenant_role: string | null } | null>(
+  const [ctx, setCtx] = useState<{ tenant_role: string | null } | null>(
     () => {
       const cached = cachedOrgContext();
       return cached
-        ? { is_superuser: Boolean(cached.is_superuser), tenant_role: cached.tenant_role ?? null }
+        ? { tenant_role: cached.tenant_role ?? null }
         : null;
     },
   );
@@ -33,11 +33,11 @@ export default function Page() {
     void loadOrgContext().then((loaded) => {
       if (!alive) return;
       const next = loaded
-        ? { is_superuser: Boolean(loaded.is_superuser), tenant_role: loaded.tenant_role ?? null }
-        : { is_superuser: false, tenant_role: null };
+        ? { tenant_role: loaded.tenant_role ?? null }
+        : { tenant_role: null };
       setCtx(next);
       const admin =
-        next.is_superuser || next.tenant_role === "owner" || next.tenant_role === "admin";
+        next.tenant_role === "owner" || next.tenant_role === "admin";
       setTab((current) => (current === "approvals" ? (admin ? "overview" : "approvals") : current));
     });
     return () => {
@@ -46,7 +46,7 @@ export default function Page() {
   }, []);
 
   const isAdmin =
-    Boolean(ctx?.is_superuser) || ctx?.tenant_role === "owner" || ctx?.tenant_role === "admin";
+    ctx?.tenant_role === "owner" || ctx?.tenant_role === "admin";
 
   return (
     <div className="flex flex-col gap-6">

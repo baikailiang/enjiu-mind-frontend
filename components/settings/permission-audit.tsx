@@ -6,10 +6,8 @@ import { toast } from "sonner";
 
 import {
   listPermissionAudit,
-  listTenants,
   listUsers,
   type PermissionAuditEntry,
-  type TenantInfo,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -46,6 +44,15 @@ const ACTION_META: Record<string, { label: string; tone: ChipTone }> = {
   create_org_unit: { label: "新建部门", tone: "sky" },
   update_org_unit: { label: "修改部门", tone: "violet" },
   delete_org_unit: { label: "删除部门", tone: "amber" },
+  create_model: { label: "新增模型", tone: "sky" },
+  update_model: { label: "修改模型", tone: "violet" },
+  delete_model: { label: "删除模型", tone: "amber" },
+  set_default_model: { label: "切换默认模型", tone: "brand" },
+  enable_model: { label: "启用模型", tone: "green" },
+  disable_model: { label: "停用模型", tone: "amber" },
+  authorize_model: { label: "授权企业模型", tone: "green" },
+  revoke_model: { label: "撤回企业授权", tone: "rose" },
+  test_model: { label: "测试模型接入", tone: "sky" },
   seed: { label: "导入种子", tone: "gray" },
 };
 
@@ -74,8 +81,6 @@ const ROLE_LABEL: Record<string, string> = {
 const FIELD_LABEL: Record<string, string> = {
   password: "密码",
   is_active: "启用状态",
-  is_superuser: "超管标记",
-  tenant_id: "所属组织",
   org_unit_ids: "所属部门",
 };
 
@@ -92,14 +97,9 @@ function describeTarget(target: string): string {
   return target || "—";
 }
 
-/** detail 里值得展示的条目（其余忽略，避免把内部结构糊到界面上）
- *
- * tenant_id 有三级兜底：后端在 detail 里同时塞 tenant_name（新记录），
- * 没有（历史记录）就查已加载的 tenants 列表，最后兜底 `#${id}`。
- */
+/** detail 里值得展示的条目（其余忽略，避免把内部结构糊到界面上） */
 function describeDetail(
   detail: Record<string, unknown>,
-  tenantsMap?: Map<number, string>,
 ): { label: string; value: string }[] {
   const out: { label: string; value: string }[] = [];
   if (typeof detail.username === "string") out.push({ label: "用户", value: detail.username });
@@ -118,16 +118,6 @@ function describeDetail(
       label: "变更字段",
       value: detail.fields.map((f) => FIELD_LABEL[String(f)] ?? String(f)).join("、"),
     });
-  }
-  // tenant_id：新记录 detail 里有 tenant_name；历史记录从 tenantsMap 查；都没有就兜底 #id
-  if (typeof detail.tenant_id === "number") {
-    const nameFromDetail = typeof detail.tenant_name === "string" ? detail.tenant_name : null;
-    const nameFromMap = tenantsMap?.get(detail.tenant_id);
-    const name = nameFromDetail ?? nameFromMap ?? `#${detail.tenant_id}`;
-    out.push({ label: "组织", value: name });
-  }
-  if (typeof detail.is_superuser === "boolean") {
-    out.push({ label: "超管", value: detail.is_superuser ? "是" : "否" });
   }
   return out;
 }
@@ -180,8 +170,6 @@ export function PermissionAuditList() {
 
   /** 操作者下拉的候选。走用户列表，比从已加载的记录里猜要全 */
   const [actors, setActors] = useState<{ id: number; username: string }[]>([]);
-  /** 组织名映射 —— 审计 detail 里只存 tenant_id 时查名字 */
-  const [tenants, setTenants] = useState<TenantInfo[]>([]);
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
 
   // 搜索框防抖：每敲一个字就重查一次太浪费
@@ -231,17 +219,7 @@ export function PermissionAuditList() {
     listUsers({ limit: 200 })
       .then((rows) => setActors(rows.map((u) => ({ id: u.id, username: u.username }))))
       .catch(() => setActors([]));
-    listTenants()
-      .then((rows) => setTenants(rows))
-      .catch(() => setTenants([]));
   }, []);
-
-  /** tenant_id → 组织名，给 describeDetail 查名字用 */
-  const tenantsMap = useMemo(() => {
-    const m = new Map<number, string>();
-    tenants.forEach((t) => m.set(t.id, t.name));
-    return m;
-  }, [tenants]);
 
   /** 按天分组。数据本来就是倒序的，顺序扫一遍即可，不用排序 */
   const groups = useMemo(() => {
@@ -364,7 +342,7 @@ export function PermissionAuditList() {
               <ul>
                 {group.rows.map((item) => {
                   const meta = ACTION_META[item.action] ?? { label: item.action, tone: "gray" as ChipTone };
-                  const extras = describeDetail(item.detail, tenantsMap);
+                  const extras = describeDetail(item.detail);
                   const open = expanded.has(item.id);
                   return (
                     <li key={item.id} className="px-1">

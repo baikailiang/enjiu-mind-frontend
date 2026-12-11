@@ -25,7 +25,6 @@ const USERS = [
     id: 1,
     username: "admin",
     is_active: true,
-    is_superuser: true,
     tenant_id: 1,
     tenant_name: "默认租户",
     tenant_role: "owner",
@@ -36,7 +35,6 @@ const USERS = [
     id: 2,
     username: "zhangwei",
     is_active: true,
-    is_superuser: false,
     tenant_id: 1,
     tenant_name: "默认租户",
     tenant_role: "member",
@@ -47,7 +45,6 @@ const USERS = [
     id: 3,
     username: "liyan",
     is_active: false,
-    is_superuser: false,
     tenant_id: 1,
     tenant_name: "默认租户",
     tenant_role: "member",
@@ -58,7 +55,6 @@ const USERS = [
     id: 4,
     username: "wangqiang",
     is_active: true,
-    is_superuser: false,
     tenant_id: 2,
     tenant_name: "恩久科技",
     tenant_role: null,
@@ -69,7 +65,6 @@ const USERS = [
     id: 5,
     username: "chenjing",
     is_active: true,
-    is_superuser: false,
     tenant_id: null,
     tenant_name: null,
     tenant_role: null,
@@ -90,7 +85,6 @@ function jsonResponse(data: unknown): Promise<Response> {
 const realFetch = window.fetch.bind(window);
 window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-  if (url.includes("/org/tenants")) return jsonResponse(TENANTS);
   if (url.includes("/users")) return jsonResponse(USERS);
   return realFetch(input, init);
 }) as typeof window.fetch;

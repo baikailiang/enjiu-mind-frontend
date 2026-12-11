@@ -59,7 +59,7 @@ function kb(overrides: Partial<KnowledgeBase> = {}): KnowledgeBase {
 
 function loginAs(userId: number): void {
   window.localStorage.setItem("enjiu_user", JSON.stringify({
-    id: userId, username: `u${userId}`, is_active: true, is_superuser: false,
+    id: userId, username: `u${userId}`, is_active: true,
   }));
 }
 

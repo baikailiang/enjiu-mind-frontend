@@ -10,13 +10,11 @@
  * 术语口径（SaaS 标准）：
  * - 「组织」= 以前界面上的「租户」（一所学校 / 一家企业）；
  * - 「组织架构」= 以前的「组织管理」（组织内的院系 / 部门树）；
- * - 「平台运营」= 只属于平台超级管理员的动作（建组织、看全平台组织）。
  */
 import {
   Brain,
   Building2,
   Gauge,
-  Globe2,
   History,
   Network,
   Palette,
@@ -34,10 +32,9 @@ export interface SettingsSection {
   /**
    * - `everyone`：所有登录用户可见（外观）；
    * - `orgAdmin`：组织管理员（owner/admin）**或**平台超管可见 ——
-   *   本组织内的管理动作（成员 / 组织架构 / 角色 / 审计）；
-   * - `platform`：仅平台超管可见（平台运营）。
+   *   本组织内的管理动作（成员 / 组织架构 / 角色 / 审计）。
    */
-  visibility: "everyone" | "orgAdmin" | "platform";
+  visibility: "everyone" | "orgAdmin";
   /** 个人功能仍保留路由（弹框/旧链接会进入），但不再出现在设置侧栏。 */
   hiddenInNav?: boolean;
 }
@@ -52,7 +49,6 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { key: "audit", label: "审计", icon: History, visibility: "orgAdmin" },
   { key: "task-governance", label: "任务治理", icon: Gauge, visibility: "orgAdmin" },
   { key: "ontology", label: "知识图谱本体", icon: Network, visibility: "orgAdmin" },
-  { key: "platform", label: "平台运营", icon: Globe2, visibility: "platform" },
 ];
 
 /** `/settings` 本身不放内容，统一落到第一个管理分区 */
@@ -69,23 +65,20 @@ export function findSettingsSection(key: string | undefined): SettingsSection | 
 }
 
 export interface OrgRoleContext {
-  is_superuser: boolean;
   tenant_role: string | null;
 }
 
 /**
  * 组织管理员判定 —— 设置分区、客户端侧栏的管理入口、学校管理端守卫共用。
- * 与后端 `require_org_admin` 同一条判定：
- * 组织管理员 = 平台超管 或 本组织成员表里角色为 owner/admin。
+ * 与后端 `require_org_admin` 同一条判定：本组织成员表里角色为 owner/admin。
  */
 export function isOrgAdmin(ctx: OrgRoleContext | null | undefined): boolean {
   if (!ctx) return false;
-  return Boolean(ctx.is_superuser) || ctx.tenant_role === "owner" || ctx.tenant_role === "admin";
+  return ctx.tenant_role === "owner" || ctx.tenant_role === "admin";
 }
 
 /**
- * 某分区对当前用户是否可见。与后端 `require_org_admin` 同一条判定：
- * 组织管理员 = 平台超管 或 本组织成员表里角色为 owner/admin。
+ * 某分区对当前用户是否可见。与后端 `require_org_admin` 同一条判定：本组织成员表里角色为 owner/admin。
  */
 export function sectionVisibleFor(
   section: SettingsSection,
@@ -93,6 +86,5 @@ export function sectionVisibleFor(
 ): boolean {
   if (!ctx) return false;
   if (section.visibility === "everyone") return true;
-  if (section.visibility === "platform") return Boolean(ctx.is_superuser);
   return isOrgAdmin(ctx);
 }

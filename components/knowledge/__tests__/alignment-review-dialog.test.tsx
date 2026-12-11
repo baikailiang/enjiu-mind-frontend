@@ -20,7 +20,6 @@ vi.mock("@/lib/api", async (importOriginal) => {
     getPendingAlignments: vi.fn(),
     approveAlignment: vi.fn(),
     rejectAlignment: vi.fn(),
-    promoteAlignment: vi.fn(),
   };
 });
 
@@ -28,7 +27,6 @@ import {
   ApiError,
   approveAlignment,
   getPendingAlignments,
-  promoteAlignment,
   rejectAlignment,
   type PendingAlignmentCandidate,
 } from "@/lib/api";
@@ -37,7 +35,6 @@ import { AlignmentReviewDialog } from "@/components/knowledge/alignment-review-d
 const mockedGet = vi.mocked(getPendingAlignments);
 const mockedApprove = vi.mocked(approveAlignment);
 const mockedReject = vi.mocked(rejectAlignment);
-const mockedPromote = vi.mocked(promoteAlignment);
 
 /** Radix 弹窗 Portal 到 body，断言要看 document.body */
 function bodyText(): string {
@@ -104,7 +101,6 @@ function setOrgContext(tenantRole: string | null, isSuperuser = false) {
     JSON.stringify({
       user_id: 1,
       tenant_id: 1,
-      is_superuser: isSuperuser,
       tenant_role: tenantRole,
       org_scopes: [],
       model_permissions: [],
@@ -130,8 +126,7 @@ describe("对齐待复核弹窗", () => {
     mockedGet.mockReset();
     mockedApprove.mockReset();
     mockedReject.mockReset();
-    mockedPromote.mockReset();
-  });
+      });
 
   it("按知识库过滤拉队列，并列出知识点、未对齐原因与候选概念", async () => {
     mockedGet.mockResolvedValue(page([candidate()]));
@@ -213,44 +208,6 @@ describe("对齐待复核弹窗", () => {
 
     expect(findButton("复核")).toBeUndefined();
     expect(bodyText()).toContain("仅组织管理员可复核");
-  });
-
-  it("平台超级管理员可以晋升新概念", async () => {
-    setOrgContext(null, true);
-    mockedGet.mockResolvedValue(page([candidate({ candidates: [] })]));
-    mockedPromote.mockResolvedValue({
-      ...candidate({ candidates: [], status: "approved", promoted: true }),
-      concept: {
-        concept_id: "concept-promoted-x",
-        concept_name: "Spring全家桶快速上手",
-        created: true,
-      },
-    });
-    roots.push(await renderDialog());
-
-    await act(async () => {
-      findButton("复核")?.click();
-    });
-    await act(async () => {
-      findButton("晋升为新概念")?.click();
-    });
-    // 名称默认用知识点原文
-    const nameInput = document.querySelector(
-      'input[aria-label="新概念名称"]'
-    ) as HTMLInputElement | null;
-    expect(nameInput?.value).toBe("Spring全家桶快速上手");
-
-    await act(async () => {
-      findButton("确认晋升")?.click();
-      await Promise.resolve();
-    });
-
-    expect(mockedPromote).toHaveBeenCalledWith(1, {
-      name: "Spring全家桶快速上手",
-      category: "通用",
-      remark: "",
-    });
-    expect(bodyText()).toContain("已晋升");
   });
 
   it("空队列给出明确提示", async () => {

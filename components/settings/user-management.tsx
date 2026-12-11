@@ -19,13 +19,10 @@ import {
   deleteUser,
   getUserAccess,
   listRoles,
-  listTenants,
   listUsers,
-  updateTenantMemberModelRole,
   updateUser,
   type AdminUser,
   type OrgRole,
-  type TenantInfo,
   type UserAccess,
 } from "@/lib/api";
 import { cachedOrgContext } from "@/lib/org-context";
@@ -75,9 +72,6 @@ const TENANT_ROLE_LABEL: Record<string, string> = {
 };
 
 /** 下拉里表示「不指定组织」的哨兵值。Radix 的 Select 不接受空字符串 */
-const NO_TENANT = "__none__";
-/** 模型管理角色下拉里表示「不指定（按组织角色回落）」的哨兵值 */
-const NO_MODEL_ROLE = "__none__";
 /** 筛选下拉里表示「全部」的哨兵值 */
 const ALL = "__all__";
 
@@ -153,7 +147,6 @@ export function kbGrantChip(
  * 初始化脚本建的 admin 一个人；不在这里建人，组织和知识库的选人下拉永远是空的。
  *
  * 双模式（与后端 P1 权限对齐）：
- * - **平台超管**：看全平台成员、可选归属组织、可设超管 —— 平台运营动作；
  * - **组织管理员（owner/admin）**：只看本组织成员（后端过滤）、建人自动进本组织、
  *   没有超管开关也没有归属选择 —— 「邀人进组织」就这一个动作。
  *   单组织（绝大多数部署）时归属相关控件整体隐藏，用户无感知。
@@ -169,21 +162,13 @@ export function kbGrantChip(
  *   不标出来用户只会以为下拉框坏了。
  */
 export function UserManagement() {
-  /** 平台超管 = 显示归属选择与超管开关；组织管理员 = 精简模式 */
-  const isPlatform = useMemo(() => {
-    const ctx = cachedOrgContext();
-    return Boolean(ctx?.is_superuser);
-  }, []);
-
   const [users, setUsers] = useState<AdminUser[]>([]);
-  const [tenants, setTenants] = useState<TenantInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
 
   /** 筛选 */
   const [keyword, setKeyword] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>(ALL);
-  const [tenantFilter, setTenantFilter] = useState<string>(ALL);
   const [selected, setSelected] = useState<Set<number>>(new Set());
 
   /** 详情抽屉 */
@@ -197,25 +182,15 @@ export function UserManagement() {
   const [newPassword, setNewPassword] = useState("");
   /** 初始密码默认明文显示（管理员要当面把密码转告给成员），可切换隐藏 */
   const [showPassword, setShowPassword] = useState(true);
-  const [newTenant, setNewTenant] = useState<string>(NO_TENANT);
-  const [newTenantRole, setNewTenantRole] = useState<string>("member");
 
   /** 重置密码 */
   const [resetTarget, setResetTarget] = useState<AdminUser | null>(null);
   const [resetPassword, setResetPassword] = useState("");
 
   /** 更换所属组织（单人）与批量分配 */
-  const [tenantTarget, setTenantTarget] = useState<AdminUser | null>(null);
-  const [tenantPick, setTenantPick] = useState<string>(NO_TENANT);
-  const [batchTenantOpen, setBatchTenantOpen] = useState(false);
-  const [batchTenant, setBatchTenant] = useState<string>(NO_TENANT);
 
-  /** 「模型管理角色」（scope=org 的角色候选）—— 给组织成员设/清模型权限 */
-  const [orgRoles, setOrgRoles] = useState<OrgRole[]>([]);
   /** kb 域角色：把「知识库授权」里的 role **code** 翻成角色名 + 权限档位 */
   const [kbRoles, setKbRoles] = useState<OrgRole[]>([]);
-  const [modelRoleTarget, setModelRoleTarget] = useState<AdminUser | null>(null);
-  const [modelRolePick, setModelRolePick] = useState<string>(NO_MODEL_ROLE);
 
   /** 删除成员确认 */
   const [deleteTarget, setDeleteTarget] = useState<AdminUser | null>(null);
@@ -229,19 +204,12 @@ export function UserManagement() {
   const reload = useCallback(async () => {
     setLoading(true);
     try {
-      // 组织列表仅平台超管可拉（组织管理员调用只会得到 403），
-      // 单组织部署下组织管理员也不需要它 —— 归属控件本就隐藏
-      const [userRows, tenantRows, roleRows, kbRoleRows] = await Promise.all([
+      const [userRows, kbRoleRows] = await Promise.all([
         listUsers({ limit: 200 }),
-        isPlatform ? listTenants().catch(() => [] as TenantInfo[]) : Promise.resolve([] as TenantInfo[]),
-        // 模型管理角色候选：只要 org 域的角色
-        listRoles("org").catch(() => [] as OrgRole[]),
         // 知识库角色：只用来把「知识库授权」里的 role code 显示成角色名 / 权限档位
         listRoles("kb").catch(() => [] as OrgRole[]),
       ]);
       setUsers(userRows);
-      setTenants(tenantRows);
-      setOrgRoles(roleRows);
       setKbRoles(kbRoleRows);
       // 选中的用户可能已经被删，清掉不存在的选择，避免批量操作打在空气上
       setSelected((prev) => {
@@ -253,21 +221,11 @@ export function UserManagement() {
     } finally {
       setLoading(false);
     }
-  }, [isPlatform]);
+  }, []);
 
   useEffect(() => {
     void reload();
   }, [reload]);
-
-  // 默认选中默认组织 —— 绝大多数情况都是把人建进默认组织
-  useEffect(() => {
-    if (tenants.length === 0) return;
-    setNewTenant((prev) => {
-      if (prev !== NO_TENANT) return prev;
-      const fallback = tenants.find((t) => t.is_default) ?? tenants[0];
-      return fallback ? String(fallback.id) : NO_TENANT;
-    });
-  }, [tenants]);
 
   const filtered = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
@@ -275,12 +233,9 @@ export function UserManagement() {
       if (kw && !u.username.toLowerCase().includes(kw)) return false;
       if (statusFilter === "active" && !u.is_active) return false;
       if (statusFilter === "disabled" && u.is_active) return false;
-      if (tenantFilter !== ALL && String(u.tenant_id) !== tenantFilter) {
-        return false;
-      }
       return true;
     });
-  }, [users, keyword, statusFilter, tenantFilter]);
+  }, [users, keyword, statusFilter]);
 
   const allChecked = filtered.length > 0 && filtered.every((u) => selected.has(u.id));
 
@@ -372,30 +327,15 @@ export function UserManagement() {
     if (!username || newPassword.length < 6) return;
     setBusy(true);
     try {
-      // 每个成员都必须归属组织：平台超管按表单选择，组织管理员强制本组织
-      // （后端 require_org_admin 也会强制，这里先收敛表单值避免界面与结果不一致）
-      const tenantId = isPlatform ? Number(newTenant) : null;
-      await createUser({
-        username,
-        password: newPassword,
-        tenant_id: tenantId,
-        tenant_role:
-          tenantId == null
-            ? undefined
-            : (isPlatform ? newTenantRole : "member") as "admin" | "member",
-      });
-      toast.success(
-        isPlatform
-          ? `已创建成员「${username}」`
-          : `已邀请「${username}」加入本组织`,
-      );
+      // 归属由后端按当前组织决定，这里只提交账号与密码
+      await createUser({ username, password: newPassword });
+      toast.success(`已邀请「${username}」加入本组织`);
       setNewUsername("");
       setNewPassword("");
-      setNewTenantRole("member");
       setCreateOpen(false);
       await reload();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : isPlatform ? "创建失败" : "邀请失败");
+      toast.error(err instanceof Error ? err.message : "邀请失败");
     } finally {
       setBusy(false);
     }
@@ -415,60 +355,6 @@ export function UserManagement() {
       setResetPassword("");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "重置失败");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleChangeTenant() {
-    if (!tenantTarget) return;
-    const next = Number(tenantPick);
-    const label = tenants.find((t) => t.id === next)?.name ?? `#${next}`;
-    setBusy(true);
-    try {
-      await updateUser(tenantTarget.id, { tenant_id: next });
-      toast.success(`已把「${tenantTarget.username}」的所属组织改为「${label}」`);
-      setTenantTarget(null);
-      await reload();
-      if (detail?.id === tenantTarget.id) await openDetail({ ...tenantTarget, tenant_id: next });
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "更换组织失败");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  /** 模型管理角色 code → 显示名；认不出就原样显示 code，未指定给一句人话 */
-  function modelRoleLabel(code: string | null | undefined): string {
-    if (!code) return "未指定（按组织角色）";
-    return orgRoles.find((r) => r.code === code)?.name ?? code;
-  }
-
-  /** 打开「设置模型管理角色」对话框，回填成员当前值 */
-  function openModelRole(user: AdminUser) {
-    setModelRolePick(user.org_role_code ?? NO_MODEL_ROLE);
-    setModelRoleTarget(user);
-  }
-
-  /** 设置 / 清空模型管理角色。清空 = 传 null，回落组织角色映射 */
-  async function handleSetModelRole() {
-    if (!modelRoleTarget) return;
-    const targetId = modelRoleTarget.id;
-    const next = modelRolePick === NO_MODEL_ROLE ? null : modelRolePick;
-    setBusy(true);
-    try {
-      await updateTenantMemberModelRole(targetId, next);
-      toast.success(
-        next
-          ? `已把「${modelRoleTarget.username}」的模型管理角色设为「${modelRoleLabel(next)}」`
-          : `已清空「${modelRoleTarget.username}」的模型管理角色`,
-      );
-      setModelRoleTarget(null);
-      await reload();
-      // 抽屉开着时同步更新，不然详情还显示旧值
-      setDetail((cur) => (cur && cur.id === targetId ? { ...cur, org_role_code: next } : cur));
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "设置模型管理角色失败");
     } finally {
       setBusy(false);
     }
@@ -520,22 +406,6 @@ export function UserManagement() {
               <SelectItem value="disabled">已停用</SelectItem>
             </SelectContent>
           </Select>
-          {isPlatform && tenants.length > 1 ? (
-            <Select value={tenantFilter} onValueChange={setTenantFilter}>
-              <SelectTrigger className="h-9 w-[140px] text-sm" aria-label="按组织筛选">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={ALL}>全部组织</SelectItem>
-                {tenants.map((t) => (
-                  <SelectItem key={t.id} value={String(t.id)}>
-                    {t.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          ) : null}
-
           <span className="ml-auto text-[12.5px] tabular-nums text-slate-500 dark:text-stone-400">
             共 {filtered.length} 人
           </span>
@@ -604,7 +474,6 @@ export function UserManagement() {
                         状态按钮内边距 8+圆点 8+间隔 6。不补的话标题只跟装饰盒子的
                         左边缘对齐，看上去就像标题和数据各管各的左对齐。 */}
                     <th className={cn(thClass, "pl-[60px]")}>成员</th>
-                    {isPlatform && tenants.length > 1 ? <th className={cn(thClass, "pl-[24px]")}>所属组织</th> : null}
                     <th className={thClass}>组织角色</th>
                     <th className={cn(thClass, "pl-[36px]")}>状态</th>
                     <th className={thClass}>最近更新</th>
@@ -645,23 +514,9 @@ export function UserManagement() {
                               <span className="truncate text-[14px] font-medium text-slate-700 dark:text-stone-200">
                                 {u.username}
                               </span>
-                              {u.is_superuser ? (
-                                <span className="shrink-0 text-[12.5px] text-slate-500 dark:text-stone-400">
-                                  超级管理员
-                                </span>
-                              ) : null}
                             </span>
                           </button>
                         </td>
-                        {isPlatform && tenants.length > 1 ? (
-                          <td className={tdClass}>
-                            {u.tenant_id == null ? (
-                              <Chip tone="gray">未加入组织</Chip>
-                            ) : (
-                              <Chip tone="brand">{u.tenant_name ?? `#${u.tenant_id}`}</Chip>
-                            )}
-                          </td>
-                        ) : null}
                         <td className={tdClass}>
                           {orphan ? (
                             <Chip tone="amber">未加入成员名单</Chip>
@@ -698,22 +553,6 @@ export function UserManagement() {
                             items={[
                               { label: "查看详情", onSelect: () => void openDetail(u) },
                               { label: "重置密码", onSelect: () => setResetTarget(u) },
-                              {
-                                label: "设置模型管理角色",
-                                disabled: u.tenant_role == null,
-                                onSelect: () => openModelRole(u),
-                              },
-                              ...(isPlatform && tenants.length > 1
-                                ? [
-                                    {
-                                      label: "更换所属组织",
-                                      onSelect: () => {
-                                        setTenantPick(u.tenant_id == null ? NO_TENANT : String(u.tenant_id));
-                                        setTenantTarget(u);
-                                      },
-                                    },
-                                  ]
-                                : []),
                               {
                                 label: "删除成员",
                                 tone: "danger",
@@ -753,21 +592,9 @@ export function UserManagement() {
                           <span className="block truncate text-[14px] font-medium text-slate-700 dark:text-stone-200">
                             {u.username}
                           </span>
-                          {u.is_superuser ? (
-                            <span className="block text-[12.5px] text-slate-500 dark:text-stone-400">
-                              超级管理员
-                            </span>
-                          ) : null}
                         </span>
                       </span>
                       <span className="mt-2 flex flex-wrap items-center gap-1.5">
-                        {isPlatform && tenants.length > 1 ? (
-                          u.tenant_id == null ? (
-                            <Chip tone="gray">未加入组织</Chip>
-                          ) : (
-                            <Chip tone="brand">{u.tenant_name ?? `#${u.tenant_id}`}</Chip>
-                          )
-                        ) : null}
                         {orphan ? <Chip tone="amber">未加入成员名单</Chip> : null}
                         <span className="inline-flex items-center gap-1.5 text-[14px] text-slate-500 dark:text-stone-400">
                           <StatusDot on={u.is_active} />
@@ -789,22 +616,6 @@ export function UserManagement() {
                             ),
                         },
                         { label: "重置密码", onSelect: () => setResetTarget(u) },
-                        {
-                          label: "设置模型管理角色",
-                          disabled: u.tenant_role == null,
-                          onSelect: () => openModelRole(u),
-                        },
-                        ...(isPlatform && tenants.length > 1
-                          ? [
-                              {
-                                label: "更换所属组织",
-                                onSelect: () => {
-                                  setTenantPick(u.tenant_id == null ? NO_TENANT : String(u.tenant_id));
-                                  setTenantTarget(u);
-                                },
-                              },
-                            ]
-                          : []),
                         {
                           label: "删除成员",
                           tone: "danger",
@@ -837,20 +648,6 @@ export function UserManagement() {
               >
                 批量停用
               </Button>
-              {isPlatform && tenants.length > 1 ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => {
-                    setBatchTenant(NO_TENANT);
-                    setBatchTenantOpen(true);
-                  }}
-                >
-                  分配组织
-                </Button>
-              ) : null}
             </BatchBar>
           </>
         )}
@@ -919,48 +716,11 @@ export function UserManagement() {
                     {detail.is_active ? "已启用" : "已停用"}
                   </span>
                 </SheetField>
-                <SheetField label="所属组织">
-                  <span className="inline-flex flex-wrap items-center gap-2">
-                    {detail.tenant_id == null ? (
-                      <Chip tone="gray">未加入组织</Chip>
-                    ) : (
-                      <Chip tone="brand">{detail.tenant_name ?? `#${detail.tenant_id}`}</Chip>
-                    )}
-                    {isPlatform && tenants.length > 1 ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setTenantPick(
-                            detail.tenant_id == null ? NO_TENANT : String(detail.tenant_id),
-                          );
-                          setTenantTarget(detail);
-                        }}
-                        className="text-[12.5px] text-brand-600 hover:underline dark:text-brand-300"
-                      >
-                        更换
-                      </button>
-                    ) : null}
-                  </span>
-                </SheetField>
                 <SheetField label="组织角色">
                   {detail.tenant_role
                     ? (TENANT_ROLE_LABEL[detail.tenant_role] ?? detail.tenant_role)
                     : "—"}
                 </SheetField>
-                <SheetField label="模型管理角色">
-                  <span className="inline-flex flex-wrap items-center gap-2">
-                    <span>{modelRoleLabel(detail.org_role_code)}</span>
-                    <button
-                      type="button"
-                      disabled={busy || detail.tenant_role == null}
-                      onClick={() => openModelRole(detail)}
-                      className="text-[12.5px] text-brand-600 hover:underline disabled:cursor-not-allowed disabled:text-slate-400 disabled:no-underline dark:text-brand-300 dark:disabled:text-stone-500"
-                    >
-                      设置
-                    </button>
-                  </span>
-                </SheetField>
-                <SheetField label="超级管理员">{detail.is_superuser ? "是" : "否"}</SheetField>
                 <SheetField label="最近更新">
                   {detail.updated_at ? detail.updated_at.replace("T", " ").slice(0, 16) : "—"}
                 </SheetField>
@@ -1060,9 +820,9 @@ export function UserManagement() {
       <Dialog open={createOpen} onOpenChange={(next) => !busy && setCreateOpen(next)}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>{isPlatform ? "新建成员" : "邀请成员加入组织"}</DialogTitle>
+            <DialogTitle>邀请成员加入组织</DialogTitle>
             <DialogDescription>
-              {isPlatform ? "创建后可随时调整归属与权限。" : "新成员将加入你当前所在的组织。"}
+              新成员将加入你当前所在的组织，组织角色为「成员」。
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-3">
@@ -1099,60 +859,6 @@ export function UserManagement() {
                 </button>
               </div>
             </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {isPlatform && tenants.length > 0 ? (
-                <div>
-                  <Label>所属组织</Label>
-                  <Select value={newTenant} onValueChange={setNewTenant}>
-                    <SelectTrigger className="mt-2 h-10">
-                      <SelectValue placeholder="所属组织" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {/* 每个成员都必须有组织归属（权限判定与选人下拉都以它为准），
-                          所以不提供「不指定」选项 */}
-                      {tenants.map((t) => (
-                        <SelectItem key={t.id} value={String(t.id)}>
-                          {t.name}
-                          {t.is_default ? "（默认）" : ""}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              ) : null}
-              <div>
-                <Label>组织角色</Label>
-                {/* 组织管理员建人只能给「成员」角色——「管理员」会让邀请者把自己
-                    的组织管出去，平台超管才有这个权限 */}
-                {isPlatform ? (
-                  <Select
-                    value={newTenantRole}
-                    onValueChange={setNewTenantRole}
-                    disabled={newTenant === NO_TENANT}
-                  >
-                    <SelectTrigger className="mt-2 h-10">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="member">成员</SelectItem>
-                      <SelectItem value="admin">管理员</SelectItem>
-                    </SelectContent>
-                  </Select>
-                ) : (
-                  <Select value="member" onValueChange={() => {}}>
-                    <SelectTrigger className="mt-2 h-10">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="member">成员</SelectItem>
-                    </SelectContent>
-                  </Select>
-                )}
-              </div>
-            </div>
-            <p className="text-[12.5px] leading-relaxed text-slate-500 dark:text-stone-400">
-              成员建好即可被选为知识库 / 组织架构成员。
-            </p>
           </div>
           <DialogFooter className="mt-5">
             <Button
@@ -1252,157 +958,6 @@ export function UserManagement() {
         </DialogContent>
       </Dialog>
 
-      {/* ── 更换所属组织（单人）────────────────────────────────────── */}
-      <Dialog open={tenantTarget !== null} onOpenChange={(next) => !next && setTenantTarget(null)}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader>
-            <DialogTitle>更换所属组织</DialogTitle>
-            <DialogDescription>把「{tenantTarget?.username}」改到别的组织。</DialogDescription>
-          </DialogHeader>
-          <Select value={tenantPick} onValueChange={setTenantPick}>
-            <SelectTrigger className="mt-3 h-10">
-              <SelectValue placeholder="选择组织" />
-            </SelectTrigger>
-            <SelectContent>
-              {tenants.map((t) => (
-                <SelectItem key={t.id} value={String(t.id)}>
-                  {t.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <DialogFooter className="mt-5">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setTenantTarget(null)}
-              disabled={busy}
-            >
-              取消
-            </Button>
-            <Button type="button" onClick={() => void handleChangeTenant()} disabled={busy}>
-              {busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden /> : null}
-              确定更换
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* ── 批量分配组织 ───────────────────────────────────────────── */}
-      <Dialog open={batchTenantOpen} onOpenChange={(next) => !busy && setBatchTenantOpen(next)}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4" aria-hidden />
-              分配组织
-            </DialogTitle>
-            <DialogDescription>
-              把选中的 <b className="font-medium">{selected.size}</b> 个人改到同一个组织。
-            </DialogDescription>
-          </DialogHeader>
-          <Select value={batchTenant} onValueChange={setBatchTenant}>
-            <SelectTrigger className="mt-3 h-10">
-              <SelectValue placeholder="选择组织" />
-            </SelectTrigger>
-            <SelectContent>
-              {tenants.map((t) => (
-                <SelectItem key={t.id} value={String(t.id)}>
-                  {t.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <DialogFooter className="mt-5">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setBatchTenantOpen(false)}
-              disabled={busy}
-            >
-              取消
-            </Button>
-            <Button
-              type="button"
-              disabled={busy}
-              onClick={() => {
-                setBatchTenantOpen(false);
-                void batchPatch(
-                  { tenant_id: Number(batchTenant) },
-                  "已批量分配组织",
-                );
-              }}
-            >
-              确定
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* ── 设置模型管理角色 ───────────────────────────────────────── */}
-      <Dialog
-        open={modelRoleTarget !== null}
-        onOpenChange={(next) => !busy && next === false && setModelRoleTarget(null)}
-      >
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-brand-300">
-                <ShieldCheck className="h-4 w-4" aria-hidden />
-              </span>
-              设置模型管理角色
-            </DialogTitle>
-            <DialogDescription>
-              决定「{modelRoleTarget?.username}」在模型中心可以做什么。
-            </DialogDescription>
-          </DialogHeader>
-          <Select value={modelRolePick} onValueChange={setModelRolePick}>
-            <SelectTrigger className="mt-3 h-10">
-              <SelectValue placeholder="选择模型管理角色" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={NO_MODEL_ROLE}>未指定（按组织角色）</SelectItem>
-              {orgRoles.map((r) => (
-                <SelectItem key={r.code} value={r.code}>
-                  {r.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <div className="mt-3 flex items-start gap-2.5 rounded-xl border border-brand-100/70 bg-brand-50/40 px-3 py-2.5 dark:border-brand-500/20 dark:bg-brand-500/[0.06]">
-            <Info className="mt-px h-3.5 w-3.5 shrink-0 text-brand-600 dark:text-brand-300" aria-hidden />
-            <div className="min-w-0 space-y-0.5">
-              <p className="text-[12.5px] font-medium text-brand-800 dark:text-brand-200">
-                {modelRolePick === NO_MODEL_ROLE
-                  ? "按组织角色回落"
-                  : modelRoleLabel(modelRolePick)}
-              </p>
-              <p className="text-[12px] leading-relaxed text-slate-600 dark:text-stone-300">
-                {modelRolePick === NO_MODEL_ROLE
-                  ? "清空后回落到组织角色：所有者/管理员全量，成员只读。"
-                  : (orgRoles.find((r) => r.code === modelRolePick)?.description ||
-                    "只控制模型中心的查看与增删改。")}
-              </p>
-              <p className="text-[12px] leading-relaxed text-slate-500 dark:text-stone-400">
-                不影响知识库权限，也不限定任务和问答中可选的模型范围。
-              </p>
-            </div>
-          </div>
-          <DialogFooter className="mt-5">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setModelRoleTarget(null)}
-              disabled={busy}
-            >
-              取消
-            </Button>
-            <Button type="button" onClick={() => void handleSetModelRole()} disabled={busy}>
-              {busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden /> : null}
-              确定
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

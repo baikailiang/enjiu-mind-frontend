@@ -5,6 +5,10 @@ import { Menu } from "lucide-react";
 import { usePathname } from "next/navigation";
 
 import { AdminSidebar } from "@/components/layout/admin-sidebar";
+import {
+  AdminBreadcrumbProvider,
+  useAdminLeaf,
+} from "@/components/layout/admin-breadcrumb";
 import { getCurrentUser } from "@/lib/api";
 import type { AuthUser } from "@/lib/auth";
 import { ADMIN_NAV, findAdminNavItem } from "@/lib/admin-nav";
@@ -20,6 +24,14 @@ import { cachedOrgContext, loadOrgContext, type OrgContext } from "@/lib/org-con
  *   模型 / 专家 / 技能 / 资料库沿用页面自己的页头，不再重复。
  */
 export function AdminShell({ children }: { children: React.ReactNode }) {
+  return (
+    <AdminBreadcrumbProvider>
+      <AdminShellInner>{children}</AdminShellInner>
+    </AdminBreadcrumbProvider>
+  );
+}
+
+function AdminShellInner({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -48,15 +60,22 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   }, []);
 
   const active = findAdminNavItem(pathname) ?? ADMIN_NAV[0];
-  const roleLabel = orgCtx?.is_superuser
-    ? "平台超级管理员"
-    : orgCtx?.tenant_role === "owner"
-      ? "学校所有者"
-      : "学校管理员";
+  const leaf = useAdminLeaf();
+  const orgName = orgCtx?.tenant_name || "教育 OS";
+  // 页内视图还没上报（或无权查看）时，末段先落在模块首页
+  const pageTitle =
+    leaf ??
+    (active?.key === "models"
+      ? "模型目录"
+      : active?.key === "connectors"
+        ? "连接器列表"
+        : active?.label ?? "管理");
+  const roleLabel =
+    orgCtx?.tenant_role === "owner" ? "学校所有者" : "学校管理员";
   const initial = user?.username?.trim().charAt(0).toUpperCase() || "管";
 
   return (
-    <div className="flex h-[100dvh] overflow-hidden bg-[#F3F6F4] text-[#172A24] dark:bg-[#0b1210] dark:text-stone-100">
+    <div className="font-admin flex h-[100dvh] overflow-hidden bg-[#F3F6F4] text-[#172A24] dark:bg-[#0b1210] dark:text-stone-100">
       {/* 窄屏抽屉遮罩：和现有 AppShell 一样，桌面端不出现 */}
       {drawerOpen ? (
         <button
@@ -83,13 +102,15 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
               <Menu className="h-5 w-5" />
             </button>
             <div className="truncate text-[13px] text-[#556861] dark:text-stone-400">
-              <span>教育 OS</span>
+              <span>{orgName}</span>
+              {active?.key === "models" || active?.key === "connectors" ? (
+                <>
+                  <span className="mx-1.5 text-[#9AA8A2] dark:text-stone-600">›</span>
+                  <span>{active.label}</span>
+                </>
+              ) : null}
               <span className="mx-1.5 text-[#9AA8A2] dark:text-stone-600">›</span>
-              <span>学校管理端</span>
-              <span className="mx-1.5 text-[#9AA8A2] dark:text-stone-600">›</span>
-              <b className="font-semibold text-[#172A24] dark:text-stone-100">
-                {active?.label ?? "管理"}
-              </b>
+              <b className="font-semibold text-[#172A24] dark:text-stone-100">{pageTitle}</b>
             </div>
           </div>
 
