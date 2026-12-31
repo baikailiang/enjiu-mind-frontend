@@ -1,20 +1,27 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { AlertCircle, ArrowLeft, Loader2 } from "lucide-react";
+import { AlertCircle, ArrowLeft } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { ConfirmDialog } from "@/components/settings/confirm-dialog";
 import { cn } from "@/lib/utils";
 import {
   ApiError,
   getAdminSkill,
   getSkillRoleGrants,
   setAdminSkillStatus,
-} from "@/lib/api";
-import { ConfirmDialog } from "@/components/settings/confirm-dialog";
+  updateSkillCategory,
+  uploadSchoolMarketItem,
+  SKILL_CATEGORY_OPTIONS,
+} from "@/lib/school-market-admin";
+import { EnterpriseUploadAction } from "@/components/admin/enterprise-upload-action";
 import {
   Chip,
+  MODEL_DANGER_BUTTON_CLASS,
   MODEL_ERROR_NOTE_CLASS,
+  MODEL_INPUT_CLASS,
   MODEL_OUTLINE_BUTTON_CLASS,
   MODEL_PRIMARY_BUTTON_CLASS,
   MODEL_SKELETON_CLASS,
@@ -24,7 +31,8 @@ import {
   thClass,
   trClass,
 } from "@/components/admin/models/model-ui";
-import type { SkillAdminRecord, SkillRoleGrantEntry } from "@/types/skill-admin";
+import type { SkillAdminRecord } from "@/lib/school-market-admin";
+import type { SkillRoleGrantEntry } from "@/types/skill-admin";
 
 /** A05-04 技能详情：状态总览 + 只读角色使用状态。 */
 export function SkillDetailView({
@@ -32,19 +40,24 @@ export function SkillDetailView({
   onBack,
   onOpenVersions,
   onOpenAuth,
+  onImportVersion,
   onChanged,
 }: {
-  skillId: number;
+  skillId: string;
   onBack: () => void;
   onOpenVersions: () => void;
   onOpenAuth: () => void;
+  onImportVersion: () => void;
   onChanged: () => void;
 }) {
   const [skill, setSkill] = useState<SkillAdminRecord | null>(null);
   const [grants, setGrants] = useState<SkillRoleGrantEntry[]>([]);
+  const [category, setCategory] = useState("");
+  const [savingCategory, setSavingCategory] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [confirmStop, setConfirmStop] = useState(false);
 
   const load = useCallback(async () => {
@@ -55,6 +68,7 @@ export function SkillDetailView({
         getSkillRoleGrants(skillId),
       ]);
       setSkill(detail);
+      setCategory(detail.category || "");
       setGrants(rows);
       setError("");
     } catch (err) {
@@ -69,16 +83,47 @@ export function SkillDetailView({
   }, [load]);
 
   async function toggle(enabled: boolean) {
+    if (!skill) return;
     setBusy(true);
     setError("");
     try {
-      setSkill(await setAdminSkillStatus(skillId, enabled));
+      setSkill(await setAdminSkillStatus(skillId, enabled, skill.revision));
       setConfirmStop(false);
       onChanged();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "启停失败，请稍后重试");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function saveCategory() {
+    if (!skill || savingCategory) return;
+    setSavingCategory(true);
+    setError("");
+    try {
+      const updated = await updateSkillCategory(skillId, category, skill.revision);
+      setSkill(updated);
+      setCategory(updated.category || "");
+      onChanged();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "保存分类失败，请稍后重试");
+    } finally {
+      setSavingCategory(false);
+    }
+  }
+
+  async function uploadEnterprise() {
+    if (!skill || uploading) return;
+    setUploading(true);
+    setError("");
+    try {
+      const state = await uploadSchoolMarketItem(skillId);
+      setSkill((current) => (current ? { ...current, ...state } : current));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "上传广场失败，请稍后重试");
+    } finally {
+      setUploading(false);
     }
   }
 
@@ -133,40 +178,38 @@ export function SkillDetailView({
           {skill.name}
         </h1>
         <div className="flex flex-wrap items-center gap-2">
+          <EnterpriseUploadAction
+            enterprise={skill}
+            version={skill.version}
+            canUpload={skill.enabled && !skill.pending}
+            busy={uploading}
+            onUpload={() => void uploadEnterprise()}
+          />
+          {skill.enabled && skill.pending && <Button type="button" className={cn(MODEL_PRIMARY_BUTTON_CLASS, "h-[34px] rounded-[17px] px-4 text-[13px]")}
+            disabled={busy} onClick={() => void toggle(true)}>发布更新</Button>}
           {skill.enabled ? (
             <Button
               type="button"
-              className="h-[34px] rounded-[17px] bg-[#92382F] px-4 text-[13px] text-white hover:bg-[#7E2E26] disabled:opacity-60 dark:bg-[#92382F] dark:hover:bg-[#7E2E26]"
-              disabled={busy}
-              onClick={() => setConfirmStop(true)}
-            >
-              {busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden /> : null}
-              停用技能
-            </Button>
-          ) : (
-            <Button
-              type="button"
+              variant="outline"
               className={cn(
-                MODEL_PRIMARY_BUTTON_CLASS,
+                MODEL_DANGER_BUTTON_CLASS,
                 "h-[34px] rounded-[17px] px-4 text-[13px]",
               )}
               disabled={busy}
-              onClick={() => void toggle(true)}
+              onClick={() => setConfirmStop(true)}
             >
-              启用技能
+              停用
             </Button>
+          ) : (
+            <Button type="button" variant="outline" className={cn(MODEL_OUTLINE_BUTTON_CLASS, "h-[34px] rounded-[17px] px-4 text-[13px]")}
+              disabled={busy || !skill.has_package}
+              title={!skill.has_package ? "请先导入技能包" : undefined}
+              onClick={() => void toggle(true)}>启用</Button>
           )}
-          <Button
-            type="button"
-            variant="outline"
-            className={cn(
-              MODEL_OUTLINE_BUTTON_CLASS,
-              "h-[34px] rounded-[17px] px-4 text-[13px]",
-            )}
-            onClick={onOpenAuth}
-          >
-            编辑开放范围
-          </Button>
+          <Button type="button" variant="outline" className={cn(MODEL_OUTLINE_BUTTON_CLASS, "h-[34px] rounded-[17px] px-4 text-[13px]")}
+            onClick={onOpenAuth}>编辑开放范围</Button>
+          <Button type="button" variant="outline" className={cn(MODEL_OUTLINE_BUTTON_CLASS, "h-[34px] rounded-[17px] px-4 text-[13px]")}
+            onClick={onImportVersion}>导入新版本</Button>
         </div>
       </div>
 
@@ -200,9 +243,7 @@ export function SkillDetailView({
           <div className="mt-3 grid gap-x-10 gap-y-4 sm:grid-cols-2">
             <StatusText
               label="当前版本"
-              value={`v${skill.version.replace(/^v/i, "")}（${
-                skill.enabled ? "已启用" : "已停用"
-              }）`}
+              value={skill.version ? `v${skill.version.replace(/^v/i, "")}` : "未发布"}
             />
             <StatusText label="导入状态" value={skill.import_label} />
             <StatusText label="学校启用" value={skill.enabled ? "已启用" : "已停用"} />
@@ -211,9 +252,34 @@ export function SkillDetailView({
               value={skill.roles.length > 0 ? skill.roles.join("、") : "未开放"}
             />
           </div>
-          <p className="mt-3 text-[11px] text-[#7A8B84] dark:text-stone-400">
-            成员须具备已授权的角色，且学校启用有效。版本按当前启用版本生效。
-          </p>
+
+          <div className="mt-4 flex flex-wrap items-end gap-2 border-t border-[#EAEFEC] pt-4 dark:border-white/10">
+            <label className="flex min-w-0 flex-1 flex-col gap-1.5 sm:max-w-[320px]">
+              <span className="text-[12px] text-[#7A8B84] dark:text-stone-400">分类（选填）</span>
+              <Input
+                list="skill-detail-category-options"
+                value={category}
+                maxLength={40}
+                onChange={(event) => setCategory(event.target.value)}
+                placeholder="如：人才培养、教学设计、质量管理"
+                className={cn(MODEL_INPUT_CLASS, "h-9 rounded-[8px] px-[11px] text-[13px]")}
+              />
+              <datalist id="skill-detail-category-options">
+                {SKILL_CATEGORY_OPTIONS.map((option) => (
+                  <option key={option} value={option} />
+                ))}
+              </datalist>
+            </label>
+            <Button
+              type="button"
+              variant="outline"
+              className={cn(MODEL_OUTLINE_BUTTON_CLASS, "h-[34px] rounded-[17px] px-4 text-[13px]")}
+              disabled={savingCategory || category.trim() === (skill.category || "")}
+              onClick={() => void saveCategory()}
+            >
+              {savingCategory ? "保存中…" : "保存分类"}
+            </Button>
+          </div>
 
           <div className="mt-4 border-t border-[#EAEFEC] pt-4 dark:border-white/10">
             <h2 className="text-[15px] font-bold text-[#172A24] dark:text-stone-100">
@@ -275,12 +341,13 @@ export function SkillDetailView({
         onOpenChange={setConfirmStop}
         title={`停用「${skill.name}」？`}
         description="停用后，本校所有角色的下一次调用都会被拒绝。已保存的角色授权与版本记录会保留。"
-        confirmText="停用技能"
+        confirmText="停用"
         destructive
         busy={busy}
         variant="admin"
         onConfirm={() => void toggle(false)}
       />
+
     </div>
   );
 }

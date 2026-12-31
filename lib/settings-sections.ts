@@ -12,11 +12,8 @@
  * - 「组织架构」= 以前的「组织管理」（组织内的院系 / 部门树）；
  */
 import {
-  Brain,
   Building2,
-  Gauge,
   History,
-  Network,
   Palette,
   Puzzle,
   ShieldCheck,
@@ -42,13 +39,10 @@ export interface SettingsSection {
 export const SETTINGS_SECTIONS: SettingsSection[] = [
   { key: "appearance", label: "外观", icon: Palette, visibility: "everyone", hiddenInNav: true },
   { key: "browser", label: "浏览器插件", icon: Puzzle, visibility: "everyone", hiddenInNav: true },
-  { key: "memory", label: "记忆中心", icon: Brain, visibility: "everyone", hiddenInNav: true },
   { key: "users", label: "成员", icon: Users, visibility: "orgAdmin" },
   { key: "orgs", label: "组织架构", icon: Building2, visibility: "orgAdmin" },
   { key: "roles", label: "角色", icon: ShieldCheck, visibility: "orgAdmin" },
   { key: "audit", label: "审计", icon: History, visibility: "orgAdmin" },
-  { key: "task-governance", label: "任务治理", icon: Gauge, visibility: "orgAdmin" },
-  { key: "ontology", label: "知识图谱本体", icon: Network, visibility: "orgAdmin" },
 ];
 
 /** `/settings` 本身不放内容，统一落到第一个管理分区 */

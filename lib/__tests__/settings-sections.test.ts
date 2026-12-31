@@ -23,7 +23,6 @@ describe("settings navigation", () => {
     expect(personal.map((section) => section.key)).toEqual([
       "appearance",
       "browser",
-      "memory",
     ]);
     expect(navKeys(SUPERUSER)).not.toContain("appearance");
     expect(navKeys(SUPERUSER)).not.toContain("browser");
@@ -40,8 +39,6 @@ describe("settings navigation", () => {
       "orgs",
       "roles",
       "audit",
-      "task-governance",
-      "ontology",
     ]);
   });
 

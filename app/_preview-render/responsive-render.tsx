@@ -6,20 +6,15 @@
  * 且「看着挤」和「真的溢出」是两回事）。
  *
  * 参数：
- *   ?page=dashboard|knowledge|rag-chat|skills|settings
- *   ?section=appearance|users|orgs|roles|audit   （仅 page=settings 时用）
- *   ?drawer=1                                     （展开窄屏抽屉）
+ *   ?page=knowledge
+ *   ?drawer=1                （展开窄屏抽屉）
  *
  * 量完之后把结论写进 #verdict，外部用 chrome --dump-dom 读出来。
  */
 import { Component, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 
-import DashboardPage from "@/app/(dashboard)/dashboard/page";
 import KnowledgePage from "@/app/(dashboard)/knowledge/page";
-import RagChatPage from "@/app/(dashboard)/rag-chat/page";
-import SkillsPage from "@/app/(dashboard)/skills/page";
-import SectionPage from "@/app/(dashboard)/settings/[section]/page";
 import { AppShell } from "@/components/layout/app-shell";
 import { MeshBackdrop } from "@/components/shared/mesh-backdrop";
 import { __previewSetRoute } from "./next-navigation-stub";
@@ -78,7 +73,6 @@ const ROUTES: [string, unknown][] = [
     orgs: [{ id: 1, name: "计算机学院", unit_type: "college" }],
     kb_grants: [{ kb_id: 7, name: "教学资料库", role: "editor" }],
     owned_kbs: [{ kb_id: 9, name: "我的草稿库" }],
-    recent_audit: [{ id: 1, action: "create_user", detail: {}, created_at: "2026-09-21T10:05:00" }],
   }],
   ["/users", [
     { id: 1, username: "admin", is_active: true, tenant_id: 1, tenant_name: "默认租户", tenant_role: "owner", created_at: "2026-09-14T14:43:13", updated_at: "2026-09-14T14:43:13" },
@@ -127,24 +121,15 @@ class Boundary extends Component<{ children: ReactNode }, { err: string | null }
 }
 
 const query = new URLSearchParams(window.location.search);
-const page = query.get("page") ?? "dashboard";
-const section = query.get("section") ?? "appearance";
+const page = query.get("page") ?? "knowledge";
 
 const PATH_OF: Record<string, string> = {
-  dashboard: "/dashboard",
   knowledge: "/knowledge",
-  "rag-chat": "/rag-chat",
-  skills: "/skills",
-  settings: `/settings/${section}`,
 };
-__previewSetRoute(PATH_OF[page] ?? "/dashboard", page === "settings" ? { section } : {});
+__previewSetRoute(PATH_OF[page] ?? "/knowledge", {});
 
 function Content() {
-  if (page === "settings") return <SectionPage />;
-  if (page === "knowledge") return <KnowledgePage />;
-  if (page === "rag-chat") return <RagChatPage />;
-  if (page === "skills") return <SkillsPage />;
-  return <DashboardPage />;
+  return <KnowledgePage />;
 }
 
 const host = document.getElementById("root");

@@ -5,19 +5,22 @@ import { AlertCircle, ArrowLeft, FileArchive, Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { ApiError, importAdminSkill } from "@/lib/api";
+import { ApiError, importAdminSkill } from "@/lib/school-market-admin";
+import { SkillPackageFormatHelp } from "@/components/admin/skill-package-format-help";
 import {
   MODEL_ERROR_NOTE_CLASS,
   MODEL_PRIMARY_BUTTON_CLASS,
   Panel,
 } from "@/components/admin/models/model-ui";
-import type { SkillAdminRecord } from "@/types/skill-admin";
+import type { SkillAdminRecord } from "@/lib/school-market-admin";
 
 /** A05-02 导入技能：选择 zip 后立即校验并落库。 */
 export function SkillImportView({
+  skillId,
   onBack,
   onImported,
 }: {
+  skillId?: string;
   onBack: () => void;
   onImported: (skill: SkillAdminRecord) => void;
 }) {
@@ -36,7 +39,7 @@ export function SkillImportView({
     }
     setImporting(true);
     try {
-      onImported(await importAdminSkill(file));
+      onImported(await importAdminSkill(file, skillId));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "导入失败，请稍后重试");
     } finally {
@@ -52,11 +55,11 @@ export function SkillImportView({
         className="inline-flex w-fit items-center gap-1 text-[12px] text-[#17654E] hover:underline dark:text-[#BFD1CA]"
       >
         <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
-        返回技能列表
+        {skillId ? "返回技能详情" : "返回技能列表"}
       </button>
 
       <h1 className="text-[28px] font-bold leading-9 text-[#172A24] dark:text-stone-100">
-        导入技能
+        {skillId ? "导入新版本" : "导入技能"}
       </h1>
 
       {error ? (
@@ -77,7 +80,7 @@ export function SkillImportView({
             技能包文件
           </h2>
           <p className="mt-1 text-[12px] text-[#556861] dark:text-stone-400">
-            技能包需包含版本清单与技能定义。选定文件后先进行校验，重复版本不会覆盖。
+            ZIP 根目录需包含 SKILL.md，可选 actions.json 与 resources/ 目录。选定文件后校验并保存草稿，启用或发布更新后会同步到桌面端。
           </p>
 
           <div className="mt-5 flex flex-wrap items-center gap-8">
@@ -110,6 +113,8 @@ export function SkillImportView({
               {importing ? "校验并导入中…" : "选择文件"}
             </Button>
           </div>
+
+          <SkillPackageFormatHelp className="mt-5" />
         </div>
       </Panel>
     </div>

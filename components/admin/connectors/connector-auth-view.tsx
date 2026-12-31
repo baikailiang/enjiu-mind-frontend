@@ -5,6 +5,7 @@ import { AlertCircle, ArrowLeft, Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { SchoolRoleMembers } from "@/components/admin/school-role-members";
 import { cachedOrgContext } from "@/lib/org-context";
 import { ConfirmDialog } from "@/components/settings/confirm-dialog";
 import {
@@ -14,9 +15,10 @@ import {
   grantConnectorRole,
   revokeConnectorRole,
   setConnectorStatus,
-} from "@/lib/api";
+} from "@/lib/school-market-admin";
 import {
   Chip,
+  MODEL_DANGER_BUTTON_CLASS,
   MODEL_ERROR_NOTE_CLASS,
   MODEL_LINK_CLASS,
   MODEL_OUTLINE_BUTTON_CLASS,
@@ -29,9 +31,9 @@ import {
   trClass,
 } from "@/components/admin/models/model-ui";
 import type {
-  ConnectorRecord,
   ConnectorRoleGrantEntry,
 } from "@/types/connector";
+import type { ConnectorRecord } from "@/lib/school-market-admin";
 
 /**
  * A03-04 连接器授权（编辑开放范围）。
@@ -42,7 +44,7 @@ export function ConnectorAuthView({
   connectorId,
   onBack,
 }: {
-  connectorId: number;
+  connectorId: string;
   onBack: () => void;
 }) {
   const orgName = cachedOrgContext()?.tenant_name || "本校";
@@ -83,7 +85,7 @@ export function ConnectorAuthView({
     if (!connector) return;
     setBusy(true);
     try {
-      const updated = await setConnectorStatus(connector.id, next);
+      const updated = await setConnectorStatus(connector.id, next, connector.revision);
       setConnector(updated);
       setConfirmStop(false);
     } catch (err) {
@@ -179,7 +181,7 @@ export function ConnectorAuthView({
           {connector.name}
         </h1>
         <p className="mt-0.5 text-[12px] text-[#7A8B84] dark:text-stone-400">
-          只读连接器 · {accessLabel}
+          {connector.mode === "http" ? "只读连接器" : "MCP 连接器"} · {accessLabel}
         </p>
       </div>
 
@@ -203,7 +205,7 @@ export function ConnectorAuthView({
                 type="button"
                 variant="outline"
                 className={cn(
-                  enabled ? MODEL_OUTLINE_BUTTON_CLASS : MODEL_PRIMARY_BUTTON_CLASS,
+                  enabled ? MODEL_DANGER_BUTTON_CLASS : MODEL_PRIMARY_BUTTON_CLASS,
                   "h-[34px] rounded-[17px] px-4 text-[13px]",
                 )}
                 disabled={busy}
@@ -217,6 +219,8 @@ export function ConnectorAuthView({
                 ) : null}
                 {enabled ? "停用连接器" : "启用连接器"}
               </Button>
+              {enabled && connector.pending && <Button type="button" className={cn(MODEL_PRIMARY_BUTTON_CLASS, "ml-2 h-[34px] rounded-[17px] px-4 text-[13px]")}
+                disabled={busy} onClick={() => void handleToggle(true)}>发布更新</Button>}
             </FieldRow>
           </Section>
 
@@ -225,7 +229,7 @@ export function ConnectorAuthView({
               label="学校状态"
               hint={
                 enabled
-                  ? "启用状态下，仅已授权角色可在本校使用此只读接口。"
+                  ? "启用状态下，仅已授权角色可在本校使用此连接器。"
                   : "学校已停用此连接器。启用前可查看角色授权，开放与撤回暂不可用。"
               }
             >
@@ -239,7 +243,7 @@ export function ConnectorAuthView({
 
           <Section title="角色使用授权" last>
             <p className="mb-2 text-[12px] text-[#7A8B84] dark:text-stone-400">
-              适用范围：{orgName}。按校级角色控制此只读接口的使用。
+              适用范围：{orgName}。按校级角色控制此连接器的使用。
             </p>
             {grants.length === 0 ? (
               <p className="py-4 text-center text-[12.5px] text-[#7A8B84] dark:text-stone-400">
@@ -320,6 +324,8 @@ export function ConnectorAuthView({
         </div>
       </Panel>
 
+      <SchoolRoleMembers onChanged={load} />
+
       <ConfirmDialog
         open={confirmStop}
         onOpenChange={setConfirmStop}
@@ -344,7 +350,7 @@ export function ConnectorAuthView({
         }
         description={
           revokeTarget
-            ? `撤回后，${revokeTarget.name || revokeTarget.ref}成员下一次使用该只读接口时将被拒绝。其他角色授权保持原样。`
+            ? `撤回后，${revokeTarget.name || revokeTarget.ref}成员下一次使用该连接器时将被拒绝。其他角色授权保持原样。`
             : ""
         }
         confirmText="撤回授权"

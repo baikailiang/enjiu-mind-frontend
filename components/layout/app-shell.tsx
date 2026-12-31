@@ -24,8 +24,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   /** 知识库详情是三栏工作台：外层不留页面边距 */
   const isKnowledgeDetail = /^\/knowledge\/[^/]+\/?$/.test(pathname);
-  /** 聊天是贴边双栏工作台：左侧会话列表要贴齐页面最左侧 */
-  const isTaskCenter = pathname === "/tasks";
 
   // 路由一变就收起抽屉。挂在这里而不是各链接的 onClick 上：
   // 浏览器前进/后退、程序化跳转也能覆盖到
@@ -100,9 +98,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             "flex-1",
             isKnowledgeDetail
               ? "overflow-y-auto"
-              : isTaskCenter
-                ? "overflow-hidden"
-                : "overflow-y-auto p-4 sm:p-6"
+              : "overflow-y-auto p-4 sm:p-6"
           )}
         >
           {children}

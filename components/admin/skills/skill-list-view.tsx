@@ -1,26 +1,28 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { AlertCircle, Plus, Search } from "lucide-react";
+import { AlertCircle, Loader2, Plus, Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { ApiError, listAdminSkills } from "@/lib/api";
+import { ApiError, listAdminSkills, setAdminSkillStatus, uploadSchoolMarketItem } from "@/lib/school-market-admin";
+import { EnterpriseUploadAction, EnterpriseUploadStatus } from "@/components/admin/enterprise-upload-action";
+import { ConfirmDialog } from "@/components/settings/confirm-dialog";
 import {
   Chip,
   MODEL_ERROR_NOTE_CLASS,
   MODEL_INPUT_CLASS,
   MODEL_LINK_CLASS,
   MODEL_PRIMARY_BUTTON_CLASS,
-  MODEL_SKELETON_CLASS,
+  AdminLoading,
   Panel,
   tableClass,
   tdClass,
   thClass,
   trClass,
 } from "@/components/admin/models/model-ui";
-import type { SkillAdminRecord } from "@/types/skill-admin";
+import type { SkillAdminRecord } from "@/lib/school-market-admin";
 
 type StatusTab = "all" | "enabled" | "disabled";
 const TABS: { value: StatusTab; label: string }[] = [
@@ -34,13 +36,11 @@ export function SkillListView({
   refreshToken,
   onImport,
   onOpenDetail,
-  onOpenVersions,
   onOpenAuth,
 }: {
   refreshToken: number;
   onImport: () => void;
   onOpenDetail: (skill: SkillAdminRecord) => void;
-  onOpenVersions: (skill: SkillAdminRecord) => void;
   onOpenAuth: (skill: SkillAdminRecord) => void;
 }) {
   const [rows, setRows] = useState<SkillAdminRecord[]>([]);
@@ -49,6 +49,9 @@ export function SkillListView({
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [uploadingId, setUploadingId] = useState<string | null>(null);
+  const [stopTarget, setStopTarget] = useState<SkillAdminRecord | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -70,6 +73,41 @@ export function SkillListView({
   useEffect(() => {
     void load();
   }, [load, refreshToken]);
+
+  async function uploadEnterprise(skill: SkillAdminRecord) {
+    if (uploadingId) return;
+    setUploadingId(skill.id);
+    setError("");
+    try {
+      const state = await uploadSchoolMarketItem(skill.id);
+      setRows((current) =>
+        current.map((item) => (item.id === skill.id ? { ...item, ...state } : item)),
+      );
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "上传广场失败，请稍后重试");
+    } finally {
+      setUploadingId(null);
+    }
+  }
+
+  async function toggle(skill: SkillAdminRecord, enabled: boolean) {
+    setBusyId(skill.id);
+    setError("");
+    try {
+      const updated = await setAdminSkillStatus(skill.id, enabled, skill.revision);
+      setStopTarget(null);
+      setRows((current) => {
+        const activeTab = enabled ? "disabled" : "enabled";
+        return tab === activeTab
+          ? current.filter((item) => item.id !== updated.id)
+          : current.map((item) => (item.id === updated.id ? updated : item));
+      });
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : enabled ? "启用失败，请稍后重试" : "停用失败，请稍后重试");
+    } finally {
+      setBusyId(null);
+    }
+  }
 
   return (
     <div className="flex flex-col gap-4">
@@ -153,14 +191,7 @@ export function SkillListView({
 
       <Panel>
         {loading && rows.length === 0 ? (
-          <div className="space-y-2 px-4 py-4">
-            {[0, 1].map((index) => (
-              <div
-                key={index}
-                className={cn("skeleton-block h-11 rounded-lg", MODEL_SKELETON_CLASS)}
-              />
-            ))}
-          </div>
+          <AdminLoading label="正在加载技能…" className="min-h-[200px]" />
         ) : rows.length === 0 ? (
           <div className="flex min-h-[180px] flex-col items-center justify-center gap-1 px-6 py-10 text-center">
             <p className="text-[14px] font-semibold text-[#172A24] dark:text-stone-100">
@@ -178,10 +209,12 @@ export function SkillListView({
               <thead>
                 <tr>
                   <th className={thClass}>技能名称</th>
+                  <th className={thClass}>分类</th>
                   <th className={thClass}>版本</th>
                   <th className={thClass}>导入状态</th>
                   <th className={thClass}>启用状态</th>
                   <th className={thClass}>开放角色</th>
+                  <th className={thClass}>广场状态</th>
                   <th className={thClass}>操作</th>
                 </tr>
               </thead>
@@ -202,7 +235,10 @@ export function SkillListView({
                       </button>
                     </td>
                     <td className={cn(tdClass, "whitespace-nowrap text-[13px]")}>
-                      v{skill.version.replace(/^v/i, "")}
+                      {skill.category || "—"}
+                    </td>
+                    <td className={cn(tdClass, "whitespace-nowrap text-[13px]")}>
+                      {skill.version ? `v${skill.version.replace(/^v/i, "")}` : "未发布"}
                     </td>
                     <td className={cn(tdClass, "whitespace-nowrap")}>
                       <Chip tone="green">{skill.import_label}</Chip>
@@ -218,14 +254,10 @@ export function SkillListView({
                       {skill.roles.length > 0 ? skill.roles.join("、") : "未开放"}
                     </td>
                     <td className={cn(tdClass, "whitespace-nowrap")}>
+                      <EnterpriseUploadStatus enterprise={skill} version={skill.version} />
+                    </td>
+                    <td className={cn(tdClass, "whitespace-nowrap")}>
                       <span className="inline-flex items-center gap-3">
-                        <button
-                          type="button"
-                          onClick={() => onOpenVersions(skill)}
-                          className={cn("text-[13px] font-medium", MODEL_LINK_CLASS)}
-                        >
-                          查看版本
-                        </button>
                         <button
                           type="button"
                           onClick={() => onOpenAuth(skill)}
@@ -233,6 +265,43 @@ export function SkillListView({
                         >
                           编辑开放范围
                         </button>
+                        <EnterpriseUploadAction
+                          enterprise={skill}
+                          version={skill.version}
+                          canUpload={skill.enabled && !skill.pending}
+                          busy={uploadingId === skill.id}
+                          hideWhenUploaded
+                          onUpload={() => void uploadEnterprise(skill)}
+                        />
+                        {!skill.enabled ? (
+                          <button
+                            type="button"
+                            onClick={() => void toggle(skill, true)}
+                            disabled={busyId !== null || !skill.has_package}
+                            title={!skill.has_package ? "请先导入技能包" : undefined}
+                            className={cn(
+                              "inline-flex items-center gap-1 text-[13px] font-medium disabled:cursor-not-allowed disabled:opacity-50",
+                              MODEL_LINK_CLASS,
+                            )}
+                          >
+                            {busyId === skill.id ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                            ) : null}
+                            启用
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setStopTarget(skill)}
+                            disabled={busyId !== null}
+                            className="inline-flex items-center gap-1 text-[13px] font-medium text-[#92382F] hover:underline disabled:cursor-not-allowed disabled:opacity-50 dark:text-[#E29A93]"
+                          >
+                            {busyId === skill.id ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                            ) : null}
+                            停用
+                          </button>
+                        )}
                       </span>
                     </td>
                   </tr>
@@ -246,6 +315,22 @@ export function SkillListView({
           共 {rows.length} 个技能版本
         </div>
       </Panel>
+
+      <ConfirmDialog
+        open={stopTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setStopTarget(null);
+        }}
+        title={stopTarget ? `停用「${stopTarget.name}」？` : "停用技能？"}
+        description="停用后，本校所有角色的下一次调用都会被拒绝。已保存的角色授权与版本记录会保留。"
+        confirmText="停用"
+        destructive
+        busy={busyId !== null}
+        variant="admin"
+        onConfirm={() => {
+          if (stopTarget) void toggle(stopTarget, false);
+        }}
+      />
     </div>
   );
 }

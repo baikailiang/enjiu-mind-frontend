@@ -7,7 +7,7 @@ import { ApiError, listModelsFiltered } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { useAdminLeafTitle } from "@/components/layout/admin-breadcrumb";
+import { useAdminBreadcrumbTitle } from "@/components/layout/admin-breadcrumb";
 import type { AiModel, ModelSource } from "@/types/model";
 import {
   Chip,
@@ -16,7 +16,7 @@ import {
   MODEL_LINK_CLASS,
   MODEL_OUTLINE_BUTTON_CLASS,
   MODEL_PRIMARY_BUTTON_CLASS,
-  MODEL_SKELETON_CLASS,
+  AdminLoading,
   SOURCE_LABEL,
   SOURCE_OPTIONS,
   Panel,
@@ -69,7 +69,7 @@ export function ModelListView({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  useAdminLeafTitle("模型目录");
+  useAdminBreadcrumbTitle(["模型目录"]);
 
   // 关键词防抖：输入每个字符都打接口既浪费也会让列表在输入过程中反复跳
   useEffect(() => {
@@ -167,14 +167,7 @@ export function ModelListView({
 
       <Panel>
         {loading && models.length === 0 ? (
-          <div className="space-y-2 px-4 py-4">
-            {[0, 1, 2, 3].map((index) => (
-              <div
-                key={index}
-                className={cn("skeleton-block h-11 rounded-lg", MODEL_SKELETON_CLASS)}
-              />
-            ))}
-          </div>
+          <AdminLoading label="正在加载模型…" className="min-h-[260px]" />
         ) : models.length === 0 ? (
           <div className="flex min-h-[220px] flex-col items-center justify-center gap-2 px-6 py-12 text-center">
             <p className="text-[14px] font-semibold text-[#172A24] dark:text-stone-100">

@@ -3,17 +3,9 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  ArrowLeft,
   BookOpen,
-  Bot,
   ChevronLeft,
   ChevronRight,
-  LayoutDashboard,
-  MessageSquare,
-  ShieldCheck,
-  Sparkles,
-  Store,
-  Wrench,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
@@ -28,11 +20,8 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cachedOrgContext, loadOrgContext } from "@/lib/org-context";
-import { SETTINGS_SECTIONS, isOrgAdmin, sectionVisibleFor, settingsHref } from "@/lib/settings-sections";
-import { getCurrentUser, securityApprovalEventsUrl } from "@/lib/api";
-import { authToken } from "@/lib/api";
-import { streamSSE } from "@/lib/sse";
-import { toast } from "sonner";
+import { isOrgAdmin } from "@/lib/settings-sections";
+import { getCurrentUser } from "@/lib/api";
 import { APP_NAME } from "@/lib/brand";
 
 interface NavItem {
@@ -42,84 +31,24 @@ interface NavItem {
 }
 
 interface NavGroup {
-  /** 分组标题；留空时该组不渲染标题（工作台就是这样，单项分组加标题只是噪音） */
+  /** 分组标题；留空时该组不渲染标题 */
   title?: string;
   items: NavItem[];
 }
 
 /**
- * 导航分组：3 段而不是 5 段。
- *
- * 原来「概览 / 知识中心 / 模型中心 / 管理」四个组各只有一项，分组标题比内容还占地方，
- * 视觉节奏被切得很碎。改成：工作台独立（无标题）→ AI 应用 → 资源。
- * 「系统设置」不属于业务导航，管理员从底部账号菜单进入。
+ * 导航分组：当前只保留资源分组下的知识库。
  */
 const NAV_ICON = "h-[18px] w-[18px]";
 
 const navGroups: NavGroup[] = [
   {
-    items: [
-      {
-        label: "工作台",
-        href: "/dashboard",
-        icon: <LayoutDashboard className={NAV_ICON} />,
-      },
-    ],
-  },
-  {
-    // 聊天是「描述目标 → 自动规划执行」的 AI 应用，
-    // 放在工作台之下会让人误以为它只是工作台的一个子视图
-    title: "AI 应用",
-    items: [
-      {
-        label: "聊天",
-        href: "/tasks",
-        icon: <MessageSquare className={NAV_ICON} />,
-      },
-      {
-        label: "智能体",
-        href: "/agents",
-        icon: <Bot className={NAV_ICON} />,
-      },
-      {
-        label: "技能",
-        href: "/skills",
-        icon: <Wrench className={NAV_ICON} />,
-      },
-      {
-        // 技能市场是面向桌面端分发的 ZIP 技能包（独立 /skill-market），
-        // 与上面的业务技能页互不影响，所以单列一个入口
-        label: "技能市场",
-        href: "/skill-market",
-        icon: <Store className={NAV_ICON} />,
-      },
-      {
-        label: "专家市场",
-        href: "/experts",
-        icon: <Sparkles className={NAV_ICON} />,
-      },
-    ],
-  },
-  {
-    // 资源：知识库（模型登记已迁出旧模型中心，不再有独立入口）
     title: "资源",
     items: [
       {
         label: "知识库",
         href: "/knowledge",
         icon: <BookOpen className={NAV_ICON} />,
-      },
-    ],
-  },
-  {
-    // 安全是跨 AI 应用与资源的横向能力：总览、审批、审计放在同一个入口，
-    // 避免在聊天/任务/设置里各做一套。
-    title: "安全",
-    items: [
-      {
-        label: "安全中心",
-        href: "/security",
-        icon: <ShieldCheck className={NAV_ICON} />,
       },
     ],
   },
@@ -130,13 +59,6 @@ const navGroups: NavGroup[] = [
  *
  * **两种形态**：桌面（≥ lg）是常驻的静态栏，窄屏是滑入滑出的抽屉 ——
  * 抽屉的开关状态由外层的 `AppShell` 持有（遮罩、顶栏、这里三处都要读它）。
- *
- * **进入 `/settings` 之后侧边栏会整体换成设置菜单**（成员 / 组织 / 角色 / 审计），
- * 而不是在主菜单之外再塞一列页内导航 —— 后者会让「设置」看起来像另一个产品，
- * 也把内容区挤窄。菜单项定义在 `lib/settings-sections.ts`，与路由同源。
- *
- * 设置模式下的「设置」按钮（带返回箭头）回到**进入设置前的那一页**（用 ref 记住，
- * 直接刷新落在 /settings 时回落工作台）—— 比固定跳工作台更符合「返回」的预期。
  */
 export function Sidebar({
   mobileOpen = false,
@@ -150,7 +72,6 @@ export function Sidebar({
   const pathname = usePathname();
   const router = useRouter();
   const [collapsed, setCollapsed] = useState(false);
-  const [pendingApprovals, setPendingApprovals] = useState(0);
 
   // 知识库详情页要尽量把横向空间让给三栏工作台：进入时自动折叠主菜单，
   // 离开时只还原「因进入详情而自动折叠」的那一次，不覆盖用户自己手动折叠的选择。
@@ -185,56 +106,7 @@ export function Sidebar({
     };
   }, []);
 
-  // 安全中心的待审批角标：订阅 SSE，新审批到达时即时更新并提示
-  useEffect(() => {
-    let alive = true;
-    let controller: AbortController | null = null;
-    let timer: number | undefined;
-    const seen = new Set<number>();
-
-    const start = () => {
-      if (!alive) return;
-      controller = new AbortController();
-      void streamSSE(
-        securityApprovalEventsUrl(),
-        { method: "GET", token: authToken(), signal: controller.signal },
-        {
-          onEvent: (event, data) => {
-            if (event !== "approvals") return;
-            const count = Number((data as { count?: unknown }).count) || 0;
-            setPendingApprovals(count);
-            const rawItems = (data as { items?: unknown }).items;
-            const items = Array.isArray(rawItems)
-              ? (rawItems as Array<{ id: number; title?: string }>)
-              : [];
-            const fresh = items.filter((item) => !seen.has(item.id));
-            if (seen.size > 0 && fresh.length > 0) {
-              toast.info(`有 ${fresh.length} 条新的待审批事项`, {
-                description: fresh[0]?.title || "请到安全中心处理",
-              });
-            }
-            items.forEach((item) => seen.add(item.id));
-          },
-          onDone: () => {
-            if (alive) timer = window.setTimeout(start, 3000);
-          },
-          onError: () => {
-            if (alive) timer = window.setTimeout(start, 5000);
-          },
-        },
-      );
-    };
-
-    start();
-    return () => {
-      alive = false;
-      controller?.abort();
-      if (timer) window.clearTimeout(timer);
-    };
-  }, []);
-
-  /** 非管理员只看得到「外观」，所以设置菜单要先问一次权限。
-   *  用缓存同步起手，否则「成员/组织架构/角色/审计」会先不渲染、再突然冒出来。
+  /** 用缓存同步起手，避免管理端入口首帧闪烁。
    *  管理员口径与后端 require_org_admin 一致：本组织 owner/admin */
   const [orgCtx, setOrgCtx] = useState<{
     tenant_role: string | null;
@@ -253,19 +125,7 @@ export function Sidebar({
     };
   }, []);
 
-  const inSettings = pathname.startsWith("/settings");
-
-  /** 进入设置前所在的主菜单页。Sidebar 挂在 dashboard layout 上，
-   *  在路由之间切换时组件实例不销毁，所以 ref 能跨页存活 */
-  const lastMainPath = useRef("/dashboard");
-  useEffect(() => {
-    if (!pathname.startsWith("/settings")) lastMainPath.current = pathname;
-  }, [pathname]);
-
-  const visibleSections = SETTINGS_SECTIONS.filter(
-    (s) => !s.hiddenInNav && sectionVisibleFor(s, orgCtx),
-  );
-  /** 学校管理端入口：与设置分区同一口径（平台超管或 owner/admin） */
+  /** 学校管理端入口：平台超管或本组织 owner/admin */
   const canManageAdmin = isOrgAdmin(orgCtx);
   const roleLabel = orgCtx?.tenant_role === "owner"
       ? "组织所有者"
@@ -323,81 +183,9 @@ export function Sidebar({
       {/* 导航 */}
       <nav className="flex-1 overflow-y-auto px-2 py-2.5">
         <TooltipProvider delayDuration={180}>
-        {inSettings ? (
-          <div className="mb-2">
-            {/* 返回 + 分区标题。箭头做成独立的方块按钮，与导航项区分开 ——
-                它是「退出去」而不是「切到某页」；「设置」二字既是返回按钮的文案，
-                也是这一组的标题，所以下面不再另起一行分组标题 */}
-            <button
-              type="button"
-              onClick={() => router.push(lastMainPath.current)}
-              title={collapsed ? "返回" : undefined}
-              aria-label="返回上一页"
-              className={cn(
-                "group mb-2 flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 transition-colors hover:bg-white/70 dark:hover:bg-white/10",
-                collapsed && "lg:justify-center lg:px-0"
-              )}
-            >
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-brand-200/70 bg-white/80 text-brand-600 shadow-sm transition-colors group-hover:border-brand-300 group-hover:bg-brand-50 group-hover:text-brand-700 dark:border-brand-500/30 dark:bg-white/[0.06] dark:text-brand-300 dark:group-hover:border-brand-500/50 dark:group-hover:bg-brand-500/20">
-                <ArrowLeft className="h-4 w-4" />
-              </span>
-              <span
-                className={cn(
-                  "text-[14px] font-semibold text-brand-800 dark:text-brand-200",
-                  collapsed && "lg:hidden"
-                )}
-              >
-                设置
-              </span>
-            </button>
-
-            <div className="mx-1 mb-2 h-px bg-brand-100/70 dark:bg-white/[0.08]" />
-
-            {visibleSections.map((section) => {
-              const Icon = section.icon;
-              const href = settingsHref(section.key);
-              const active = pathname === href;
-              return (
-                <Link
-                  key={section.key}
-                  href={href}
-                  onClick={() => onClose?.()}
-                  title={collapsed ? section.label : undefined}
-                  aria-label={section.label}
-                  aria-current={active ? "page" : undefined}
-                  className={cn(
-                    "relative mb-0.5 flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-[14px] transition-colors",
-                    active
-                      ? "bg-brand-50 font-medium text-brand-800 dark:bg-brand-500/15 dark:text-brand-200"
-                      : "text-slate-600 hover:bg-white/70 hover:text-slate-900 dark:text-stone-300 dark:hover:bg-white/10 dark:hover:text-stone-100",
-                    collapsed && "lg:justify-center lg:px-0"
-                  )}
-                >
-                  {active && (
-                    <span
-                      className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full bg-brand-600 dark:bg-brand-400"
-                      aria-hidden
-                    />
-                  )}
-                  <span
-                    className={cn(
-                      "flex shrink-0 items-center justify-center",
-                      active ? "text-brand-600 dark:text-brand-300" : "text-slate-400 dark:text-stone-500"
-                    )}
-                  >
-                    <Icon className="h-[18px] w-[18px]" />
-                  </span>
-                  {/* 文案用「折叠时 lg:hidden」而不是「不折叠才渲染」：
-                      窄屏抽屉恒为展开态，折叠只对桌面生效 */}
-                  <span className={cn("truncate", collapsed && "lg:hidden")}>{section.label}</span>
-                </Link>
-              );
-            })}
-          </div>
-        ) : (
-          visibleNavGroups.map((group, groupIndex) => (
+          {visibleNavGroups.map((group, groupIndex) => (
             <div key={group.title ?? "workspace"}>
-              {/* 分组之间用 1px 分隔线断句；第一组（工作台）不画线，避免顶部多一道横杠 */}
+              {/* 分组之间用 1px 分隔线断句；第一组不画线，避免顶部多一道横杠 */}
               {groupIndex > 0 && (
                 <div className="mx-1 my-2.5 h-px bg-brand-100/70 dark:bg-white/[0.08]" />
               )}
@@ -412,10 +200,7 @@ export function Sidebar({
                 </p>
               ) : null}
               {group.items.map((item) => {
-                const active =
-                  item.href === "/dashboard"
-                    ? pathname === "/dashboard"
-                    : pathname.startsWith(item.href);
+                const active = pathname.startsWith(item.href);
                 const link = (
                   <Link
                     key={item.href}
@@ -448,16 +233,6 @@ export function Sidebar({
                       {item.icon}
                     </span>
                     <span className={cn("truncate", collapsed && "lg:hidden")}>{item.label}</span>
-                    {item.href === "/security" && pendingApprovals > 0 ? (
-                      <span
-                        className={cn(
-                          "ml-auto rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-white",
-                          collapsed && "lg:hidden"
-                        )}
-                      >
-                        {pendingApprovals > 99 ? "99+" : pendingApprovals}
-                      </span>
-                    ) : null}
                   </Link>
                 );
                 // 折叠成导轨后只剩图标，用 portal 气泡补名称（nav 是 overflow-y-auto，
@@ -473,17 +248,15 @@ export function Sidebar({
                 );
               })}
             </div>
-          ))
-        )}
+          ))}
         </TooltipProvider>
       </nav>
 
-      {/* 底部：账号入口。个人偏好在弹框内，组织/平台管理通过「系统设置」进入。 */}
+      {/* 底部：账号入口。个人偏好在弹框内，管理入口指向学校管理端。 */}
       <div className="border-t border-white/60 p-2 dark:border-white/10">
         <AccountMenu
           user={user}
           roleLabel={roleLabel}
-          canManageSettings={visibleSections.length > 0}
           canManageAdmin={canManageAdmin}
           collapsed={collapsed}
           drawerOpen={mobileOpen}

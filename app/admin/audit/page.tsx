@@ -1,5 +1,5 @@
-import { PermissionAuditList } from "@/components/settings/permission-audit";
+import { AuditAdmin } from "@/components/admin/audit/audit-admin";
 
 export default function AdminAuditPage() {
-  return <PermissionAuditList />;
+  return <AuditAdmin />;
 }

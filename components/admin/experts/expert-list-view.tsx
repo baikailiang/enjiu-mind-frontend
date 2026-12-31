@@ -1,27 +1,29 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { AlertCircle, Loader2, Plus, Search } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AlertCircle, Loader2, Plus, Search, Upload } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { ConfirmDialog } from "@/components/settings/confirm-dialog";
-import { ApiError, listExperts, setExpertStatus } from "@/lib/api";
+import { ApiError, importExpertPackage, listExperts, setExpertStatus, uploadSchoolMarketItem } from "@/lib/school-market-admin";
+import { EnterpriseUploadAction, EnterpriseUploadStatus } from "@/components/admin/enterprise-upload-action";
 import {
   Chip,
   MODEL_ERROR_NOTE_CLASS,
   MODEL_INPUT_CLASS,
   MODEL_LINK_CLASS,
+  MODEL_OUTLINE_BUTTON_CLASS,
   MODEL_PRIMARY_BUTTON_CLASS,
-  MODEL_SKELETON_CLASS,
+  AdminLoading,
   Panel,
   tableClass,
   tdClass,
   thClass,
   trClass,
 } from "@/components/admin/models/model-ui";
-import type { ExpertRecord } from "@/types/expert";
+import type { ExpertRecord } from "@/lib/school-market-admin";
 
 const SOURCE_LABEL: Record<string, string> = {
   local: "本校自建",
@@ -33,10 +35,14 @@ export function ExpertListView({
   refreshToken,
   onCreate,
   onConfigure,
+  onOpenAuth,
+  onImported,
 }: {
   refreshToken: number;
   onCreate: () => void;
   onConfigure: (expert: ExpertRecord) => void;
+  onOpenAuth: (expert: ExpertRecord) => void;
+  onImported: (expert: ExpertRecord) => void;
 }) {
   const [experts, setExperts] = useState<ExpertRecord[]>([]);
   const [keyword, setKeyword] = useState("");
@@ -44,7 +50,10 @@ export function ExpertListView({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [stopTarget, setStopTarget] = useState<ExpertRecord | null>(null);
-  const [busyId, setBusyId] = useState<number | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [uploadingId, setUploadingId] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
+  const packageInputRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -62,10 +71,26 @@ export function ExpertListView({
     void load();
   }, [load, refreshToken]);
 
+  async function importPackage(file?: File) {
+    if (!file || importing) return;
+    setImporting(true);
+    setError("");
+    try {
+      const imported = await importExpertPackage(file);
+      setKeyword("");
+      setQuery("");
+      onImported(imported);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "导入专家包失败，请检查文件后重试");
+    } finally {
+      setImporting(false);
+    }
+  }
+
   async function toggle(expert: ExpertRecord, enabled: boolean) {
     setBusyId(expert.id);
     try {
-      const updated = await setExpertStatus(expert.id, enabled);
+      const updated = await setExpertStatus(expert.id, enabled, expert.revision);
       setExperts((current) =>
         current.map((item) => (item.id === updated.id ? updated : item)),
       );
@@ -78,23 +103,66 @@ export function ExpertListView({
     }
   }
 
+  async function uploadEnterprise(expert: ExpertRecord) {
+    if (uploadingId) return;
+    setUploadingId(expert.id);
+    setError("");
+    try {
+      const state = await uploadSchoolMarketItem(expert.id);
+      setExperts((current) =>
+        current.map((item) => (item.id === expert.id ? { ...item, ...state } : item)),
+      );
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "上传广场失败，请稍后重试");
+    } finally {
+      setUploadingId(null);
+    }
+  }
+
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <h1 className="text-[28px] font-bold leading-9 text-[#172A24] dark:text-stone-100">
           专家列表
         </h1>
-        <Button
-          type="button"
-          className={cn(
-            MODEL_PRIMARY_BUTTON_CLASS,
-            "h-9 rounded-full px-4 text-[13px]",
-          )}
-          onClick={onCreate}
-        >
-          <Plus className="mr-1.5 h-4 w-4" aria-hidden />
-          新增专家
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={packageInputRef}
+            type="file"
+            accept=".gz,.tgz,application/gzip"
+            className="hidden"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              void importPackage(file);
+            }}
+          />
+          <Button
+            type="button"
+            variant="outline"
+            className={cn(MODEL_OUTLINE_BUTTON_CLASS, "h-9 rounded-full px-4 text-[13px]")}
+            disabled={importing}
+            onClick={() => packageInputRef.current?.click()}
+          >
+            {importing ? (
+              <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden />
+            ) : (
+              <Upload className="mr-1.5 h-4 w-4" aria-hidden />
+            )}
+            {importing ? "导入中…" : "导入已有专家"}
+          </Button>
+          <Button
+            type="button"
+            className={cn(
+              MODEL_PRIMARY_BUTTON_CLASS,
+              "h-9 rounded-full px-4 text-[13px]",
+            )}
+            onClick={onCreate}
+          >
+            <Plus className="mr-1.5 h-4 w-4" aria-hidden />
+            新增专家
+          </Button>
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -140,14 +208,7 @@ export function ExpertListView({
 
       <Panel>
         {loading && experts.length === 0 ? (
-          <div className="space-y-2 px-4 py-4">
-            {[0, 1, 2].map((index) => (
-              <div
-                key={index}
-                className={cn("skeleton-block h-11 rounded-lg", MODEL_SKELETON_CLASS)}
-              />
-            ))}
-          </div>
+          <AdminLoading label="正在加载专家…" className="min-h-[220px]" />
         ) : experts.length === 0 ? (
           <div className="flex min-h-[200px] flex-col items-center justify-center gap-2 px-6 py-10 text-center">
             <p className="text-[14px] font-semibold text-[#172A24] dark:text-stone-100">
@@ -184,6 +245,7 @@ export function ExpertListView({
                   <th className={thClass}>引用资源</th>
                   <th className={thClass}>启用状态</th>
                   <th className={thClass}>开放角色</th>
+                  <th className={thClass}>广场状态</th>
                   <th className={thClass}>操作</th>
                 </tr>
               </thead>
@@ -222,6 +284,9 @@ export function ExpertListView({
                         {expert.roles.length > 0 ? expert.roles.join("、") : "未开放"}
                       </td>
                       <td className={cn(tdClass, "whitespace-nowrap")}>
+                        <EnterpriseUploadStatus enterprise={expert} version={expert.version} />
+                      </td>
+                      <td className={cn(tdClass, "whitespace-nowrap")}>
                         {busy ? (
                           <span className="inline-flex items-center gap-1 text-[13px] text-[#7A8B84] dark:text-stone-400">
                             <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
@@ -236,7 +301,25 @@ export function ExpertListView({
                             >
                               配置
                             </button>
+                            <button
+                              type="button"
+                              onClick={() => onOpenAuth(expert)}
+                              className={cn("text-[13px] font-medium", MODEL_LINK_CLASS)}
+                            >
+                              编辑开放范围
+                            </button>
+                            <EnterpriseUploadAction
+                              enterprise={expert}
+                              version={expert.version}
+                              canUpload={expert.enabled && !expert.pending}
+                              busy={uploadingId === expert.id}
+                              hideWhenUploaded
+                              onUpload={() => void uploadEnterprise(expert)}
+                            />
                             {expert.enabled ? (
+                              <>
+                              {expert.pending && <button type="button" onClick={() => void toggle(expert, true)}
+                                className={cn("text-[13px] font-medium", MODEL_LINK_CLASS)}>发布更新</button>}
                               <button
                                 type="button"
                                 onClick={() => setStopTarget(expert)}
@@ -244,6 +327,7 @@ export function ExpertListView({
                               >
                                 停用
                               </button>
+                              </>
                             ) : (
                               <button
                                 type="button"

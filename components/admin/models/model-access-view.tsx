@@ -26,7 +26,7 @@ import {
   trClass,
   tableClass,
 } from "@/components/admin/models/model-ui";
-import { useAdminLeafTitle } from "@/components/layout/admin-breadcrumb";
+import { useAdminBreadcrumbTitle } from "@/components/layout/admin-breadcrumb";
 
 /**
  * A02-04 编辑开放范围（学校侧）。
@@ -53,7 +53,7 @@ export function ModelAccessView({
   const [roleBusy, setRoleBusy] = useState<string | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<ModelRoleGrantEntry | null>(null);
 
-  useAdminLeafTitle(model ? `${model.name} · 编辑开放范围` : "编辑开放范围");
+  useAdminBreadcrumbTitle(["编辑开放范围", model?.name]);
 
   const isEnterprise = model?.source === "enterprise";
   // 企业授权失效时不允许改动角色授权（与原型一致）

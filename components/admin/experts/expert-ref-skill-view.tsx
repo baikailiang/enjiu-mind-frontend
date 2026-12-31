@@ -11,7 +11,7 @@ import {
   getExpert,
   listExpertSkillOptions,
   updateExpert,
-} from "@/lib/api";
+} from "@/lib/school-market-admin";
 import {
   Chip,
   MODEL_ERROR_NOTE_CLASS,
@@ -26,7 +26,7 @@ import {
   thClass,
   trClass,
 } from "@/components/admin/models/model-ui";
-import type { ExpertRecord, ExpertReferenceOption } from "@/types/expert";
+import type { ExpertRecord, SchoolSkillOption as ExpertReferenceOption } from "@/lib/school-market-admin";
 
 /** A04-02 引用技能：引用/取消引用一个技能。 */
 export function ExpertRefSkillView({
@@ -34,7 +34,7 @@ export function ExpertRefSkillView({
   onBack,
   onSwitchToKb,
 }: {
-  expertId: number;
+  expertId: string;
   onBack: () => void;
   onSwitchToKb: () => void;
 }) {
@@ -44,7 +44,7 @@ export function ExpertRefSkillView({
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [actingId, setActingId] = useState<number | null>(null);
+  const [actingId, setActingId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -73,10 +73,9 @@ export function ExpertRefSkillView({
     setError("");
     try {
       const updated = await updateExpert(expertId, {
-        update_refs: true,
         skill_pack_id: row.referenced ? null : row.id,
         knowledge_base_id: expert.knowledge_base?.id ?? null,
-      });
+      }, expert.revision);
       setExpert(updated);
       setRows((current) =>
         current.map((item) => ({

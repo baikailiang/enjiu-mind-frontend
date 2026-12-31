@@ -17,7 +17,7 @@ import {
   activateSkillVersion,
   getAdminSkill,
   listSkillVersions,
-} from "@/lib/api";
+} from "@/lib/school-market-admin";
 import {
   Chip,
   MODEL_ERROR_NOTE_CLASS,
@@ -30,7 +30,7 @@ import {
   thClass,
   trClass,
 } from "@/components/admin/models/model-ui";
-import type { SkillAdminRecord, SkillVersionRecord } from "@/types/skill-admin";
+import type { SkillAdminRecord, SkillVersionRecord } from "@/lib/school-market-admin";
 
 function formatTime(value: string | null): string {
   if (!value) return "—";
@@ -48,7 +48,7 @@ export function SkillVersionsView({
   title,
   onBack,
 }: {
-  skillId: number;
+  skillId: string;
   title: string;
   onBack: () => void;
 }) {
@@ -58,7 +58,7 @@ export function SkillVersionsView({
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [activating, setActivating] = useState<number | null>(null);
+  const [activating, setActivating] = useState<string | null>(null);
   const [preview, setPreview] = useState<SkillVersionRecord | null>(null);
 
   const load = useCallback(async () => {
@@ -83,10 +83,11 @@ export function SkillVersionsView({
   }, [load]);
 
   async function handleActivate(row: SkillVersionRecord) {
+    if (!skill) return;
     setActivating(row.id);
     setError("");
     try {
-      await activateSkillVersion(skillId, row.id);
+      await activateSkillVersion(skillId, row.id, skill.revision);
       await load();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "切换版本失败，请稍后重试");
@@ -110,7 +111,7 @@ export function SkillVersionsView({
         版本记录 · {title}
       </h1>
       <p className="-mt-2 text-[12px] text-[#7A8B84] dark:text-stone-400">
-        当前启用版本 v{(skill?.version ?? "").replace(/^v/i, "")}；历史版本保留记录。切换后按新版本生效。
+        {skill?.version ? `当前版本 v${skill.version.replace(/^v/i, "")}` : "暂无已发布版本"}。历史版本可设为当前版本。
       </p>
 
       <div className="relative w-full sm:w-52">
@@ -170,47 +171,52 @@ export function SkillVersionsView({
               <tbody>
                 {versions.map((row) => (
                   <tr key={row.id} className={trClass}>
-                    <td className={cn(tdClass, "text-[13px]")}>
+                    <td className={cn(tdClass, "align-middle text-[13px]")}>
                       v{row.version.replace(/^v/i, "")}
                     </td>
-                    <td className={cn(tdClass, "whitespace-nowrap text-[13px]")}>
+                    <td className={cn(tdClass, "whitespace-nowrap align-middle text-[13px]")}>
                       {formatTime(row.imported_at)}
                     </td>
-                    <td className={cn(tdClass, "whitespace-nowrap")}>
+                    <td className={cn(tdClass, "whitespace-nowrap align-middle")}>
                       {row.is_active ? (
-                        <Chip tone="green">当前启用</Chip>
+                        <Chip tone={skill?.enabled ? "green" : "gray"}>{skill?.enabled ? "当前启用" : "当前版本"}</Chip>
                       ) : (
                         <Chip tone="gray">已停用</Chip>
                       )}
                     </td>
-                    <td className={cn(tdClass, "whitespace-nowrap")}>
+                    <td className={cn(tdClass, "whitespace-nowrap align-middle")}>
                       {activating === row.id ? (
-                        <span className="inline-flex items-center gap-1 text-[13px] text-[#7A8B84] dark:text-stone-400">
+                        <span className="inline-flex h-5 items-center gap-1 text-[13px] leading-5 text-[#7A8B84] dark:text-stone-400">
                           <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
                           切换中
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-3">
-                          {row.is_active ? (
-                            <span className="text-[13px] text-[#17654E] dark:text-[#BFD1CA]">
-                              当前版本
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => void handleActivate(row)}
-                              className={cn(
-                                "text-[13px] font-medium",
-                                MODEL_LINK_CLASS,
-                              )}
-                            >
-                              设为当前版本
-                            </button>
-                          )}
+                        <span className="inline-flex h-5 items-center gap-3 align-middle">
+                          <span className="inline-flex h-5 w-[84px] shrink-0 items-center">
+                            {row.is_active ? (
+                              <span className="inline-flex h-5 items-center text-[13px] font-medium leading-5 text-[#17654E] dark:text-[#BFD1CA]">
+                                当前版本
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => void handleActivate(row)}
+                                className={cn(
+                                  "inline-flex h-5 items-center text-[13px] font-medium leading-5",
+                                  MODEL_LINK_CLASS,
+                                )}
+                              >
+                                设为当前版本
+                              </button>
+                            )}
+                          </span>
                           <button
                             type="button"
                             onClick={() => setPreview(row)}
-                            className={cn("text-[13px] font-medium", MODEL_LINK_CLASS)}
+                            className={cn(
+                              "inline-flex h-5 items-center text-[13px] font-medium leading-5",
+                              MODEL_LINK_CLASS,
+                            )}
                           >
                             查看版本
                           </button>

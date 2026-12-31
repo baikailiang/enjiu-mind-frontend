@@ -1,6 +1,7 @@
 "use client";
 
-import { ArrowUpDown, Boxes, Eye, HardDrive, Server, Sparkles } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ArrowUpDown, Boxes, Eye, HardDrive, Loader2, Server, Sparkles } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import {
@@ -150,6 +151,9 @@ export const MODEL_PRIMARY_BUTTON_CLASS =
 export const MODEL_OUTLINE_BUTTON_CLASS =
   "!border-[#DFE8E2] !bg-white !text-[#172A24] shadow-none hover:!border-[#C9D8CF] hover:!bg-[#F5F8F6] hover:!text-[#172A24] focus-visible:!ring-[#2C6B56]/30 dark:!border-white/10 dark:!bg-white/[0.04] dark:!text-stone-200 dark:hover:!border-white/20 dark:hover:!bg-white/10 dark:hover:!text-stone-100";
 
+export const MODEL_DANGER_BUTTON_CLASS =
+  "!border-transparent !bg-[#DC2626] !text-white shadow-none hover:!bg-[#B91C1C] hover:!text-white focus-visible:!ring-[#DC2626]/40 dark:!bg-[#DC2626] dark:!text-white dark:hover:!bg-[#B91C1C] dark:hover:!text-white";
+
 export const MODEL_INPUT_CLASS =
   "!border-[#DFE8E2] !bg-white !text-[#172A24] placeholder:!text-[#9AA8A2] focus-visible:!border-[#2C6B56] focus-visible:!bg-white focus-visible:!ring-[#2C6B56]/25 dark:!border-white/10 dark:!bg-white/[0.04] dark:!text-stone-100 dark:placeholder:!text-stone-500 dark:focus-visible:!border-[#2C6B56] dark:focus-visible:!bg-white/[0.06]";
 
@@ -164,6 +168,35 @@ export const MODEL_SWITCH_CLASS =
 
 export const MODEL_SKELETON_CLASS =
   "border-[#DFE8E2] bg-white/70 dark:border-white/10 dark:bg-white/[0.06]";
+
+/** 管理端通用加载态：延迟出现，避免快速接口返回时闪现占位内容 */
+export function AdminLoading({
+  label = "正在加载…",
+  className,
+}: {
+  label?: string;
+  className?: string;
+}) {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setVisible(true), 150);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className={cn("flex min-h-[200px] items-center justify-center", className)}
+    >
+      {visible ? (
+        <span className="inline-flex items-center gap-2 text-[13px] text-[#556861] dark:text-stone-400">
+          <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+          {label}
+        </span>
+      ) : null}
+    </div>
+  );
+}
 
 export const MODEL_BACK_LINK_CLASS =
   "inline-flex w-fit items-center gap-1 text-[13px] text-[#556861] hover:text-[#17654E] dark:text-stone-400 dark:hover:text-[#BFD1CA]";

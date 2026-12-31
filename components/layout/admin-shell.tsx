@@ -7,7 +7,7 @@ import { usePathname } from "next/navigation";
 import { AdminSidebar } from "@/components/layout/admin-sidebar";
 import {
   AdminBreadcrumbProvider,
-  useAdminLeaf,
+  useAdminBreadcrumb,
 } from "@/components/layout/admin-breadcrumb";
 import { getCurrentUser } from "@/lib/api";
 import type { AuthUser } from "@/lib/auth";
@@ -60,22 +60,20 @@ function AdminShellInner({ children }: { children: React.ReactNode }) {
   }, []);
 
   const active = findAdminNavItem(pathname) ?? ADMIN_NAV[0];
-  const leaf = useAdminLeaf();
+  const reported = useAdminBreadcrumb();
   const orgName = orgCtx?.tenant_name || "教育 OS";
-  // 页内视图还没上报（或无权查看）时，末段先落在模块首页
-  const pageTitle =
-    leaf ??
-    (active?.key === "models"
-      ? "模型目录"
-      : active?.key === "connectors"
-        ? "连接器列表"
-        : active?.label ?? "管理");
+  // 页内视图还没上报（或无权查看）时，先落在当前导航项名称
+  const breadcrumb =
+    reported && reported.length > 0 ? reported : [active?.label ?? "管理"];
   const roleLabel =
     orgCtx?.tenant_role === "owner" ? "学校所有者" : "学校管理员";
   const initial = user?.username?.trim().charAt(0).toUpperCase() || "管";
 
   return (
-    <div className="font-admin flex h-[100dvh] overflow-hidden bg-[#F3F6F4] text-[#172A24] dark:bg-[#0b1210] dark:text-stone-100">
+    <div
+      className="font-admin flex h-[100dvh] overflow-hidden bg-[#F3F6F4] text-[#172A24] dark:bg-[#0b1210] dark:text-stone-100"
+      style={{ WebkitFontSmoothing: "auto" }}
+    >
       {/* 窄屏抽屉遮罩：和现有 AppShell 一样，桌面端不出现 */}
       {drawerOpen ? (
         <button
@@ -103,26 +101,28 @@ function AdminShellInner({ children }: { children: React.ReactNode }) {
             </button>
             <div className="truncate text-[13px] text-[#556861] dark:text-stone-400">
               <span>{orgName}</span>
-              {active?.key === "models" || active?.key === "connectors" ? (
-                <>
+              {breadcrumb.map((item, index) => (
+                <span key={`${item}-${index}`}>
                   <span className="mx-1.5 text-[#9AA8A2] dark:text-stone-600">›</span>
-                  <span>{active.label}</span>
-                </>
-              ) : null}
-              <span className="mx-1.5 text-[#9AA8A2] dark:text-stone-600">›</span>
-              <b className="font-semibold text-[#172A24] dark:text-stone-100">{pageTitle}</b>
+                  {index === breadcrumb.length - 1 ? (
+                    <b className="font-semibold text-[#172A24] dark:text-stone-100">{item}</b>
+                  ) : (
+                    <span>{item}</span>
+                  )}
+                </span>
+              ))}
             </div>
           </div>
 
           <div className="flex shrink-0 items-center gap-2.5">
-            <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-[#DDEBE5] text-[12px] font-bold text-[#17654E] dark:bg-emerald-500/15 dark:text-emerald-300">
+            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#DDEBE5] text-[13px] font-semibold text-[#17654E] dark:bg-emerald-500/15 dark:text-emerald-300">
               {initial}
             </span>
-            <span className="hidden flex-col leading-tight sm:flex">
-              <b className="text-[12px] font-semibold text-[#172A24] dark:text-stone-100">
+            <span className="hidden flex-col gap-0.5 sm:flex">
+              <b className="text-[13px] font-semibold leading-4 tracking-[0.01em] text-[#172A24] dark:text-stone-100">
                 {user?.username ?? "管理账号"}
               </b>
-              <small className="text-[10px] text-[#7A8B84] dark:text-stone-500">{roleLabel}</small>
+              <small className="text-[11px] font-medium leading-[14px] text-[#556861] dark:text-stone-400">{roleLabel}</small>
             </span>
           </div>
         </header>

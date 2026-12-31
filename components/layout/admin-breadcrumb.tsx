@@ -3,34 +3,38 @@
 import { createContext, useContext, useEffect, useState } from "react";
 
 /**
- * 管理端面包屑末段（当前页面）的共享状态。
+ * 管理端面包屑层级（组织名之后的各级页面文案）的共享状态。
  *
- * 模型模块的目录 / 详情 / 配置 / 授权是同一个路由 `/admin/models` 内的页内视图，
- * 外壳只看得到路由，末段文案得由视图自己上报；没有上报时外壳回落到导航项名称。
+ * 模型 / 连接器 / 专家 / 技能的子页面都在同一个路由内切换，外壳只看得到路由，
+ * 具体层级（如「技能详情 › 技能名称」）由视图自己上报；没有上报时外壳回落到导航项名称。
  */
 
-const SetLeafContext = createContext<(title: string | null) => void>(() => {});
-const LeafContext = createContext<string | null>(null);
+const SetBreadcrumbContext = createContext<(items: string[] | null) => void>(() => {});
+const BreadcrumbContext = createContext<string[] | null>(null);
 
 export function AdminBreadcrumbProvider({ children }: { children: React.ReactNode }) {
-  const [leaf, setLeaf] = useState<string | null>(null);
+  const [items, setItems] = useState<string[] | null>(null);
   return (
-    <SetLeafContext.Provider value={setLeaf}>
-      <LeafContext.Provider value={leaf}>{children}</LeafContext.Provider>
-    </SetLeafContext.Provider>
+    <SetBreadcrumbContext.Provider value={setItems}>
+      <BreadcrumbContext.Provider value={items}>{children}</BreadcrumbContext.Provider>
+    </SetBreadcrumbContext.Provider>
   );
 }
 
-/** 外壳读取当前页上报的末段文案 */
-export function useAdminLeaf(): string | null {
-  return useContext(LeafContext);
+/** 外壳读取当前页上报的面包屑层级 */
+export function useAdminBreadcrumb(): string[] | null {
+  return useContext(BreadcrumbContext);
 }
 
-/** 视图把自己的页面名上报为面包屑末段；卸载时清空 */
-export function useAdminLeafTitle(title: string | null): void {
-  const setLeaf = useContext(SetLeafContext);
+/** 视图把自己的面包屑层级（页面名、对象名）上报给外壳；卸载时清空 */
+export function useAdminBreadcrumbTitle(segments: Array<string | null | undefined>): void {
+  const setBreadcrumb = useContext(SetBreadcrumbContext);
+  const items = segments
+    .map((item) => item?.trim() ?? "")
+    .filter((item) => item.length > 0);
+  const key = JSON.stringify(items);
   useEffect(() => {
-    setLeaf(title);
-    return () => setLeaf(null);
-  }, [setLeaf, title]);
+    setBreadcrumb(JSON.parse(key) as string[]);
+    return () => setBreadcrumb(null);
+  }, [setBreadcrumb, key]);
 }

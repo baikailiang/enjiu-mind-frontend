@@ -2,6 +2,7 @@
 export interface SkillAdminRecord {
   id: number;
   name: string;
+  category?: string;
   version: string;
   import_label: string;
   status: string;

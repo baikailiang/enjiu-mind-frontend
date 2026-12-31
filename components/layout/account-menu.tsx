@@ -3,19 +3,18 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import {
-  Brain,
   ChevronRight,
   ChevronUp,
   LogOut,
   Puzzle,
   School,
-  Settings,
   User,
 } from "lucide-react";
 
 import { ThemeModeSegmented } from "@/components/theme/theme-toggle";
 import { cn } from "@/lib/utils";
 import type { AuthUser } from "@/lib/auth";
+import type { LucideIcon } from "lucide-react";
 
 function MenuLink({
   href,
@@ -26,7 +25,7 @@ function MenuLink({
   onSelect,
 }: {
   href: string;
-  icon: typeof Brain;
+  icon: LucideIcon;
   label: string;
   description: string;
   tone?: "brand" | "amber";
@@ -64,13 +63,12 @@ function MenuLink({
 /**
  * 左下角账号入口及其弹框。
  *
- * 个人功能（主题、记忆、浏览器插件）收在这里；组织/平台管理仍通过
- * 「系统设置」进入独立页面。弹框本身不加载记忆列表或扩展状态，避免每次打开都发请求。
+ * 个人功能（主题、浏览器插件）收在这里；学校管理端仍通过「管理」入口进入独立页面。
+ * 弹框本身不加载扩展状态，避免每次打开都发请求。
  */
 export function AccountMenu({
   user,
   roleLabel,
-  canManageSettings,
   canManageAdmin,
   collapsed,
   drawerOpen = false,
@@ -79,7 +77,6 @@ export function AccountMenu({
 }: {
   user: AuthUser | null;
   roleLabel: string;
-  canManageSettings: boolean;
   /** 平台超管或本组织 owner/admin：显示学校管理端入口 */
   canManageAdmin: boolean;
   collapsed: boolean;
@@ -199,13 +196,6 @@ export function AccountMenu({
             </p>
             <div className="space-y-0.5">
               <MenuLink
-                href="/me/memory"
-                icon={Brain}
-                label="记忆中心"
-                description="查看和管理跨应用长期记忆"
-                onSelect={closeAfterNavigate}
-              />
-              <MenuLink
                 href="/me/browser"
                 icon={Puzzle}
                 label="浏览器插件"
@@ -215,7 +205,7 @@ export function AccountMenu({
             </div>
           </div>
 
-          {canManageSettings || canManageAdmin ? (
+          {canManageAdmin ? (
             <>
               <div className="mx-2 my-1 h-px bg-brand-100/70 dark:bg-white/10" />
               <div className="px-2">
@@ -223,25 +213,13 @@ export function AccountMenu({
                   管理
                 </p>
                 <div className="space-y-0.5">
-                  {canManageAdmin ? (
-                    <MenuLink
-                      href="/admin/models"
-                      icon={School}
-                      label="学校管理端"
-                      description="模型、连接器与审计"
-                      onSelect={closeAfterNavigate}
-                    />
-                  ) : null}
-                  {canManageSettings ? (
-                    <MenuLink
-                      href="/settings"
-                      icon={Settings}
-                      label="系统设置"
-                      description="成员、角色、审计与平台配置"
-                      tone="amber"
-                      onSelect={closeAfterNavigate}
-                    />
-                  ) : null}
+                  <MenuLink
+                    href="/admin/models"
+                    icon={School}
+                    label="学校管理端"
+                    description="模型、连接器与能力管理"
+                    onSelect={closeAfterNavigate}
+                  />
                 </div>
               </div>
             </>

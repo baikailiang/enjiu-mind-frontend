@@ -56,8 +56,6 @@ import {
   getKnowledgeBaseStats,
   listKnowledgeBases,
   listKnowledgeCategories,
-  listModels,
-  reindexKnowledgeBase,
   updateKnowledgeBase,
   updateKnowledgeCategory,
 } from "@/lib/api";
@@ -67,7 +65,6 @@ import {
   setCachedKnowledgeBase,
 } from "@/lib/kb-cache";
 import { cn } from "@/lib/utils";
-import type { AiModel } from "@/types/model";
 import type {
   KnowledgeBase,
   KnowledgeBaseCreate,
@@ -181,8 +178,6 @@ function KbFormDialog({
   const [description, setDescription] = useState("");
   const [categoryId, setCategoryId] = useState<number | null>(null);
   const [icon, setIcon] = useState<KnowledgeBaseIcon | null>(null);
-  const [embeddingModelId, setEmbeddingModelId] = useState<number | null>(null);
-  const [embeddingModels, setEmbeddingModels] = useState<AiModel[]>([]);
   // 可见范围：新建时默认「全校公开」，编辑态只读回显库里的当前值。
   const [visibility, setVisibility] = useState<string>(VISIBILITY_PUBLIC);
   const [visibilityScopeId, setVisibilityScopeId] = useState<number | null>(null);
@@ -190,15 +185,6 @@ function KbFormDialog({
   const [error, setError] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pending, startTransition] = useTransition();
-  // 改绑向量模型后「需要重建索引」的确认提示。停在这里让用户自己决定：
-  // 不重建的话新旧向量不在同一空间、检索会失效（同维度换模型时是**静默**失效）。
-  const [reindexPrompt, setReindexPrompt] = useState<{
-    kbId: number;
-    running: boolean;
-    done: boolean;
-    skippedMedia: number;
-    error: string | null;
-  } | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
 
@@ -215,11 +201,8 @@ function KbFormDialog({
     setVisibility(kb ? (kb.visibility ?? VISIBILITY_PUBLIC) : VISIBILITY_PUBLIC);
     setVisibilityScopeId(kb?.scope_id ?? null);
     setVisibilityScopeType(kb?.scope_type ?? undefined);
-    setEmbeddingModelId(null);
-    setEmbeddingModels([]);
     setError(null);
     setPickerOpen(false);
-    setReindexPrompt(null);
     setTimeout(() => nameRef.current?.focus(), 50);
   }, [open, kb, presetCategoryId]);
 
@@ -230,33 +213,6 @@ function KbFormDialog({
       setCategoryId(categories[0].id);
     }
   }, [open, kb, presetCategoryId, categoryId, categories]);
-
-  // 向量模型候选来自模型中心登记、启用中的向量模型，直接平铺在下拉里
-  // （没有「默认（跟随模型中心）」那一项）。预选值等列表到了统一决定：
-  // 编辑的配置还可用就用它；否则选当前默认的向量模型，没有默认选第一个。
-  // 存量「跟随模型中心」的知识库（embedding_model_id 为空）经这一步就固化成
-  // 具体模型——保存后模型中心换默认不再影响它，这正是去掉「跟随」选项的语义。
-  // 列表拉不到或为空时保持 null：提交不带 embedding_model_id，由后端兜底
-  useEffect(() => {
-    if (!open) return;
-    let alive = true;
-    listModels("embedding")
-      .then((res) => {
-        if (!alive) return;
-        const items = res.items.filter((m) => m.enabled);
-        setEmbeddingModels(items);
-        const configured = kb?.embedding_model_id
-          ? items.find((m) => m.id === kb.embedding_model_id)
-          : undefined;
-        const preferred =
-          configured ?? items.find((m) => m.is_default) ?? items[0];
-        setEmbeddingModelId(preferred ? preferred.id : null);
-      })
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-    };
-  }, [open, kb]);
 
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
@@ -269,27 +225,6 @@ function KbFormDialog({
       return () => document.removeEventListener("mousedown", handleClickOutside);
     }
   }, [pickerOpen]);
-
-  /** 立即重建：后端整库一次性受理，进度到知识库详情页看 */
-  async function handleReindex() {
-    if (!reindexPrompt) return;
-    setReindexPrompt({ ...reindexPrompt, running: true, error: null });
-    try {
-      const res = await reindexKnowledgeBase(reindexPrompt.kbId);
-      setReindexPrompt({
-        ...reindexPrompt,
-        running: false,
-        done: true,
-        skippedMedia: res.skipped_media,
-      });
-    } catch (err) {
-      setReindexPrompt({
-        ...reindexPrompt,
-        running: false,
-        error: err instanceof ApiError ? err.message : "重建失败，请稍后重试",
-      });
-    }
-  }
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -305,16 +240,6 @@ function KbFormDialog({
     }
     if (categoryId === null) {
       setError(categories.length === 0 ? "请先创建知识库分类" : "请选择知识库分类");
-      return;
-    }
-    // 向量模型必选（后端同样强制）。没选只可能是候选列表还没到、或模型中心
-    // 一个可用的向量模型都没有——后者把话说明白，别让人对着空下拉发呆
-    if (embeddingModelId === null) {
-      setError(
-        embeddingModels.length === 0
-          ? "请先在模型中心配置可用的向量模型"
-          : "请选择向量模型",
-      );
       return;
     }
     // 可见范围统一校验：新建默认「全校公开」，编辑态是只读回显，回填后必定有值。
@@ -350,30 +275,15 @@ function KbFormDialog({
             description: trimmedDesc,
             category_id: categoryId,
             icon,
-            embedding_model_id: embeddingModelId,
             ...scopeFields,
           });
           onSaved(updated);
-          // 换了向量模型且库内已有文档：不重建的话新旧向量不在同一空间，
-          // 检索会失效（同维度换模型时还是静默失效）。停在这里让用户决定 ——
-          // 既不替他做主「偷偷重建」，也不默默关掉弹窗让他以为没事。
-          if (updated.needs_reindex) {
-            setReindexPrompt({
-              kbId: updated.id,
-              running: false,
-              done: false,
-              skippedMedia: 0,
-              error: null,
-            });
-            return;
-          }
         } else {
           const payload: KnowledgeBaseCreate = {
             name: trimmedName,
             description: trimmedDesc,
             category_id: categoryId,
             ...(icon ? { icon } : {}),
-            ...(embeddingModelId ? { embedding_model_id: embeddingModelId } : {}),
             ...scopeFields,
           };
           await createKnowledgeBase(payload);
@@ -398,71 +308,12 @@ function KbFormDialog({
           <DialogTitle>{isEdit ? "编辑知识库" : "创建知识库"}</DialogTitle>
           {isEdit ? (
             <DialogDescription>
-              修改名称、描述、分类、图标和向量模型。换向量模型后需要重建索引，否则已有文档的检索会失效。
+              修改知识库的名称、描述、分类和图标。
             </DialogDescription>
           ) : (
             <DialogDescription className="sr-only">创建知识库</DialogDescription>
           )}
         </DialogHeader>
-
-        {reindexPrompt && (
-          <div className="space-y-2 rounded-xl border border-amber-300/70 bg-amber-50/70 p-3 text-xs leading-relaxed text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
-            <p className="text-sm font-medium">
-              {reindexPrompt.done ? "已开始重建索引" : "向量模型已切换，需要重建索引"}
-            </p>
-            {reindexPrompt.done ? (
-              <p>
-                已受理，正在后台重新向量化，可到知识库详情页查看进度。
-                {reindexPrompt.skippedMedia > 0
-                  ? ` 有 ${reindexPrompt.skippedMedia} 个音视频文件未纳入：音视频资料需重新上传或等待二期支持。`
-                  : ""}
-              </p>
-            ) : (
-              <>
-                <p>
-                  不重建的话，已有文档的向量与新模型不在同一空间，
-                  <span className="font-medium">检索会失效</span>
-                  （同类模型之间切换时甚至不会报错）。
-                </p>
-                <p>
-                  重建按<span className="font-medium">整库一次性</span>执行，
-                  期间该知识库的检索结果不完整，完成后自动恢复。
-                </p>
-                <p>音视频资料需重新上传或等待二期支持 —— 本次重建不包含它们。</p>
-              </>
-            )}
-            {reindexPrompt.error && (
-              <p className="text-red-600 dark:text-red-400">{reindexPrompt.error}</p>
-            )}
-            <div className="flex gap-2 pt-1">
-              {reindexPrompt.done ? (
-                <Button type="button" size="sm" onClick={() => onOpenChange(false)}>
-                  完成
-                </Button>
-              ) : (
-                <>
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={reindexPrompt.running}
-                    onClick={handleReindex}
-                  >
-                    {reindexPrompt.running ? "正在受理…" : "立即重建"}
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    disabled={reindexPrompt.running}
-                    onClick={() => onOpenChange(false)}
-                  >
-                    稍后
-                  </Button>
-                </>
-              )}
-            </div>
-          </div>
-        )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-1.5">
@@ -610,60 +461,6 @@ function KbFormDialog({
               }}
             />
           )}
-
-          <div className="space-y-1.5">
-            <Label htmlFor="kb-embedding">
-              向量模型 <span className="text-red-500 dark:text-red-400">*</span>
-              {isEdit && (
-                <span className="ml-1.5 text-[11px] font-normal text-slate-400 dark:text-stone-500">
-                  建库后不可修改
-                </span>
-              )}
-            </Label>
-            <Select
-              // 编辑时只读回显：库已入库的向量是按建库时选的模型算的，
-              // 换模型等于把新旧向量放进两个空间（检索静默失效），
-              // 所以这里不给改 —— 真要换得走「重建索引」那条明确的路径。
-              disabled={isEdit}
-              value={embeddingModelId === null ? undefined : String(embeddingModelId)}
-              onValueChange={(v) => {
-                // Radix 偶发回调空值，Number("") 会把状态打成 0 ——
-                // 0 是 falsy，会让「选中的模型」在保存时整个丢失、下拉显示空白
-                if (!v) return;
-                setEmbeddingModelId(Number(v));
-              }}
-            >
-              <SelectTrigger id="kb-embedding" className="h-10 w-full text-sm">
-                <SelectValue placeholder="请选择向量模型" />
-              </SelectTrigger>
-              <SelectContent>
-                {embeddingModels.length === 0 && (
-                  <p className="px-2 py-1.5 text-xs text-slate-400 dark:text-stone-500">
-                    暂无可用的向量模型，请先在模型中心配置
-                  </p>
-                )}
-                {embeddingModels.map((model) => (
-                  <SelectItem key={model.id} value={String(model.id)}>
-                    <span className="flex flex-wrap items-baseline gap-x-2">
-                      <span>
-                        {model.name}（{model.model_name}）
-                      </span>
-                      {/* 平台级向量模型不是本组织配的：标出来用户才知道它的
-                          密钥归平台管，自己改不了（详见模型中心） */}
-                      {model.scope === "platform" && (
-                        <span
-                          title="平台级：全平台所有组织共用，只有平台超级管理员能修改"
-                          className="rounded-full bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-700 dark:bg-amber-500/15 dark:text-amber-300"
-                        >
-                          平台共享
-                        </span>
-                      )}
-                    </span>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
 
           {error && <p className="text-xs text-red-500 dark:text-red-400">{error}</p>}
 

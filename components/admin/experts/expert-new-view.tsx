@@ -6,14 +6,14 @@ import { AlertCircle, ArrowLeft, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { ApiError, createExpert } from "@/lib/api";
+import { EXPERT_CATEGORY_OPTIONS, ApiError, createExpert } from "@/lib/school-market-admin";
 import {
   MODEL_ERROR_NOTE_CLASS,
   MODEL_INPUT_CLASS,
   MODEL_PRIMARY_BUTTON_CLASS,
   Panel,
 } from "@/components/admin/models/model-ui";
-import type { ExpertRecord } from "@/types/expert";
+import type { ExpertRecord } from "@/lib/school-market-admin";
 
 const FIELD_INPUT_CLASS = cn(
   MODEL_INPUT_CLASS,
@@ -29,6 +29,7 @@ export function ExpertNewView({
   onCreated: (expert: ExpertRecord) => void;
 }) {
   const [name, setName] = useState("");
+  const [category, setCategory] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -41,7 +42,7 @@ export function ExpertNewView({
     setSaving(true);
     setError("");
     try {
-      onCreated(await createExpert(clean));
+      onCreated(await createExpert(clean, category));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "创建失败，请稍后重试");
     } finally {
@@ -82,7 +83,7 @@ export function ExpertNewView({
             专家基础信息
           </h2>
           <p className="mt-1 text-[12px] text-[#556861] dark:text-stone-400">
-            填写专家名称后进入配置，设置说明、指令并引用技能与知识库。名称在本校唯一。
+            填写专家名称后进入配置，设置分类、说明、指令并引用技能与知识库。名称在本校唯一。
           </p>
           <label className="mt-4 flex flex-col gap-1.5">
             <span className="text-[12px] text-[#7A8B84] dark:text-stone-400">
@@ -100,6 +101,30 @@ export function ExpertNewView({
               placeholder="尚未填写名称"
               className={FIELD_INPUT_CLASS}
             />
+          </label>
+          <label className="mt-4 flex flex-col gap-1.5">
+            <span className="text-[12px] text-[#7A8B84] dark:text-stone-400">
+              分类（选填）
+            </span>
+            <Input
+              list="expert-new-category-options"
+              value={category}
+              maxLength={40}
+              onChange={(event) => {
+                setCategory(event.target.value);
+                setError("");
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") void handleCreate();
+              }}
+              placeholder="如：人才培养、课堂教学、质量管理"
+              className={FIELD_INPUT_CLASS}
+            />
+            <datalist id="expert-new-category-options">
+              {EXPERT_CATEGORY_OPTIONS.map((option) => (
+                <option key={option} value={option} />
+              ))}
+            </datalist>
           </label>
           <div className="mt-4">
             <Button

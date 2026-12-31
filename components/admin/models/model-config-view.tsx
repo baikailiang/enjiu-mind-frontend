@@ -32,7 +32,7 @@ import {
   Panel,
 } from "@/components/admin/models/model-ui";
 import { ModelTestPanel } from "@/components/admin/models/model-test-panel";
-import { useAdminLeafTitle } from "@/components/layout/admin-breadcrumb";
+import { useAdminBreadcrumbTitle } from "@/components/layout/admin-breadcrumb";
 
 /** 本地模型的用途：学校自建的模型可以是任意一类，不限于向量模型 */
 const MODEL_TYPE_OPTIONS: { value: ModelType; label: string }[] = [
@@ -101,7 +101,7 @@ export function ModelConfigView({
   const isNew = !modelId;
   const canSave = isNew ? canCreate : canUpdate;
 
-  useAdminLeafTitle(isNew ? "新增本地模型" : "本地模型配置");
+  useAdminBreadcrumbTitle(isNew ? ["新增本地模型"] : ["本地模型配置", detail?.name]);
 
   const loadDetail = useCallback(async () => {
     if (!modelId) {

@@ -8,7 +8,6 @@ import {
   ChevronRight,
   FileText,
   Loader2,
-  Network,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ApiError, listImportTasks } from "@/lib/api";
@@ -18,7 +17,6 @@ import {
   isImportTaskRunning,
   type ImportTask,
   type ImportTaskStage,
-  type KgResultSummary,
 } from "@/types/knowledge";
 
 const PAGE_SIZE = 10;
@@ -81,38 +79,6 @@ export const STAGE_LABELS: Record<ImportTaskStage, string> = {
   success: "已完成",
   failed: "导入失败",
 };
-
-/**
- * 知识图谱状态小标识：只在任务结束时跟在「已完成」旁边显示。
- * - built：图谱已构建（悬停可看节点/关系数）
- * - failed：图谱构建失败（悬停看原因）；导入本身仍是成功的，用中性色而非红色
- * - disabled：服务端关闭了图谱构建，只在悬停详情里说明，不占行内空间
- */
-function KgTag({ kg }: { kg: KgResultSummary }) {
-  if (kg.status === "built") {
-    return (
-      <span
-        className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"
-        title={`知识图谱已构建：${kg.node_count ?? 0} 个实体、${kg.edge_count ?? 0} 条关系`}
-      >
-        <Network className="h-3 w-3" aria-hidden />
-        图谱
-      </span>
-    );
-  }
-  if (kg.status === "failed") {
-    return (
-      <span
-        className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-700 dark:bg-amber-500/15 dark:text-amber-300"
-        title={kg.error ?? "知识图谱构建失败"}
-      >
-        <Network className="h-3 w-3" aria-hidden />
-        图谱失败
-      </span>
-    );
-  }
-  return null;
-}
 
 /**
  * 服务端错误信息 -> 用户友好的原因摘要 + 建议动作。
@@ -267,26 +233,10 @@ function StatusCell({ task }: { task: ImportTask }) {
     );
   }
   if (task.status === "success") {
-    const kg = task.result?.kg;
-    // 解析成功 ≠ 内容进了向量库：没进的时候要标出来，别让用户以为「完全成功」
-    // （旧任务的 result 里没有 indexed 字段，只有明确为 false 才提示）
-    if (task.result?.indexed === false) {
-      return (
-        <span
-          className="flex items-center gap-1.5 text-sm text-amber-700 dark:text-amber-300"
-          title={task.result.warning ?? "未向量化：正文没有写进向量库，检索时不会命中"}
-        >
-          <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-500 dark:text-amber-400" aria-hidden />
-          已完成 · 未向量化
-          {kg && <KgTag kg={kg} />}
-        </span>
-      );
-    }
     return (
       <span className="flex items-center gap-1.5 text-sm text-slate-700 dark:text-stone-200">
         <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />
         已完成
-        {kg && <KgTag kg={kg} />}
       </span>
     );
   }

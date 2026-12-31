@@ -153,7 +153,7 @@ export function kbGrantChip(
  *
  * 界面按「先看规模 → 再找目标 → 再操作」排成四层：
  * 指标条 → 工具栏 → 表格 → 批量操作条（仅勾选后出现）。
- * 复杂信息（所属组织、知识库授权、最近操作）进右侧详情抽屉，不塞进表格行。
+ * 复杂信息（所属组织、知识库授权）进右侧详情抽屉，不塞进表格行。
  *
  * 两个刻意的取舍：
  * - **改归属不做列内下拉**，收进「⋯」菜单 + 二次确认。改归属会连带清掉旧组织的
@@ -786,30 +786,6 @@ export function UserManagement() {
                     </div>
                   )}
                 </SheetSection>
-
-                <SheetSection title="最近操作">
-                  {access.recent_audit.length === 0 ? (
-                    <p className="text-[12.5px] text-slate-500 dark:text-stone-400">
-                      还没有操作记录。
-                    </p>
-                  ) : (
-                    <ul className="flex flex-col gap-2 text-[12.5px] text-slate-600 dark:text-stone-300">
-                      {access.recent_audit.map((a) => (
-                        <li key={a.id} className="flex items-start gap-2">
-                          <span className="mt-1.5 shrink-0">
-                            <StatusDot on={a.action === "create_user"} />
-                          </span>
-                          <span className="min-w-0">
-                            <span className="text-slate-500 dark:text-stone-400">
-                              {a.created_at ? a.created_at.replace("T", " ").slice(5, 16) : "—"}
-                            </span>{" "}
-                            {describeAuditAction(a.action)}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </SheetSection>
               </>
             ) : null}
           </div>
@@ -960,15 +936,4 @@ export function UserManagement() {
 
     </div>
   );
-}
-
-/** 审计动作 → 人话。抽屉里的「最近操作」用它 */
-function describeAuditAction(action: string): string {
-  const map: Record<string, string> = {
-    create_user: "被创建",
-    update_user: "被修改",
-    grant: "被授权",
-    revoke: "被撤销授权",
-  };
-  return map[action] ?? action;
 }

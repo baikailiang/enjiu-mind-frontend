@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { School } from "lucide-react";
+import { LogOut, School } from "lucide-react";
 
 import { ADMIN_NAV, findAdminNavItem } from "@/lib/admin-nav";
+import { clearAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 
 /**
@@ -14,7 +15,7 @@ import { cn } from "@/lib/utils";
  * - 224px 固定宽、深绿底 `#122E29`；
  * - 26px 品牌方块 + 两行品牌字（教育 OS / 学校管理端）；
  * - 8 项平铺、40px 行高、项间距 13px、7px 圆角、active 为 `#2C6B56` 实底；
- * - 底部一条细分割线 +「‹ 退出管理端」。
+ * - 底部一条细分割线 +「‹ 退出」。
  *
  * 窄屏下复用同一块侧栏做抽屉：由 `AdminShell` 控制 `mobileOpen`。
  */
@@ -40,19 +41,18 @@ export function AdminSidebar({
           : "-left-[224px] pointer-events-none lg:pointer-events-auto",
       )}
     >
-      {/* 品牌区：对应原型 .adm-brand / .adm-brand-mark / .adm-brand-text */}
-      <div className="flex items-center gap-[10px] px-1 pb-1">
-        <span className="grid h-[26px] w-[26px] shrink-0 place-items-center rounded-[7px] bg-[#2C6B56]">
-          <School className="h-[15px] w-[15px]" aria-hidden />
+      {/* 品牌区 */}
+      <div className="flex items-center gap-3 px-1 pb-1">
+        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[9px] bg-[#2C6B56] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]">
+          <School className="h-4 w-4" aria-hidden />
         </span>
-        <span className="flex min-w-0 flex-col gap-0.5">
-          <b className="text-[15px] font-bold leading-[18px] tracking-[0.2px]">教育 OS</b>
-          <small className="text-[10px] leading-3 text-[#9AB4AA]">学校管理端</small>
+        <span className="min-w-0 font-sans">
+          <b className="block truncate text-[17px] font-semibold leading-[22px] tracking-[0.02em] text-white">教育 OS</b>
         </span>
       </div>
 
       {/* 8 项平铺，没有分组标题、没有折叠二级 —— 与原型 MENU 一致 */}
-      <nav className="flex flex-col gap-[13px]" aria-label="学校管理端导航">
+      <nav className="flex flex-col gap-[13px] font-sans" aria-label="学校管理端导航">
         {ADMIN_NAV.map((item) => {
           const Icon = item.icon;
           const active =
@@ -66,9 +66,9 @@ export function AdminSidebar({
               onClick={() => onClose?.()}
               aria-current={active ? "page" : undefined}
               className={cn(
-                "flex min-h-[40px] items-center gap-[9px] rounded-[7px] px-[11px] py-[8px] text-[14px] leading-[1.35] transition-colors",
+                "flex min-h-[40px] items-center gap-[9px] rounded-[7px] px-[11px] py-[8px] text-[14px] font-normal leading-[20px] tracking-[0.015em] transition-colors",
                 active
-                  ? "bg-[#2C6B56] font-semibold text-white"
+                  ? "bg-[#2C6B56] font-medium text-white"
                   : "text-[#D5E2DD] hover:bg-[#1B3A34] hover:text-white",
               )}
             >
@@ -79,17 +79,21 @@ export function AdminSidebar({
         })}
       </nav>
 
-      {/* 底部：对应原型 .adm-side-foot */}
-      <div className="mt-auto border-t border-white/[0.12] pt-[14px]">
+      {/* 底部：退出登录 */}
+      <div className="mt-auto border-t border-white/[0.12] pt-3">
         <button
           type="button"
           onClick={() => {
             onClose?.();
-            router.push("/dashboard");
+            clearAuth();
+            router.replace("/login");
           }}
-          className="rounded px-1 py-[3px] text-left text-[12px] text-[#BFD1CA] transition-colors hover:text-white"
+          className="group flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] font-medium text-[#D5E2DD] transition-colors hover:bg-white/[0.08] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/25"
         >
-          ‹ 退出管理端
+          <span className="grid h-6 w-6 shrink-0 place-items-center rounded-md bg-white/[0.06] text-[#9AB4AA] transition-colors group-hover:bg-white/[0.12] group-hover:text-white">
+            <LogOut className="h-3.5 w-3.5" aria-hidden />
+          </span>
+          <span>退出</span>
         </button>
       </div>
     </aside>

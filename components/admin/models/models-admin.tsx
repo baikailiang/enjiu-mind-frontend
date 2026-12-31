@@ -4,8 +4,9 @@ import { useEffect, useState } from "react";
 import { Cpu } from "lucide-react";
 
 import { cachedOrgContext, loadOrgContext, type OrgContext } from "@/lib/org-context";
+import { useAdminView } from "@/lib/admin-view-state";
 import { cn } from "@/lib/utils";
-import { Panel, MODEL_SKELETON_CLASS } from "@/components/admin/models/model-ui";
+import { AdminLoading, Panel } from "@/components/admin/models/model-ui";
 import { ModelListView } from "@/components/admin/models/model-list-view";
 import { ModelDetailView } from "@/components/admin/models/model-detail-view";
 import { ModelConfigView } from "@/components/admin/models/model-config-view";
@@ -24,10 +25,32 @@ type View =
  * 原型 A02 是同一个导航项下的页内层级，不额外占侧栏入口；列表状态在本组件里，
  * 从详情返回时不会重新拉一遍目录（数据变更时通过 refreshToken 显式刷新）。
  */
+function parseView(params: URLSearchParams): View {
+  const name = params.get("view");
+  const idNum = Number(params.get("id"));
+  const id = Number.isSafeInteger(idNum) && idNum > 0 ? idNum : undefined;
+  if (name === "detail" && id) return { name: "detail", id };
+  if (name === "config") return id ? { name: "config", id } : { name: "config" };
+  if (name === "access" && id) {
+    const from = params.get("from");
+    if (from === "detail" || from === "config" || from === "list") return { name: "access", id, from };
+  }
+  return { name: "list" };
+}
+
+function serializeView(view: View): Record<string, string | undefined> {
+  if (view.name === "list") return {};
+  return {
+    view: view.name,
+    id: view.id === undefined ? undefined : String(view.id),
+    from: view.name === "access" ? view.from : undefined,
+  };
+}
+
 export function ModelsAdmin() {
   const [orgCtx, setOrgCtx] = useState<OrgContext | null>(() => cachedOrgContext());
   const [ctxReady, setCtxReady] = useState(() => cachedOrgContext() !== null);
-  const [view, setView] = useState<View>({ name: "list" });
+  const [view, setView] = useAdminView<View>({ name: "list" }, parseView, serializeView);
   const [refreshToken, setRefreshToken] = useState(0);
 
   useEffect(() => {
@@ -54,10 +77,9 @@ export function ModelsAdmin() {
 
   if (!ctxReady) {
     return (
-      <div className="flex flex-col gap-4">
-        <div className={cn("skeleton-block h-9 w-44 rounded-lg", MODEL_SKELETON_CLASS)} />
-        <div className={cn("skeleton-block h-64 rounded-xl", MODEL_SKELETON_CLASS)} />
-      </div>
+      <Panel>
+        <AdminLoading label="正在加载模型…" className="min-h-[320px]" />
+      </Panel>
     );
   }
 

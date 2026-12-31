@@ -6,15 +6,17 @@ import { AlertCircle, Plus, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { useAdminLeafTitle } from "@/components/layout/admin-breadcrumb";
-import { ApiError, listConnectors } from "@/lib/api";
+import { useAdminBreadcrumbTitle } from "@/components/layout/admin-breadcrumb";
+import { useAdminView } from "@/lib/admin-view-state";
+import { ApiError, listConnectors, uploadSchoolMarketItem } from "@/lib/school-market-admin";
+import { EnterpriseUploadAction, EnterpriseUploadStatus } from "@/components/admin/enterprise-upload-action";
 import {
   Chip,
   MODEL_ERROR_NOTE_CLASS,
   MODEL_INPUT_CLASS,
   MODEL_LINK_CLASS,
   MODEL_PRIMARY_BUTTON_CLASS,
-  MODEL_SKELETON_CLASS,
+  AdminLoading,
   Panel,
   tableClass,
   tdClass,
@@ -23,35 +25,60 @@ import {
 } from "@/components/admin/models/model-ui";
 import { ConnectorFormView } from "@/components/admin/connectors/connector-form-view";
 import { ConnectorAuthView } from "@/components/admin/connectors/connector-auth-view";
-import type { ConnectorRecord } from "@/types/connector";
+import type { ConnectorRecord } from "@/lib/school-market-admin";
 
 /**
  * A03-01 连接器列表。数据来自 /connectors。
  */
 type View =
   | { name: "list" }
-  | { name: "form"; connectorId?: number }
-  | { name: "auth"; connectorId: number };
+  | { name: "form"; connectorId?: string; title?: string }
+  | { name: "auth"; connectorId: string; title?: string };
 
-const TYPE_LABEL: Record<string, string> = { readonly: "只读接口" };
+const TYPE_LABEL: Record<string, string> = { readonly: "只读接口", mcp: "MCP 连接器" };
+
+function parseView(params: URLSearchParams): View {
+  const name = params.get("view");
+  const connectorId = params.get("connectorId") ?? "";
+  const title = params.get("title") ?? "";
+  if (name === "form") {
+    return connectorId
+      ? { name: "form", connectorId, ...(title ? { title } : {}) }
+      : { name: "form" };
+  }
+  if (name === "auth" && connectorId) {
+    return { name: "auth", connectorId, ...(title ? { title } : {}) };
+  }
+  return { name: "list" };
+}
+
+function serializeView(view: View): Record<string, string | undefined> {
+  if (view.name === "list") return {};
+  return {
+    view: view.name,
+    connectorId: view.connectorId,
+    title: "title" in view ? view.title : undefined,
+  };
+}
 
 export function ConnectorListView() {
-  const [view, setView] = useState<View>({ name: "list" });
+  const [view, setView] = useAdminView<View>({ name: "list" }, parseView, serializeView);
   const [rows, setRows] = useState<ConnectorRecord[]>([]);
   const [keyword, setKeyword] = useState("");
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [uploadingId, setUploadingId] = useState<string | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
 
-  useAdminLeafTitle(
+  useAdminBreadcrumbTitle(
     view.name === "auth"
-      ? "连接器授权"
+      ? ["连接器授权", view.title]
       : view.name === "form"
         ? view.connectorId
-          ? "接入配置"
-          : "登记只读接口"
-        : "连接器列表",
+          ? ["接入配置", view.title]
+          : ["登记只读接口"]
+        : ["连接器列表"],
   );
 
   const load = useCallback(async () => {
@@ -72,6 +99,22 @@ export function ConnectorListView() {
 
   const refresh = () => setRefreshToken((token) => token + 1);
 
+  async function uploadEnterprise(connector: ConnectorRecord) {
+    if (uploadingId) return;
+    setUploadingId(connector.id);
+    setError("");
+    try {
+      const state = await uploadSchoolMarketItem(connector.id);
+      setRows((current) =>
+        current.map((item) => (item.id === connector.id ? { ...item, ...state } : item)),
+      );
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "上传广场失败，请稍后重试");
+    } finally {
+      setUploadingId(null);
+    }
+  }
+
   if (view.name === "form") {
     return (
       <ConnectorFormView
@@ -81,9 +124,9 @@ export function ConnectorListView() {
           refresh();
           setView({ name: "list" });
         }}
-        onCreated={(id) => {
+        onCreated={(id, title) => {
           refresh();
-          setView({ name: "form", connectorId: id });
+          setView({ name: "form", connectorId: id, ...(title ? { title } : {}) });
         }}
       />
     );
@@ -163,14 +206,7 @@ export function ConnectorListView() {
 
       <Panel>
         {loading && rows.length === 0 ? (
-          <div className="space-y-2 px-4 py-4">
-            {[0, 1].map((index) => (
-              <div
-                key={index}
-                className={cn("skeleton-block h-11 rounded-lg", MODEL_SKELETON_CLASS)}
-              />
-            ))}
-          </div>
+          <AdminLoading label="正在加载连接器…" className="min-h-[200px]" />
         ) : rows.length === 0 ? (
           <div className="flex min-h-[200px] flex-col items-center justify-center gap-2 px-6 py-10 text-center">
             <p className="text-[14px] font-semibold text-[#172A24] dark:text-stone-100">
@@ -207,6 +243,7 @@ export function ConnectorListView() {
                   <th className={thClass}>接入状态</th>
                   <th className={thClass}>启用状态</th>
                   <th className={thClass}>开放角色</th>
+                  <th className={thClass}>广场状态</th>
                   <th className={thClass}>操作</th>
                 </tr>
               </thead>
@@ -216,7 +253,7 @@ export function ConnectorListView() {
                     <td className={tdClass}>
                       <button
                         type="button"
-                        onClick={() => setView({ name: "form", connectorId: row.id })}
+                        onClick={() => setView({ name: "form", connectorId: row.id, title: row.name })}
                         className={cn(
                           "max-w-[320px] truncate text-left text-[13.5px] font-medium",
                           MODEL_LINK_CLASS,
@@ -249,11 +286,14 @@ export function ConnectorListView() {
                       {row.roles.length > 0 ? row.roles.join("、") : "—"}
                     </td>
                     <td className={cn(tdClass, "whitespace-nowrap")}>
+                      <EnterpriseUploadStatus enterprise={row} version={row.version} />
+                    </td>
+                    <td className={cn(tdClass, "whitespace-nowrap")}>
                       <span className="inline-flex items-center gap-3">
                         <button
                           type="button"
                           onClick={() =>
-                            setView({ name: "form", connectorId: row.id })
+                            setView({ name: "form", connectorId: row.id, title: row.name })
                           }
                           className={cn("text-[13px] font-medium", MODEL_LINK_CLASS)}
                         >
@@ -262,12 +302,20 @@ export function ConnectorListView() {
                         <button
                           type="button"
                           onClick={() =>
-                            setView({ name: "auth", connectorId: row.id })
+                            setView({ name: "auth", connectorId: row.id, title: row.name })
                           }
                           className={cn("text-[13px] font-medium", MODEL_LINK_CLASS)}
                         >
                           编辑开放范围
                         </button>
+                        <EnterpriseUploadAction
+                          enterprise={row}
+                          version={row.version}
+                          canUpload={row.enabled && !row.pending}
+                          busy={uploadingId === row.id}
+                          hideWhenUploaded
+                          onUpload={() => void uploadEnterprise(row)}
+                        />
                       </span>
                     </td>
                   </tr>

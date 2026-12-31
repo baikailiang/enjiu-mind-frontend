@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, ArrowLeft, Loader2 } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { SchoolRoleMembers } from "@/components/admin/school-role-members";
 import { cachedOrgContext } from "@/lib/org-context";
 import { ConfirmDialog } from "@/components/settings/confirm-dialog";
 import {
@@ -13,13 +13,11 @@ import {
   getSkillRoleGrants,
   grantSkillRole,
   revokeSkillRole,
-  setAdminSkillStatus,
-} from "@/lib/api";
+} from "@/lib/school-market-admin";
 import {
   Chip,
   MODEL_ERROR_NOTE_CLASS,
   MODEL_LINK_CLASS,
-  MODEL_PRIMARY_BUTTON_CLASS,
   MODEL_SKELETON_CLASS,
   Panel,
   tableClass,
@@ -27,26 +25,27 @@ import {
   thClass,
   trClass,
 } from "@/components/admin/models/model-ui";
-import type { SkillAdminRecord, SkillRoleGrantEntry } from "@/types/skill-admin";
+import type { SkillAdminRecord } from "@/lib/school-market-admin";
+import type { SkillRoleGrantEntry } from "@/types/skill-admin";
 
-/** A05-05 编辑开放范围：技能启停 + 角色使用授权。 */
+/** A05-05 编辑开放范围：角色使用授权与角色成员管理。 */
 export function SkillAuthView({
   skillId,
   title,
   onBack,
+  backLabel = "返回技能列表",
 }: {
-  skillId: number;
+  skillId: string;
   title: string;
   onBack: () => void;
+  backLabel?: string;
 }) {
   const orgName = cachedOrgContext()?.tenant_name || "本校";
   const [skill, setSkill] = useState<SkillAdminRecord | null>(null);
   const [grants, setGrants] = useState<SkillRoleGrantEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
   const [roleBusy, setRoleBusy] = useState<string | null>(null);
-  const [confirmStop, setConfirmStop] = useState(false);
   const [revokeTarget, setRevokeTarget] = useState<SkillRoleGrantEntry | null>(null);
 
   const load = useCallback(async () => {
@@ -69,19 +68,6 @@ export function SkillAuthView({
   useEffect(() => {
     void load();
   }, [load]);
-
-  async function toggle(enabled: boolean) {
-    setBusy(true);
-    setError("");
-    try {
-      setSkill(await setAdminSkillStatus(skillId, enabled));
-      setConfirmStop(false);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "启停失败，请稍后重试");
-    } finally {
-      setBusy(false);
-    }
-  }
 
   async function handleGrant(entry: SkillRoleGrantEntry) {
     setRoleBusy(entry.ref);
@@ -130,7 +116,7 @@ export function SkillAuthView({
           className="inline-flex w-fit items-center gap-1 text-[12px] text-[#17654E] hover:underline dark:text-[#BFD1CA]"
         >
           <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
-          返回技能详情
+          {backLabel}
         </button>
         <Panel>
           <div
@@ -157,7 +143,7 @@ export function SkillAuthView({
         className="inline-flex w-fit items-center gap-1 text-[12px] text-[#17654E] hover:underline dark:text-[#BFD1CA]"
       >
         <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
-        返回技能详情
+        {backLabel}
       </button>
 
       <div>
@@ -165,7 +151,7 @@ export function SkillAuthView({
           {title}
         </h1>
         <p className="mt-0.5 text-[12px] text-[#7A8B84] dark:text-stone-400">
-          本校技能 · 当前版本 v{skill.version.replace(/^v/i, "")}
+          本校技能 · {skill.version ? `当前版本 v${skill.version.replace(/^v/i, "")}` : "未发布"}
         </p>
       </div>
 
@@ -182,52 +168,8 @@ export function SkillAuthView({
       ) : null}
 
       <Panel>
-        <div className="px-5 pb-[18px] pt-1">
-          <section className="border-b border-[#EAEFEC] py-4 dark:border-white/10">
-            <h2 className="mb-2.5 text-[14px] font-bold text-[#172A24] dark:text-stone-100">
-              技能启停
-            </h2>
-            <div className="flex flex-wrap items-center gap-3">
-              {enabled ? (
-                <Button
-                  type="button"
-                  className="h-[34px] rounded-[17px] bg-[#92382F] px-4 text-[13px] text-white hover:bg-[#7E2E26] disabled:opacity-60 dark:bg-[#92382F] dark:hover:bg-[#7E2E26]"
-                  disabled={busy}
-                  onClick={() => setConfirmStop(true)}
-                >
-                  {busy ? (
-                    <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden />
-                  ) : null}
-                  停用技能
-                </Button>
-              ) : (
-                <Button
-                  type="button"
-                  className={cn(
-                    MODEL_PRIMARY_BUTTON_CLASS,
-                    "h-[34px] rounded-[17px] px-4 text-[13px]",
-                  )}
-                  disabled={busy}
-                  onClick={() => void toggle(true)}
-                >
-                  启用技能
-                </Button>
-              )}
-              <span className="text-[12px] text-[#7A8B84] dark:text-stone-400">
-                技能状态
-              </span>
-              {enabled ? (
-                <Chip tone="green">已启用</Chip>
-              ) : (
-                <Chip tone="gray">已停用</Chip>
-              )}
-            </div>
-            <p className="mt-2 text-[11px] text-[#7A8B84] dark:text-stone-400">
-              启用状态下，仅已授权角色可在本校使用此技能。
-            </p>
-          </section>
-
-          <section className="pt-4">
+        <div className="p-[18px]">
+          <section>
             <h2 className="text-[14px] font-bold text-[#172A24] dark:text-stone-100">
               角色使用授权
             </h2>
@@ -313,17 +255,7 @@ export function SkillAuthView({
         </div>
       </Panel>
 
-      <ConfirmDialog
-        open={confirmStop}
-        onOpenChange={setConfirmStop}
-        title={`停用「${skill.name}」？`}
-        description="停用后，本校所有角色的下一次调用都会被拒绝。已保存的角色授权与版本记录会保留。"
-        confirmText="停用技能"
-        destructive
-        busy={busy}
-        variant="admin"
-        onConfirm={() => void toggle(false)}
-      />
+      <SchoolRoleMembers onChanged={load} />
 
       <ConfirmDialog
         open={revokeTarget !== null}

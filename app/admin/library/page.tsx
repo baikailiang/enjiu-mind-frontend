@@ -1,5 +1,5 @@
-import KnowledgePage from "@/app/(dashboard)/knowledge/page";
+import { OrgLibrary } from "@/components/admin/library/library-admin";
 
 export default function AdminLibraryPage() {
-  return <KnowledgePage />;
+  return <OrgLibrary />;
 }

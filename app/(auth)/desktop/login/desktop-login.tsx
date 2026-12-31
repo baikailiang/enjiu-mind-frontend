@@ -1,12 +1,43 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { Button } from "@/components/ui/button";
+import { Check, Loader2 } from "lucide-react";
+import {
+  LOGIN_FIELD,
+  LOGIN_PRIMARY_BUTTON,
+  LOGIN_PRIMARY_BUTTON_IDLE,
+  LoginBrand,
+  LoginButton,
+  LoginCard,
+  LoginError,
+  LoginPanel,
+  LoginPasswordInput,
+  LoginQr,
+  LoginSso,
+  LoginTabs,
+  type LoginTabKey,
+} from "@/components/auth/login-panel";
 import { apiUrl, login } from "@/lib/api";
 import { getToken } from "@/lib/auth";
+import { APP_NAME } from "@/lib/brand";
+import { cn } from "@/lib/utils";
 
 const callback = "steplume://auth/callback";
 const randomValue = /^[A-Za-z0-9_-]{43}$/;
+
+function openDesktopApp(target: string) {
+  try {
+    const link = document.createElement("a");
+    link.href = target;
+    link.rel = "noreferrer";
+    link.style.display = "none";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  } catch {
+    // 自动唤起被浏览器拦截时，保留页面按钮手动触发
+  }
+}
 
 export function DesktopLogin() {
   const [request, setRequest] = useState("");
@@ -15,6 +46,9 @@ export function DesktopLogin() {
   const [href, setHref] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [tab, setTab] = useState<LoginTabKey>("account");
 
   useEffect(() => {
     const signedRequest = new URLSearchParams(window.location.search).get("request") ?? "";
@@ -62,8 +96,10 @@ export function DesktopLogin() {
     if (!response.ok) throw Error("暂时无法确认桌面登录，请重试。");
     const result = await response.json();
     if (!randomValue.test(result?.code) || !randomValue.test(result?.state)) throw Error("登录返回结果无效，请重新发起。");
-    setHref(callback + "?" + new URLSearchParams({ code: result.code, state: result.state }));
+    const target = callback + "?" + new URLSearchParams({ code: result.code, state: result.state });
+    setHref(target);
     window.history.replaceState(null, "", window.location.pathname);
+    openDesktopApp(target);
   }
 
   async function run(action: () => Promise<void>) {
@@ -81,39 +117,131 @@ export function DesktopLogin() {
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
     void run(async () => {
-      const result = await login(String(form.get("username") ?? "").trim(), String(form.get("password") ?? ""));
+      const result = await login(username.trim(), password);
       await confirm(result.access_token);
     });
   }
 
-  return <div className="grid min-h-screen place-items-center px-6 py-12">
-    <section className="w-full max-w-md space-y-6 rounded-2xl border bg-background p-8 shadow-lg">
-      <h1 className="text-2xl font-semibold">{href ? "网页登录成功" : "登录 Steplume 桌面端"}</h1>
-      {href ? <>
-        <p className="text-sm text-muted-foreground">点击下方按钮回到工作台。浏览器询问是否打开应用时，请选择打开。</p>
-        <Button asChild className="w-full"><a href={href} rel="noreferrer">打开 Steplume</a></Button>
-      </> : !initialized ? <p role="status">正在检查网页登录状态…</p>
-        : !request ? <p role="alert">找不到有效的桌面端登录请求，请从 Steplume 重新发起。</p>
-          : existing ? <div className="space-y-3">
-            <p>将使用「{existing.username}」登录桌面端。</p>
-            <Button disabled={busy} className="w-full" onClick={() => void run(() => confirm(existing.token))}>
-              {busy ? "正在确认…" : "确认使用此账号"}
-            </Button>
-            <Button variant="outline" disabled={busy} className="w-full" onClick={() => setExisting(undefined)}>使用其他账号</Button>
-          </div> : <form className="space-y-4" onSubmit={submit}>
-            <label className="block space-y-2">账号
-              <input className="block w-full rounded-md border bg-background px-3 py-2" name="username" autoComplete="username"
-                required maxLength={256} disabled={busy} />
-            </label>
-            <label className="block space-y-2">密码
-              <input className="block w-full rounded-md border bg-background px-3 py-2" name="password" type="password"
-                autoComplete="current-password" required disabled={busy} />
-            </label>
-            <Button type="submit" disabled={busy} className="w-full">{busy ? "正在登录…" : "登录并继续"}</Button>
-          </form>}
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-    </section>
-  </div>;
+  function switchTab(next: LoginTabKey) {
+    setTab(next);
+    setError("");
+  }
+
+  const ready = initialized && !!request;
+  const qrTab = tab === "wechat" || tab === "dingtalk";
+
+  return (
+    <div className="flex min-h-screen w-full items-center justify-center px-4 pt-10 pb-[68px]">
+      <LoginCard minHeight={href || ready ? 581 : 0}>
+        <LoginBrand />
+
+        {href ? (
+          /* 设计稿 00-5：绿色圆勾 90 + 登录成功 20px + 200×50 打开按钮 */
+          <div className="mt-[70px] flex flex-col items-center">
+            <div className="grid h-[90px] w-[90px] place-items-center rounded-full bg-[#00BF73]">
+              <Check className="h-11 w-11 text-white" strokeWidth={3.2} aria-hidden="true" />
+            </div>
+            <p className="mt-5 text-[20px] leading-[26px] text-[#333333] dark:text-stone-100">登录成功</p>
+            <a
+              href={href}
+              rel="noreferrer"
+              className={cn(
+                LOGIN_PRIMARY_BUTTON,
+                LOGIN_PRIMARY_BUTTON_IDLE,
+                "mt-[75px] w-[200px] text-[16px] leading-5"
+              )}
+            >
+              打开 {APP_NAME}
+            </a>
+          </div>
+        ) : ready ? (
+          <>
+            <LoginTabs value={tab} onChange={switchTab} />
+
+            {qrTab ? (
+              <LoginPanel>
+                <LoginQr name={tab === "wechat" ? "微信" : "钉钉"} />
+              </LoginPanel>
+            ) : (
+              <LoginPanel>
+                {existing ? (
+                  <div className="flex w-full flex-col">
+                    <p className="text-center text-[14px] leading-5 text-[#333333] dark:text-stone-200">
+                      将使用「<span className="font-medium">{existing.username}</span>」登录桌面端
+                    </p>
+                    <LoginButton
+                      type="button"
+                      busy={busy}
+                      onClick={() => void run(() => confirm(existing.token))}
+                      className="mt-[30px]"
+                    >
+                      {busy ? "正在确认…" : "确认使用此账号"}
+                    </LoginButton>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => { setExisting(undefined); setError(""); }}
+                      className="mt-3 flex h-[50px] w-full items-center justify-center rounded-[10px] border border-[#E3E3E3] bg-white text-[14px] leading-[18px] text-[#333333] transition-colors hover:bg-[#F7F7F7] disabled:opacity-60 dark:border-white/10 dark:bg-transparent dark:text-stone-200 dark:hover:bg-white/[0.06]"
+                    >
+                      使用其他账号
+                    </button>
+                    {error && <LoginError>{error}</LoginError>}
+                  </div>
+                ) : (
+                  <form onSubmit={submit} className="flex w-full flex-col">
+                    <input
+                      className={LOGIN_FIELD}
+                      name="username"
+                      autoComplete="username"
+                      placeholder="请输入登录账号"
+                      value={username}
+                      onChange={(event) => setUsername(event.target.value)}
+                      required
+                      maxLength={256}
+                      disabled={busy}
+                    />
+                    <div className="mt-5">
+                      <LoginPasswordInput
+                        id="desktop-login-password"
+                        value={password}
+                        onChange={setPassword}
+                        disabled={busy}
+                      />
+                    </div>
+                    {error && <LoginError>{error}</LoginError>}
+                    <LoginButton
+                      busy={busy}
+                      disabled={!username.trim() || !password}
+                      className="mt-[30px]"
+                    >
+                      {busy ? "正在登录…" : "登录"}
+                    </LoginButton>
+                  </form>
+                )}
+              </LoginPanel>
+            )}
+
+            <LoginSso />
+          </>
+        ) : (
+          <LoginPanel>
+            {!initialized ? (
+              <p
+                role="status"
+                className="flex items-center justify-center gap-2 text-[14px] leading-5 text-[#999999] dark:text-stone-400"
+              >
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                正在检查网页登录状态…
+              </p>
+            ) : (
+              <p role="alert" className="text-center text-[14px] leading-5 text-[#B44236] dark:text-red-300">
+                找不到有效的桌面端登录请求，请从桌面端重新发起。
+              </p>
+            )}
+          </LoginPanel>
+        )}
+      </LoginCard>
+    </div>
+  );
 }

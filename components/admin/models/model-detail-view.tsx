@@ -28,7 +28,7 @@ import {
   thClass,
   trClass,
 } from "@/components/admin/models/model-ui";
-import { useAdminLeafTitle } from "@/components/layout/admin-breadcrumb";
+import { useAdminBreadcrumbTitle } from "@/components/layout/admin-breadcrumb";
 
 /**
  * A02-02 模型详情。
@@ -57,7 +57,7 @@ export function ModelDetailView({
   const [busy, setBusy] = useState(false);
   const [confirmStop, setConfirmStop] = useState(false);
 
-  useAdminLeafTitle(model ? `${model.name}` : null);
+  useAdminBreadcrumbTitle(["模型详情", model?.name]);
 
   const load = useCallback(async () => {
     setLoading(true);

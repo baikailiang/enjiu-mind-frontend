@@ -11,7 +11,7 @@ import {
   getExpert,
   listExpertKbOptions,
   updateExpert,
-} from "@/lib/api";
+} from "@/lib/school-market-admin";
 import {
   Chip,
   MODEL_ERROR_NOTE_CLASS,
@@ -26,7 +26,8 @@ import {
   thClass,
   trClass,
 } from "@/components/admin/models/model-ui";
-import type { ExpertRecord, ExpertReferenceOption } from "@/types/expert";
+import type { ExpertReferenceOption } from "@/types/expert";
+import type { ExpertRecord } from "@/lib/school-market-admin";
 
 /** A04-02 引用知识库：引用/取消引用一个知识库。 */
 export function ExpertRefKbView({
@@ -34,7 +35,7 @@ export function ExpertRefKbView({
   onBack,
   onSwitchToSkill,
 }: {
-  expertId: number;
+  expertId: string;
   onBack: () => void;
   onSwitchToSkill: () => void;
 }) {
@@ -73,10 +74,9 @@ export function ExpertRefKbView({
     setError("");
     try {
       const updated = await updateExpert(expertId, {
-        update_refs: true,
         skill_pack_id: expert.skill?.id ?? null,
         knowledge_base_id: row.referenced ? null : row.id,
-      });
+      }, expert.revision);
       setExpert(updated);
       setRows((current) =>
         current.map((item) => ({

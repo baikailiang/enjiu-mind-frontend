@@ -527,3 +527,81 @@ select:autofill {
   border-left-color: rgba(127, 176, 224, 0.45);
   color: rgba(203, 213, 225, 0.95);
 }
+
+/* ---- 登录页背景（蓝湖 00-2 ~ 00-5）----
+   纯白底 + 三团柔光 + 白色点阵。三个圆的圆心与直径按设计稿 1920×1080 换算
+   成百分比（暖光 583px @ 31.8%/42.08%，紫光 490px @ 61.51%/31.11%，
+   蓝光 533px @ 55.96%/70.32%），窗口尺寸变化时构图比例不变。 */
+.auth-backdrop {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.auth-blob {
+  position: absolute;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  filter: blur(120px);
+}
+.auth-blob-warm {
+  left: 31.8%;
+  top: 42.08%;
+  width: 30.36vw;
+  height: 30.36vw;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 176, 124, 0.3) 0%,
+    rgba(237, 111, 196, 0.3) 50%,
+    rgba(85, 119, 255, 0.3) 100%
+  );
+}
+.auth-blob-violet {
+  left: 61.51%;
+  top: 31.11%;
+  width: 25.52vw;
+  height: 25.52vw;
+  background: rgba(177, 156, 255, 0.3);
+}
+.auth-blob-blue {
+  left: 55.96%;
+  top: 70.32%;
+  width: 27.76vw;
+  height: 27.76vw;
+  background: rgba(156, 202, 255, 0.66);
+}
+/* 点阵：设计稿是 13×11px 网格上的白点（1px 实心 + 1px 羽化），压在三团光之上，
+   白底处自然不可见。 */
+.auth-dots {
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(
+    circle,
+    rgba(255, 255, 255, 0.55) 0 1.1px,
+    rgba(255, 255, 255, 0) 1.9px
+  );
+  background-size: 13px 11px;
+}
+
+.dark .auth-blob-warm {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 176, 124, 0.1) 0%,
+    rgba(237, 111, 196, 0.12) 50%,
+    rgba(85, 119, 255, 0.16) 100%
+  );
+}
+.dark .auth-blob-violet { background: rgba(139, 127, 255, 0.13); }
+.dark .auth-blob-blue { background: rgba(70, 130, 220, 0.22); }
+.dark .auth-dots {
+  background-image: radial-gradient(
+    circle,
+    rgba(255, 255, 255, 0.07) 0 1.1px,
+    rgba(255, 255, 255, 0) 1.9px
+  );
+}
+
+/* 窄屏上光斑直径会缩到 100px 出头，120px 的模糊会把它们糊没了 */
+@media (max-width: 768px) {
+  .auth-blob { filter: blur(72px); }
+}

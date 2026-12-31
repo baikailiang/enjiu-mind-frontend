@@ -53,22 +53,6 @@ import type {
 } from "@/types/skill-admin";
 import { clearAuth, type AuthUser } from "@/lib/auth";
 import { streamSSE } from "@/lib/sse";
-import type {
-  ExpertEntitlement,
-  ExpertMarketItem,
-  ExpertMarketList,
-  ExpertRecommendation,
-  ExpertReviewList,
-} from "@/types/expert-market";
-import type {
-  SkillMarketConfig,
-  SkillMarketDetail,
-  SkillMarketInstallReportPayload,
-  SkillMarketInstallResult,
-  SkillMarketList,
-  SkillMarketPublishPayload,
-  SkillMarketPublishResult,
-} from "@/types/skill-market";
 
 // 默认走同源转发（见 next.config.mjs 的 rewrites）：浏览器只看到面板自己的域名，
 // 不产生跨域请求，也就不依赖后端 CORS 名单，分享出去的页面在别人机器上也能用。
@@ -117,6 +101,30 @@ interface RequestOptions extends RequestInit {
   auth?: boolean;
   /** true 时返回 Blob（快照这类二进制/文件响应），跳过 JSON 解析 */
   raw?: boolean;
+}
+
+export function schoolMarketRequest<T>(path: string, method = "GET", body?: object): Promise<T> {
+  return request<T>("/school-market" + path, {
+    method,
+    auth: true,
+    ...(body instanceof FormData
+      ? { body }
+      : body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+  });
+}
+
+export function schoolLibraryRequest<T>(path: string, method = "GET", body?: object): Promise<T> {
+  return request<T>("/school-library" + path, {
+    method,
+    auth: true,
+    ...(body instanceof FormData
+      ? { body }
+      : body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+  });
+}
+
+export function schoolAuditRequest<T>(path: string): Promise<T> {
+  return request<T>("/audit" + path, { auth: true });
 }
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -2919,46 +2927,6 @@ export function removeOrgMember(userId: number, orgUnitId: number): Promise<void
   });
 }
 
-/** 一条权限变更记录 */
-export interface PermissionAuditEntry {
-  id: number;
-  actor_id: number;
-  /** 操作者用户名（后端已 join，用户被删时回落成「用户 <id>」） */
-  actor_name: string;
-  /** grant / revoke / create_role / delete_role */
-  action: string;
-  /** 被操作对象，如 "kb:7:user:3" */
-  target: string;
-  detail: Record<string, unknown>;
-  created_at: string | null;
-}
-
-export interface PermissionAuditPage {
-  items: PermissionAuditEntry[];
-  total: number;
-}
-
-/** 权限变更记录（管理员）。最新的在前 */
-export function listPermissionAudit(params?: {
-  action?: string;
-  actorId?: number;
-  /** 按对象模糊匹配，如 "user:3" */
-  target?: string;
-  /** 起始时间，YYYY-MM-DD 或 ISO8601 */
-  since?: string;
-  limit?: number;
-  offset?: number;
-}): Promise<PermissionAuditPage> {
-  const qs = new URLSearchParams();
-  if (params?.action) qs.set("action", params.action);
-  if (params?.actorId != null) qs.set("actor_id", String(params.actorId));
-  if (params?.target) qs.set("target", params.target);
-  if (params?.since) qs.set("since", params.since);
-  qs.set("limit", String(params?.limit ?? 50));
-  qs.set("offset", String(params?.offset ?? 0));
-  return request<PermissionAuditPage>(`/org/permission-audit?${qs}`, { auth: true });
-}
-
 /** 角色（内置 + 本租户自定义）。权限变更/成员管理共用一份候选 */
 export interface OrgRole {
   id: number;
@@ -3127,7 +3095,7 @@ export function deleteUser(userId: number): Promise<void> {
 /**
  * 某个用户的组织归属与知识库授权（管理员）。
  *
- * 给「用户详情抽屉」用：这三块信息原本散在组织管理、知识库成员、审计三个页面，
+ * 给「用户详情抽屉」用：这三块信息原本散在组织管理、知识库成员页面，
  * 合成一个请求既省往返，也避免抽屉出现「一半加载好了、一半还在转」。
  */
 export interface UserAccess {
@@ -3135,12 +3103,6 @@ export interface UserAccess {
   kb_grants: { kb_id: number; name: string; role: string }[];
   /** 自己建的库。owner 不在 kb_members 里登记，所以单独列 */
   owned_kbs: { kb_id: number; name: string }[];
-  recent_audit: {
-    id: number;
-    action: string;
-    detail: Record<string, unknown>;
-    created_at: string | null;
-  }[];
 }
 
 export function getUserAccess(userId: number): Promise<UserAccess> {
@@ -3509,198 +3471,6 @@ export function listMcpTools(id: number, includeInactive = true): Promise<McpToo
   const qs = includeInactive ? "" : "?include_inactive=false";
   return request<McpToolListResponse>(`/mcp/servers/${id}/tools${qs}`, { auth: true });
 }
-
-// =====================================================================
-// 技能包（Skill Packs）模块（完全隔离的新增区块，不改动上方任何既有逻辑）
-// =====================================================================
-import type {
-  SkillPack,
-  SkillPackAuthoredPayload,
-  SkillPackDetail,
-  SkillPackDraftResult,
-  SkillPackFileListResponse,
-  SkillPackGitImportPayload,
-  SkillPackListResponse,
-  SkillPackMarketSearchResponse,
-  SkillHubMarketSearchResponse,
-} from "@/types/skill-pack";
-
-/** 技能包列表（登录用户可读） */
-export function listSkillPacks(params?: {
-  keyword?: string;
-  source_type?: string;
-  status?: string;
-}): Promise<SkillPackListResponse> {
-  const q = new URLSearchParams();
-  if (params?.keyword) q.set("keyword", params.keyword);
-  if (params?.source_type) q.set("source_type", params.source_type);
-  if (params?.status) q.set("status", params.status);
-  const qs = q.toString();
-  return request<SkillPackListResponse>(`/skill-packs${qs ? `?${qs}` : ""}`, { auth: true });
-}
-
-export function getSkillPack(id: number): Promise<SkillPackDetail> {
-  return request<SkillPackDetail>(`/skill-packs/${id}`, { auth: true });
-}
-
-export function listSkillPackFiles(id: number): Promise<SkillPackFileListResponse> {
-  return request<SkillPackFileListResponse>(`/skill-packs/${id}/files`, { auth: true });
-}
-
-/** 自建技能包（后端据此生成标准 SKILL.md 包） */
-export function createSkillPack(payload: SkillPackAuthoredPayload): Promise<SkillPackDetail> {
-  return request<SkillPackDetail>("/skill-packs", {
-    method: "POST",
-    auth: true,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-}
-
-/** 编辑技能包。注意 name 不可改（是包目录名与唯一标识） */
-export function updateSkillPack(id: number, payload: SkillPackAuthoredPayload): Promise<SkillPackDetail> {
-  return request<SkillPackDetail>(`/skill-packs/${id}`, {
-    method: "PUT",
-    auth: true,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-}
-
-export function deleteSkillPack(id: number): Promise<void> {
-  return request<void>(`/skill-packs/${id}`, { method: "DELETE", auth: true });
-}
-
-/** 上传 zip 导入（multipart：不设 Content-Type，交给浏览器带 boundary） */
-export function importSkillPackZip(file: File): Promise<SkillPack> {
-  const form = new FormData();
-  form.append("file", file);
-  return request<SkillPack>("/skill-packs/import", { method: "POST", auth: true, body: form });
-}
-
-/** 从 git 仓库导入 */
-export function importSkillPackFromGit(payload: SkillPackGitImportPayload): Promise<SkillPack> {
-  return request<SkillPack>("/skill-packs/import/git", {
-    method: "POST",
-    auth: true,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-}
-
-/** 搜 skills.sh 市场（服务端代理） */
-export function searchSkillMarket(q: string, limit = 20): Promise<SkillPackMarketSearchResponse> {
-  const qs = new URLSearchParams({ q, limit: String(limit) });
-  return request<SkillPackMarketSearchResponse>(`/skill-packs/market/search?${qs}`, { auth: true });
-}
-
-/** 从市场安装（source 为 owner/repo） */
-export function installSkillPackFromMarket(payload: {
-  source: string;
-  skill_name?: string;
-}): Promise<SkillPack> {
-  return request<SkillPack>("/skill-packs/market/install", {
-    method: "POST",
-    auth: true,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-}
-
-/** 搜 SkillHub 市场（skillhub.cn，服务端代理；q 留空取热门） */
-export function searchSkillHubMarket(params: {
-  q?: string;
-  page?: number;
-  page_size?: number;
-}): Promise<SkillHubMarketSearchResponse> {
-  const qs = new URLSearchParams({
-    q: params.q ?? "",
-    page: String(params.page ?? 1),
-    page_size: String(params.page_size ?? 20),
-  });
-  return request<SkillHubMarketSearchResponse>(`/skill-packs/market/skillhub/search?${qs}`, { auth: true });
-}
-
-/** 从 SkillHub 安装（直下 zip，不走 git；付费技能会带 requires_authorization 标记） */
-export function installSkillPackFromSkillHub(payload: {
-  namespace: string;
-  slug: string;
-  display_name?: string | null;
-}): Promise<SkillPack> {
-  return request<SkillPack>("/skill-packs/market/skillhub/install", {
-    method: "POST",
-    auth: true,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-}
-
-export function enableSkillPack(id: number): Promise<SkillPack> {
-  return request<SkillPack>(`/skill-packs/${id}/enable`, { method: "POST", auth: true });
-}
-
-export function disableSkillPack(id: number): Promise<SkillPack> {
-  return request<SkillPack>(`/skill-packs/${id}/disable`, { method: "POST", auth: true });
-}
-
-/** 脚本开关（决策②：默认关，管理员逐技能开） */
-export function setSkillPackScriptPolicy(id: number, enabled: boolean): Promise<SkillPack> {
-  return request<SkillPack>(`/skill-packs/${id}/script-policy`, {
-    method: "POST",
-    auth: true,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ enabled }),
-  });
-}
-
-/** 上传单个附件到技能包（path 为包内相对路径，如 references/ref.md） */
-export function uploadSkillPackAttachment(id: number, path: string, file: File): Promise<SkillPackDetail> {
-  const form = new FormData();
-  form.append("path", path);
-  form.append("file", file);
-  return request<SkillPackDetail>(`/skill-packs/${id}/attachments`, {
-    method: "POST",
-    auth: true,
-    body: form,
-  });
-}
-
-/** 从「示例 / 过程说明」反推技能包草稿（不落库，用户确认后再保存） */
-export function draftSkillPack(payload: {
-  source_text: string;
-  hints?: string;
-}): Promise<SkillPackDraftResult> {
-  return request<SkillPackDraftResult>("/skill-packs/draft", {
-    method: "POST",
-    auth: true,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-}
-
-/** 从录音 / 视频反推技能包草稿（后端转写后交给大模型） */
-export function draftSkillPackFromAudio(file: File, hints = ""): Promise<SkillPackDraftResult> {
-  const form = new FormData();
-  form.append("file", file);
-  form.append("hints", hints);
-  return request<SkillPackDraftResult>("/skill-packs/draft/audio", {
-    method: "POST",
-    auth: true,
-    body: form,
-  });
-}
-
-/** 导出技能包 zip 并触发浏览器下载 */
-export async function downloadSkillPackZip(id: number, filename: string): Promise<void> {
-  const blob = await request<Blob>(`/skill-packs/${id}/download`, { auth: true, raw: true });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = `${filename}.zip`;
-  anchor.click();
-  URL.revokeObjectURL(url);
-}
-
 
 // ── 浏览器插件安装与连接 ────────────────────────────────────────────────────
 
@@ -4106,204 +3876,4 @@ export function getSkillDeliveryStatus(): Promise<SkillDeliveryStatus> {
 
 export function securityApprovalEventsUrl(): string {
   return apiUrl("/security/approvals/events");
-}
-
-// ── 专家市场（P2 管理面） ─────────────────────────────────────────────
-
-export function listExpertMarket(params: {
-  q?: string;
-  category?: string;
-  sort?: string;
-  page?: number;
-  page_size?: number;
-} = {}): Promise<ExpertMarketList> {
-  const search = new URLSearchParams();
-  if (params.q?.trim()) search.set("q", params.q.trim());
-  if (params.category?.trim()) search.set("category", params.category.trim());
-  search.set("sort", params.sort || "updated");
-  search.set("page", String(params.page || 1));
-  search.set("page_size", String(params.page_size || 50));
-  const qs = search.toString();
-  return request<ExpertMarketList>(`/expert-market${qs ? `?${qs}` : ""}`, { auth: true });
-}
-
-export function listExpertReviews(
-  status = "pending",
-  page = 1,
-  pageSize = 20,
-): Promise<ExpertReviewList> {
-  const search = new URLSearchParams({
-    status,
-    page: String(page),
-    page_size: String(pageSize),
-  });
-  return request<ExpertReviewList>(`/expert-market/reviews?${search.toString()}`, { auth: true });
-}
-
-export function approveExpertVersion(versionId: number, note = ""): Promise<unknown> {
-  return request<unknown>(`/expert-market/versions/${versionId}/approve`, {
-    method: "POST",
-    auth: true,
-    body: JSON.stringify({ note }),
-  });
-}
-
-export function rejectExpertVersion(versionId: number, note = ""): Promise<unknown> {
-  return request<unknown>(`/expert-market/versions/${versionId}/reject`, {
-    method: "POST",
-    auth: true,
-    body: JSON.stringify({ note }),
-  });
-}
-
-export function disableExpertItem(bundle: string): Promise<ExpertMarketItem> {
-  return request<ExpertMarketItem>(`/expert-market/items/${encodeURIComponent(bundle)}/disable`, {
-    method: "POST",
-    auth: true,
-  });
-}
-
-export function listExpertEntitlements(bundle: string): Promise<{ items: ExpertEntitlement[] }> {
-  return request<{ items: ExpertEntitlement[] }>(
-    `/expert-market/items/${encodeURIComponent(bundle)}/entitlements`,
-    { auth: true },
-  );
-}
-
-export function grantExpertEntitlement(
-  bundle: string,
-  body: { kind: string; user_id?: number; expires_at?: string; source?: string },
-): Promise<{ id: number; bundle: string; kind: string; user_id: number | null }> {
-  return request(`/expert-market/items/${encodeURIComponent(bundle)}/entitlements`, {
-    method: "POST",
-    auth: true,
-    body: JSON.stringify(body),
-  });
-}
-
-export function revokeExpertEntitlement(id: number): Promise<{ deleted: boolean }> {
-  return request<{ deleted: boolean }>(`/expert-market/entitlements/${id}`, {
-    method: "DELETE",
-    auth: true,
-  });
-}
-
-export function listExpertRecommendations(scenario = ""): Promise<{
-  items: ExpertRecommendation[];
-  scenario: string;
-}> {
-  const search = new URLSearchParams({ scenario, limit: "20" });
-  return request<{ items: ExpertRecommendation[]; scenario: string }>(
-    `/expert-market/recommendations?${search.toString()}`,
-    { auth: true },
-  );
-}
-
-export function upsertExpertRecommendation(body: {
-  bundle: string;
-  scenario?: string;
-  priority?: number;
-  note?: string;
-}): Promise<{ id: number; bundle: string; scenario: string; priority: number; note: string }> {
-  return request("/expert-market/recommendations", {
-    method: "POST",
-    auth: true,
-    body: JSON.stringify(body),
-  });
-}
-
-export function deleteExpertRecommendation(id: number): Promise<{ deleted: boolean }> {
-  return request<{ deleted: boolean }>(`/expert-market/recommendations/${id}`, {
-    method: "DELETE",
-    auth: true,
-  });
-}
-
-// ── 技能市场（独立 /skill-market：ZIP 技能包，根目录 SKILL.md） ──────────────
-//
-// 与上面的 `/skill-packs` 业务技能包是两套接口：这里是独立表、独立存储前缀，
-// 面向桌面端分发。写接口（publish）后端只放行组织管理员；
-// 平台公共技能（visibility=public）只有平台超管可发布。
-
-export function listSkillMarket(params: {
-  q?: string;
-  category?: string;
-  sort?: string;
-  page?: number;
-  page_size?: number;
-} = {}): Promise<SkillMarketList> {
-  const search = new URLSearchParams();
-  if (params.q?.trim()) search.set("q", params.q.trim());
-  if (params.category?.trim()) search.set("category", params.category.trim());
-  search.set("sort", params.sort || "updated");
-  search.set("page", String(params.page || 1));
-  // 后端上限 50，超出会被 422 拒掉
-  search.set("page_size", String(params.page_size || 20));
-  return request<SkillMarketList>(`/skill-market?${search.toString()}`, { auth: true });
-}
-
-export function getSkillMarketItem(slug: string): Promise<SkillMarketDetail> {
-  return request<SkillMarketDetail>(`/skill-market/items/${encodeURIComponent(slug)}`, {
-    auth: true,
-  });
-}
-
-/**
- * 发布技能包（multipart）。
- *
- * 表单字段名与后端 `UploadFile` 参数一致：`package`（而非 file）。
- * 不手动设置 Content-Type —— 交给浏览器带上 boundary。
- */
-export function publishSkillMarketPackage(
-  payload: SkillMarketPublishPayload,
-): Promise<SkillMarketPublishResult> {
-  const form = new FormData();
-  form.append("package", payload.file);
-  form.append("changelog", payload.changelog ?? "");
-  form.append("visibility", payload.visibility ?? "tenant");
-  form.append("category", payload.category ?? "");
-  form.append("slug", payload.slug ?? "");
-  form.append("version", payload.version ?? "");
-  return request<SkillMarketPublishResult>("/skill-market/publish", {
-    method: "POST",
-    auth: true,
-    body: form,
-  });
-}
-
-/** 下载技能包 ZIP（不传 version 时取最新版本）。 */
-export async function downloadSkillMarketBundle(slug: string, version = ""): Promise<void> {
-  const target = version.trim();
-  const qs = target ? `?version=${encodeURIComponent(target)}` : "";
-  const blob = await request<Blob>(
-    `/skill-market/bundles/${encodeURIComponent(slug)}/download${qs}`,
-    { auth: true, raw: true },
-  );
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = target ? `${slug}-${target}.zip` : `${slug}.zip`;
-  anchor.click();
-  URL.revokeObjectURL(url);
-}
-
-/** 上报安装/卸载（桌面端调用；Web 管理面不使用）。 */
-export function reportSkillMarketInstall(
-  slug: string,
-  payload: SkillMarketInstallReportPayload = {},
-): Promise<SkillMarketInstallResult> {
-  return request<SkillMarketInstallResult>(
-    `/skill-market/items/${encodeURIComponent(slug)}/install-report`,
-    {
-      method: "POST",
-      auth: true,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    },
-  );
-}
-
-/** 技能市场运行配置（目录容量上限、停用清单、审批规则）。 */
-export function getSkillMarketConfig(): Promise<SkillMarketConfig> {
-  return request<SkillMarketConfig>("/skill-market/config", { auth: true });
 }
